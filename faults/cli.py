@@ -1,6 +1,7 @@
 import argparse
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -73,13 +74,21 @@ def clean_artifacts():
             entry.unlink()
 
 
+def _remove_readonly(func, path, _exc):
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    except OSError:
+        pass
+
+
 def remove_runtime_repo():
     if RUNTIME_REPO.exists():
-        shutil.rmtree(RUNTIME_REPO)
+        shutil.rmtree(RUNTIME_REPO, onexc=_remove_readonly)
 
 
 def pipeline_state():
-    ids = docker("ps", "-q", "pipeline").stdout.strip().splitlines()
+    ids = docker("ps", "-a", "-q", "pipeline").stdout.strip().splitlines()
     if not ids:
         return "missing", "", ""
     container_id = ids[0]

@@ -3,11 +3,11 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: schema_contract
     pipeline_outcome: failed
-    root_cause: "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and triggering the null_required_field_count data quality failure."
+    root_cause: "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level."
     primary_evidence:
-      - "ops.pipeline_runs.status = failed with critical data quality failure null_required_field_count"
-      - "ops.data_quality_metrics null_required_field_count value equals shipment count"
-      - "raw.shipments.raw_payload contains service_tier while service_level is NULL"
+      - "ops.pipeline_runs.status = failed with null value in column service_level of relation daily_delivery_summary violates not-null constraint"
+      - "raw.shipments.raw_payload contains service_tier while raw.shipments.service_level is NULL"
+      - "staging.stg_shipments contains NULL service_level for all loaded shipments"
       - "runtime repo recent commit changed carrier API shipment serialization"
     repair: "Align carrier API response contract and ingestion mapping for service_level/service_tier, then reload."
   sql_join_duplicates:
