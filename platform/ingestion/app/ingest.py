@@ -301,6 +301,7 @@ def run_ingestion(config=None):
             {"pii_fields": pii_fields, "secret_fields": secret_fields},
         )
         store_quality_metrics(conn, run_id, metrics)
+        conn.commit()
         failures = critical_failures(metrics)
         failed_count = len(failures)
         logger.info(
