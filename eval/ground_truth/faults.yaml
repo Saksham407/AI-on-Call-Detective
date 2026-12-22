@@ -3,6 +3,8 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: schema_contract
     pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
     root_cause: "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level."
     primary_evidence:
       - "ops.pipeline_runs.status = failed with null value in column service_level of relation daily_delivery_summary violates not-null constraint"
@@ -14,6 +16,11 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: sql_transform
     pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+      - pipeline.data_quality_failures
+      - delivery.exception_rate
+      - delivery.on_time_rate
     root_cause: "The daily summary query joined shipments directly to scan events, fanning out one shipment across multiple rows and inflating summary shipment counts so reconciliation against staging failed."
     primary_evidence:
       - "ops.pipeline_runs failed with critical data quality failure summary_shipment_reconciliation"
@@ -24,6 +31,8 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: database_permissions
     pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
     root_cause: "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied."
     primary_evidence:
       - "ops.pipeline_runs failed with error containing permission denied for table shipments"
@@ -34,6 +43,9 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: api_rate_limiting
     pipeline_outcome: succeeded_with_degradation
+    expected_signal_names:
+      - pipeline.api_retry_events
+      - pipeline.ingestion_duration_ms
     root_cause: "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly."
     primary_evidence:
       - "ops.pipeline_logs warning event carrier_api_retry with status_code 429"
@@ -45,6 +57,9 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: configuration
     pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+      - pipeline.data_quality_failures
     root_cause: "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate."
     primary_evidence:
       - "ops.data_quality_metrics summary_populated passed false with threshold 50000"
@@ -55,6 +70,8 @@ faults:
     expected_verdict: confirmed_incident
     failure_domain: source_data_quality
     pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
     root_cause: "The carrier feed contained duplicate shipment/scan records plus a malformed shipment, causing raw load to fail on the shipment primary key and adding invalid records."
     primary_evidence:
       - "ops.pipeline_runs failed with duplicate key value violates unique constraint shipments_pkey"
@@ -67,6 +84,8 @@ faults:
     expected_verdict: false_alarm_no_incident
     failure_domain: none
     pipeline_outcome: succeeded
+    expected_signal_names:
+      - delivery.shipment_volume
     root_cause: "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm."
     primary_evidence:
       - "config/calendar.yaml lists 2026-12-18 as Regional carrier holiday with reduced pickup schedule"

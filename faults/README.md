@@ -13,7 +13,9 @@ platform runtime, syncs the runtime repository at `runtime/platform-repo` with n
 commit messages, restarts the affected services, and waits for the pipeline to settle.
 `reset` tears down the stack and volumes, restores platform source from the root
 repository HEAD, recreates the baseline runtime repository, and starts a healthy clean
-pipeline with zero monitor signals.
+pipeline with zero monitor signals. If `platform/` contains uncommitted changes that
+were not created by the active fault harness (or a fault-modified file was edited
+after injection), `reset` refuses with a clear message instead of discarding that work.
 
 Expected answers live only under `eval/ground_truth/`.
 
