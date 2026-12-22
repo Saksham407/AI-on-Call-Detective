@@ -1,4 +1,6 @@
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import stat
@@ -10,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / "platform"
 RUNTIME_REPO = ROOT / "runtime" / "platform-repo"
+STATE_FILE = ROOT / "runtime" / "fault_state.json"
 PYTHON = sys.executable
 
 FAULTS = {
@@ -121,11 +124,108 @@ def wait_pipeline_settled(timeout=150):
     raise RuntimeError(f"pipeline did not settle within {timeout}s: {last}")
 
 
+def _sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _platform_changes():
+    output = run(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--", "platform"]
+    ).stdout
+    changes = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        status = line[:2]
+        path_text = line[3:].strip()
+        if " -> " in path_text:
+            path_text = path_text.split(" -> ", 1)[1]
+        if path_text.startswith('"') and path_text.endswith('"'):
+            path_text = path_text[1:-1]
+        path = Path(path_text)
+        if path.parts and path.parts[0] == "platform":
+            relative = path.relative_to(Path("platform")).as_posix()
+        else:
+            relative = path.as_posix()
+        changes.append((status, relative))
+    return changes
+
+
+def _read_state():
+    if not STATE_FILE.is_file():
+        return None
+    try:
+        with STATE_FILE.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_state(files):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with STATE_FILE.open("w", encoding="utf-8", newline="\n") as handle:
+        json.dump({"active": True, "files": files}, handle, indent=2, sort_keys=True)
+
+
+def _clear_state():
+    if STATE_FILE.exists():
+        STATE_FILE.unlink()
+
+
+def _record_injected_files():
+    files = []
+    for status, relative in _platform_changes():
+        path = PLATFORM / relative
+        files.append(
+            {
+                "path": relative,
+                "sha256": _sha256(path) if path.is_file() else None,
+                "status": status,
+            }
+        )
+    _write_state(files)
+
+
+def _ensure_platform_safe_to_reset():
+    changes = _platform_changes()
+    if not changes:
+        return
+    state = _read_state()
+    if not state or not state.get("active"):
+        raise SystemExit(
+            "Refusing to reset: platform/ has uncommitted changes not tracked by the fault "
+            "harness. Commit or stash your work under platform/ before running reset."
+        )
+    recorded = {item["path"]: item.get("sha256") for item in state.get("files", [])}
+    unexpected = []
+    for _status, relative in changes:
+        if relative not in recorded:
+            unexpected.append(relative)
+            continue
+        path = PLATFORM / relative
+        current = _sha256(path) if path.is_file() else None
+        if current != recorded[relative]:
+            unexpected.append(f"{relative} (changed after injection)")
+    if unexpected:
+        raise SystemExit(
+            "Refusing to reset: platform/ has uncommitted changes that were not created by "
+            "the active fault harness: "
+            + ", ".join(sorted(set(unexpected)))
+            + ". Commit or stash your work under platform/ before running reset."
+        )
+
+
 def reset():
+    _ensure_platform_safe_to_reset()
     docker("down", "-v", "--remove-orphans", check=False, timeout=180)
     clean_artifacts()
     run(["git", "-C", str(ROOT), "checkout", "HEAD", "--", "platform"])
     run(["git", "-C", str(ROOT), "clean", "-fd", "--", "platform"], check=False)
+    _clear_state()
     remove_runtime_repo()
     checkpoint_runtime_repo()
     docker("up", "-d", "--build", "--wait", timeout=600)
@@ -329,6 +429,7 @@ def inject(name):
     reset()
     handler, mode = FAULT_HANDLERS[name]
     handler()
+    _record_injected_files()
     if mode == "files":
         checkpoint_runtime_repo()
         docker("up", "-d", "--build", "--force-recreate", "carrier-api", "pipeline", timeout=600)

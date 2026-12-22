@@ -21,30 +21,83 @@ def write_status(config, payload):
 
 def run_once(config):
     started_perf = time.perf_counter()
-    ingestion = run_ingestion(config)
-    monitor = run_monitor(config)
+    ingestion = None
+    monitor = None
+    ingestion_error = None
+    monitor_error = None
+    try:
+        ingestion = run_ingestion(config)
+    except Exception as exc:
+        ingestion_error = exc
+    try:
+        monitor = run_monitor(config)
+    except Exception as exc:
+        monitor_error = exc
+    error = ingestion_error or monitor_error
+    if error is None:
+        payload = {
+            "status": "succeeded",
+            "pipeline": config.get("pipeline", {}).get("name", "logistics-incident-platform"),
+            "version": config.get("pipeline", {}).get("version", "unknown"),
+            "updated_at": iso_z(),
+            "duration_ms": duration_ms(started_perf),
+            "ingestion": {
+                "run_id": ingestion["run_id"],
+                "shipments": ingestion["shipments"],
+                "scans": ingestion["scans"],
+                "summary_rows": ingestion["summary_rows"],
+                "quality_metrics": ingestion["quality_metrics"],
+                "pii_fields_masked": ingestion["pii_fields_masked"],
+                "secret_fields_redacted": ingestion["secret_fields_redacted"],
+            },
+            "monitor": {
+                "run_id": monitor["run_id"],
+                "signals_emitted": monitor["signals_emitted"],
+                "volume_signals": monitor["volume_signals"],
+                "operational_signals": monitor["operational_signals"],
+                "evaluated_points": monitor["evaluated_points"],
+            },
+            "checks": {
+                "summary_populated": ingestion["summary_rows"] > 0,
+                "weekday_aware_monitor": bool(config.get("monitor", {}).get("weekday_aware", True)),
+            },
+        }
+        write_status(config, payload)
+        return payload
+
+    secrets = secret_values(config)
     payload = {
-        "status": "succeeded",
+        "status": "failed",
         "pipeline": config.get("pipeline", {}).get("name", "logistics-incident-platform"),
         "version": config.get("pipeline", {}).get("version", "unknown"),
         "updated_at": iso_z(),
         "duration_ms": duration_ms(started_perf),
-        "ingestion": {
-            "run_id": ingestion["run_id"],
-            "shipments": ingestion["shipments"],
-            "scans": ingestion["scans"],
-            "summary_rows": ingestion["summary_rows"],
-            "quality_metrics": ingestion["quality_metrics"],
-            "pii_fields_masked": ingestion["pii_fields_masked"],
-            "secret_fields_redacted": ingestion["secret_fields_redacted"],
-        },
+        "error_type": type(error).__name__,
+        "error": redact_object({"message": redact_text(str(error), secrets)}, secrets)["message"],
+        "ingestion": ingestion,
+        "ingestion_error": {
+            "type": type(ingestion_error).__name__,
+            "message": redact_text(str(ingestion_error), secrets),
+        }
+        if ingestion_error is not None
+        else None,
         "monitor": {
             "run_id": monitor["run_id"],
             "signals_emitted": monitor["signals_emitted"],
+            "volume_signals": monitor["volume_signals"],
+            "operational_signals": monitor["operational_signals"],
             "evaluated_points": monitor["evaluated_points"],
-        },
+        }
+        if monitor is not None
+        else None,
+        "monitor_error": {
+            "type": type(monitor_error).__name__,
+            "message": redact_text(str(monitor_error), secrets),
+        }
+        if monitor_error is not None
+        else None,
         "checks": {
-            "summary_populated": ingestion["summary_rows"] > 0,
+            "summary_populated": bool(ingestion and ingestion.get("summary_rows", 0) > 0),
             "weekday_aware_monitor": bool(config.get("monitor", {}).get("weekday_aware", True)),
         },
     }
@@ -72,6 +125,8 @@ def main():
             "error": redact_object({"message": redact_text(str(exc), secrets)}, secrets)["message"],
         }
         write_status(config, error_payload)
+        raise SystemExit(1)
+    if payload.get("status") != "succeeded":
         raise SystemExit(1)
     if interval > 0:
         while True:

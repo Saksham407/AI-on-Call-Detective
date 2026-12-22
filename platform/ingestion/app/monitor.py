@@ -20,9 +20,88 @@ from app.config import (
 from app.db import connect
 from app.health import check_carrier_api, check_postgres, record_service_health
 from app.logging_setup import JsonLogger
-from app.monitor_core import compute_signals
+from app.monitor_core import compute_operational_signals, compute_signals
 from app.transforms import apply_schema
 from app.util import duration_ms, iso_z, new_run_id, utc_now
+
+
+def _load_operational_context(conn, config):
+    latency_cfg = config.get("monitor", {}).get("operational", {}).get("latency", {})
+    baseline_samples = int(latency_cfg.get("baseline_samples", 5))
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT run_id, status, started_at, finished_at, duration_ms,
+                   rows_loaded_shipments, error_message
+            FROM ops.pipeline_runs
+            WHERE pipeline_name = 'ingestion'
+            ORDER BY started_at DESC
+            LIMIT 1
+            """
+        )
+        latest_row = cur.fetchone()
+        if not latest_row:
+            return {
+                "latest_ingestion_run": {},
+                "prior_success_durations_ms": [],
+                "failed_quality_metrics": [],
+                "retry_events": 0,
+            }
+        run_id, status, started_at, finished_at, run_duration, rows_loaded, error_message = latest_row
+        cur.execute(
+            """
+            SELECT duration_ms
+            FROM ops.pipeline_runs
+            WHERE pipeline_name = 'ingestion'
+              AND status = 'succeeded'
+              AND run_id <> %s
+              AND duration_ms IS NOT NULL
+            ORDER BY started_at DESC
+            LIMIT %s
+            """,
+            (run_id, baseline_samples),
+        )
+        prior_durations = [float(row[0]) for row in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT metric_name, metric_value, threshold
+            FROM ops.data_quality_metrics
+            WHERE run_id = %s AND passed = false
+            ORDER BY metric_name
+            """,
+            (run_id,),
+        )
+        failed_metrics = [
+            {
+                "metric_name": row[0],
+                "metric_value": float(row[1]) if row[1] is not None else None,
+                "threshold": float(row[2]) if row[2] is not None else None,
+            }
+            for row in cur.fetchall()
+        ]
+        cur.execute(
+            """
+            SELECT count(*)
+            FROM ops.pipeline_logs
+            WHERE run_id = %s AND event = 'carrier_api_retry'
+            """,
+            (run_id,),
+        )
+        retry_events = int(cur.fetchone()[0])
+    return {
+        "latest_ingestion_run": {
+            "run_id": run_id,
+            "status": status,
+            "started_at": iso_z(started_at) if started_at else None,
+            "finished_at": iso_z(finished_at) if finished_at else None,
+            "duration_ms": float(run_duration) if run_duration is not None else None,
+            "rows_loaded_shipments": rows_loaded,
+            "error_message": error_message,
+        },
+        "prior_success_durations_ms": prior_durations,
+        "failed_quality_metrics": failed_metrics,
+        "retry_events": retry_events,
+    }
 
 
 def run_monitor(config=None):
@@ -60,7 +139,11 @@ def run_monitor(config=None):
                 ),
             )
         conn.commit()
-        logger.info("monitor_started", "starting weekday-aware baseline evaluation", {"weekday_aware": config.get("monitor", {}).get("weekday_aware", True)})
+        logger.info(
+            "monitor_started",
+            "starting baseline and operational evaluation",
+            {"weekday_aware": config.get("monitor", {}).get("weekday_aware", True)},
+        )
 
         with conn.cursor() as cur:
             cur.execute(
@@ -79,8 +162,6 @@ def run_monitor(config=None):
                 """
             )
             rows = cur.fetchall()
-        if not rows:
-            raise RuntimeError("marts.daily_delivery_summary is empty; ingestion must run first")
         summary_rows = [
             {
                 "summary_date": row[0],
@@ -95,8 +176,14 @@ def run_monitor(config=None):
             for row in rows
         ]
 
-        result = compute_signals(config, summary_rows, emitted_at=iso_z())
-        signals = result["signals"]
+        emitted_at = iso_z()
+        volume_result = compute_signals(config, summary_rows, emitted_at=emitted_at)
+        ops_context = _load_operational_context(conn, config)
+        operational_result = compute_operational_signals(
+            config, ops_context, emitted_at=emitted_at
+        )
+        signals = volume_result["signals"] + operational_result["signals"]
+        signals.sort(key=lambda item: (item["name"], item["id"]))
 
         target = signals_file(config)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -113,8 +200,9 @@ def run_monitor(config=None):
             for signal in signals:
                 labels = signal["labels"]
                 attributes = signal["attributes"]
-                baseline = attributes["baseline"]
-                deviation = attributes["deviation"]
+                baseline = attributes.get("baseline", {})
+                deviation = attributes.get("deviation", {})
+                summary_date_value = labels.get("summary_date")
                 cur.execute(
                     """
                     INSERT INTO ops.monitor_signals (
@@ -148,14 +236,14 @@ def run_monitor(config=None):
                         signal["ingested_at"],
                         signal["name"],
                         signal["service"],
-                        date.fromisoformat(labels["summary_date"]),
-                        labels["carrier"],
-                        labels["service_level"],
+                        date.fromisoformat(summary_date_value) if summary_date_value else None,
+                        labels.get("carrier"),
+                        labels.get("service_level"),
                         signal["value"],
-                        baseline["median"],
-                        deviation["z_score"],
-                        deviation["threshold_z"],
-                        attributes["severity"],
+                        baseline.get("median"),
+                        deviation.get("z_score"),
+                        deviation.get("threshold_abs"),
+                        attributes.get("severity"),
                         Jsonb(signal),
                     ),
                 )
@@ -169,8 +257,10 @@ def run_monitor(config=None):
             {
                 "weekday_aware": config.get("monitor", {}).get("weekday_aware", True),
                 "signals_emitted": len(signals),
-                "evaluated_points": result["evaluated_points"],
-                "evaluation_dates": result["evaluation_dates"],
+                "volume_signals": volume_result["signals_emitted"],
+                "operational_signals": operational_result["signals_emitted"],
+                "evaluated_points": volume_result["evaluated_points"],
+                "evaluation_dates": volume_result["evaluation_dates"],
             },
         )
         with conn.cursor() as cur:
@@ -194,10 +284,12 @@ def run_monitor(config=None):
                     Jsonb(
                         {
                             "weekday_aware": config.get("monitor", {}).get("weekday_aware", True),
-                            "evaluated_points": result["evaluated_points"],
-                            "skipped_low_baseline": result["skipped_low_baseline"],
-                            "skipped_small_volume": result["skipped_small_volume"],
-                            "evaluation_dates": result["evaluation_dates"],
+                            "evaluated_points": volume_result["evaluated_points"],
+                            "skipped_low_baseline": volume_result["skipped_low_baseline"],
+                            "skipped_small_volume": volume_result["skipped_small_volume"],
+                            "evaluation_dates": volume_result["evaluation_dates"],
+                            "volume_signals": volume_result["signals_emitted"],
+                            "operational_signals": operational_result["signals_emitted"],
                             "signal_ids": [signal["id"] for signal in signals],
                         }
                     ),
@@ -207,24 +299,22 @@ def run_monitor(config=None):
         conn.commit()
         logger.info(
             "monitor_completed",
-            "baseline evaluation complete",
+            "baseline and operational evaluation complete",
             {
                 "signals_emitted": len(signals),
-                "evaluated_points": result["evaluated_points"],
-                "skipped_low_baseline": result["skipped_low_baseline"],
-                "skipped_small_volume": result["skipped_small_volume"],
-                "evaluation_dates": result["evaluation_dates"],
+                "volume_signals": volume_result["signals_emitted"],
+                "operational_signals": operational_result["signals_emitted"],
+                "evaluated_points": volume_result["evaluated_points"],
+                "skipped_low_baseline": volume_result["skipped_low_baseline"],
+                "skipped_small_volume": volume_result["skipped_small_volume"],
+                "evaluation_dates": volume_result["evaluation_dates"],
                 "signals": [
                     {
                         "id": signal["id"],
                         "name": signal["name"],
-                        "carrier": signal["labels"]["carrier"],
-                        "service_level": signal["labels"]["service_level"],
-                        "summary_date": signal["labels"]["summary_date"],
-                        "weekday": signal["labels"]["weekday"],
-                        "value": signal["value"],
-                        "z_score": signal["attributes"]["deviation"]["z_score"],
                         "severity": signal["attributes"]["severity"],
+                        "value": signal["value"],
+                        "labels": signal["labels"],
                     }
                     for signal in signals
                 ],
@@ -234,11 +324,12 @@ def run_monitor(config=None):
         return {
             "run_id": run_id,
             "signals_emitted": len(signals),
-            "evaluated_points": result["evaluated_points"],
+            "volume_signals": volume_result["signals_emitted"],
+            "operational_signals": operational_result["signals_emitted"],
+            "evaluated_points": volume_result["evaluated_points"],
             "signals": signals,
         }
     except Exception as exc:
-        secrets = secret_values(config)
         logger.error(
             "monitor_failed",
             f"monitor failed: {type(exc).__name__}",
@@ -259,7 +350,14 @@ def run_monitor(config=None):
                         """,
                         ("failed", iso_z(), duration_ms(started_perf), str(exc)[:1000], run_id),
                     )
-                record_service_health(conn, run_id, "monitor", "unhealthy", duration_ms(started_perf), {"error_type": type(exc).__name__})
+                record_service_health(
+                    conn,
+                    run_id,
+                    "monitor",
+                    "unhealthy",
+                    duration_ms(started_perf),
+                    {"error_type": type(exc).__name__},
+                )
                 logger.persist(conn)
             except Exception:
                 pass
