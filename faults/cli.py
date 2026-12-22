@@ -77,6 +77,14 @@ def clean_artifacts():
             entry.unlink()
 
 
+def clear_run_markers():
+    artifacts = PLATFORM / "artifacts"
+    for name in ("pipeline_status.json", "signals.jsonl"):
+        path = artifacts / name
+        if path.exists():
+            path.unlink()
+
+
 def _remove_readonly(func, path, _exc):
     try:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
@@ -430,6 +438,7 @@ def inject(name):
     handler, mode = FAULT_HANDLERS[name]
     handler()
     _record_injected_files()
+    clear_run_markers()
     if mode == "files":
         checkpoint_runtime_repo()
         docker("up", "-d", "--build", "--force-recreate", "carrier-api", "pipeline", timeout=600)
