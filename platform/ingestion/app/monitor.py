@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from app.client import CarrierClient
 from app.config import (
+    admin_database_dsn,
     artifacts_dir,
     carrier_api_base_url,
     carrier_api_token,
@@ -34,7 +35,13 @@ def run_monitor(config=None):
     try:
         dsn = database_dsn(config)
         conn = connect(dsn, config.get("database", {}).get("statement_timeout_ms"))
-        apply_schema(conn, sql_dir(config))
+        admin_conn = connect(
+            admin_database_dsn(config), config.get("database", {}).get("statement_timeout_ms")
+        )
+        try:
+            apply_schema(admin_conn, sql_dir(config))
+        finally:
+            admin_conn.close()
         version = config.get("pipeline", {}).get("version", "unknown")
         with conn.cursor() as cur:
             cur.execute(

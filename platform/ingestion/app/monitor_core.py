@@ -77,6 +77,7 @@ def compute_signals(config, summary_rows, emitted_at=None):
     for (carrier, service_level), group_rows in sorted(groups.items()):
         group_rows.sort(key=lambda item: item["summary_date"])
         for metric_key, metric_cfg in metric_cfgs.items():
+            column = metric_cfg.get("column", metric_key)
             direction = metric_cfg.get("direction", "both")
             signal_name = metric_cfg.get("signal_name", f"delivery.{metric_key}")
             unit = metric_cfg.get("unit", "")
@@ -89,7 +90,7 @@ def compute_signals(config, summary_rows, emitted_at=None):
                 target_date = target["summary_date"]
                 if target_date not in evaluation_dates:
                     continue
-                if target.get(metric_key) is None:
+                if target.get(column) is None:
                     continue
                 if min_target_volume and float(target.get("total_shipments", 0)) < min_target_volume:
                     skipped_small_volume += 1
@@ -99,15 +100,15 @@ def compute_signals(config, summary_rows, emitted_at=None):
                     row
                     for row in group_rows
                     if row["summary_date"] < target_date
-                    and row.get(metric_key) is not None
+                    and row.get(column) is not None
                     and (not weekday_aware or row["summary_date"].weekday() == target_date.weekday())
                 ]
                 prior_rows = prior_rows[-baseline_weeks:] if baseline_weeks > 0 else []
                 if len(prior_rows) < min_baseline_samples:
                     skipped_low_baseline += 1
                     continue
-                baseline_values = [float(row[metric_key]) for row in prior_rows]
-                value = float(target[metric_key])
+                baseline_values = [float(row[column]) for row in prior_rows]
+                value = float(target[column])
                 median = _median(baseline_values)
                 mad = _mad(baseline_values, median)
                 scale = max(1.4826 * mad, floor_abs, floor_relative * abs(median), 1e-9)

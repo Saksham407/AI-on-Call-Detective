@@ -5,10 +5,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-platform}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}
       POSTGRES_DB: ${POSTGRES_DB:-logistics}
+      INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}
     ports:
       - "${POSTGRES_PORT:-55432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./warehouse/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-platform} -d ${POSTGRES_DB:-logistics}"]
       interval: 5s
@@ -38,7 +40,9 @@ services:
       context: .
       dockerfile: ingestion/Dockerfile
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      DATABASE_URL: postgresql://ingestion_app:${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}
       CARRIER_API_BASE_URL: http://carrier-api:8000
       CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
       WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-whsec_fake_do_not_use_5b2e8a10}
@@ -66,15 +70,19 @@ services:
       context: .
       dockerfile: ingestion/Dockerfile
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      DATABASE_URL: postgresql://ingestion_app:${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}
       CARRIER_API_BASE_URL: http://carrier-api:8000
       CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
       WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-whsec_fake_do_not_use_5b2e8a10}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}
       PLATFORM_CONFIG: /app/config/pipeline.yaml
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+      WORKSPACE_ROOT: /workspace
     volumes:
       - ./artifacts:/app/artifacts
+      - ..:/workspace:ro
     command: ["pytest", "-q", "tests"]
     depends_on:
       postgres:

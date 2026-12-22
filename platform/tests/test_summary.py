@@ -274,13 +274,15 @@ def test_run_history_quality_logs_and_health(config, db):
 
     logs = _all(
         db,
-        "SELECT event, message, context FROM ops.pipeline_logs WHERE run_id = %s ORDER BY id",
+        "SELECT event, message, context, level FROM ops.pipeline_logs WHERE run_id = %s ORDER BY id",
         (run_id,),
     )
     assert len(logs) >= 5
-    assert any(event == "ingestion_completed" for event, _, _ in logs)
-    assert any(event == "raw_logs_written" for event, _, _ in logs)
-    for _, _, context in logs:
+    assert any(event == "ingestion_completed" for event, _, _, _ in logs)
+    assert any(event == "raw_logs_written" for event, _, _, _ in logs)
+    assert any(event == "carrier_api_slow_response" for event, _, _, _ in logs)
+    assert any(level == "WARNING" for _, _, _, level in logs)
+    for _, _, context, _ in logs:
         assert isinstance(context, dict)
 
     latest_health = _all(

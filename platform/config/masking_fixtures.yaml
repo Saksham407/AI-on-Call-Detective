@@ -10,6 +10,7 @@ fake_secrets:
   carrier_api_token: "carrier_api_fake_token_for_masking_config_4e7c91"
   carrier_webhook_secret: "whsec_fake_for_masking_config_2a8f55"
   database_password: "platform_fake_password_do_not_use"
+  ingestion_database_password: "ingestion_fake_password_do_not_use"
 raw_log_samples:
   - level: INFO
     message: "carrier webhook accepted for avery.fakerson@example.test phone +1-555-010-0142 using token carrier_api_fake_token_for_masking_config_4e7c91"

@@ -7,10 +7,12 @@ PROJECT_ROOT = SOURCE.parent
 TARGET = PROJECT_ROOT / "runtime" / "platform-repo"
 
 IGNORED_NAMES = {".git", ".env", "__pycache__", ".pytest_cache"}
+TIPS_RELATIVE = Path("docs") / "operations_tips.md"
 
 COMMIT_BATCHES = [
     (
         "Add project configuration and documentation",
+        "Update project configuration and documentation",
         [
             "README.md",
             ".gitignore",
@@ -24,18 +26,22 @@ COMMIT_BATCHES = [
     ),
     (
         "Add shared synthetic data and masking utilities",
+        "Update shared synthetic data and masking utilities",
         ["common"],
     ),
     (
         "Add carrier tracking API service",
+        "Update carrier tracking API service",
         ["api"],
     ),
     (
         "Add ingestion pipeline and SQL transforms",
+        "Update ingestion pipeline and SQL transforms",
         ["ingestion", "warehouse"],
     ),
     (
         "Add monitoring tests and compose runtime",
+        "Update monitoring tests and compose runtime",
         ["tests", "docker-compose.yml", "artifacts/.gitkeep"],
     ),
 ]
@@ -52,14 +58,16 @@ def git(*args, capture=False):
 
 
 def ensure_repo():
-    if not (TARGET / ".git").exists():
+    fresh = not (TARGET / ".git").exists()
+    if fresh:
         TARGET.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-b", "main", str(TARGET)], check=True)
     git("config", "user.name", "Platform Maintainer")
     git("config", "user.email", "maintainer@platform.invalid")
+    return fresh
 
 
-def sync_files():
+def sync_files(skip_tips=False):
     TARGET.mkdir(parents=True, exist_ok=True)
     for entry in TARGET.iterdir():
         if entry.name == ".git":
@@ -87,6 +95,10 @@ def sync_files():
             )
         else:
             shutil.copy2(entry, destination)
+    if skip_tips:
+        tips = TARGET / TIPS_RELATIVE
+        if tips.exists():
+            tips.unlink()
 
 
 def staged_has_changes():
@@ -105,16 +117,26 @@ def commit_if_staged(message):
 
 
 def main():
-    ensure_repo()
-    sync_files()
+    fresh = ensure_repo()
+    sync_files(skip_tips=fresh)
     committed = []
-    for message, paths in COMMIT_BATCHES:
+    for add_message, update_message, paths in COMMIT_BATCHES:
         existing = [path for path in paths if (TARGET / path).exists()]
         if not existing:
             continue
         git("add", "--", *existing)
+        message = add_message if fresh else update_message
         if commit_if_staged(message):
             committed.append(message)
+    if fresh:
+        source_tips = SOURCE / TIPS_RELATIVE
+        target_tips = TARGET / TIPS_RELATIVE
+        if source_tips.exists():
+            target_tips.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_tips, target_tips)
+            git("add", "--", str(TIPS_RELATIVE))
+            if commit_if_staged("Add routine operations notes"):
+                committed.append("Add routine operations notes")
     git("add", "-A", "--", ".")
     if commit_if_staged("Update platform implementation and documentation"):
         committed.append("Update platform implementation and documentation")

@@ -8,12 +8,23 @@ class CarrierAPIError(RuntimeError):
 
 
 class CarrierClient:
-    def __init__(self, base_url, token, timeout_seconds=10, page_size=500, max_retries=3):
+    def __init__(
+        self,
+        base_url,
+        token,
+        timeout_seconds=10,
+        page_size=500,
+        max_retries=3,
+        logger=None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout_seconds = timeout_seconds
         self.page_size = page_size
         self.max_retries = max_retries
+        self.logger = logger
+        self.retry_count = 0
+        self.rate_limit_status_count = 0
         self.session = requests.Session()
         self.session.headers.update({"Authorization": f"Bearer {token}"})
 
@@ -36,6 +47,34 @@ class CarrierClient:
                 raise last_error from exc
             if response.status_code in (401, 403):
                 raise CarrierAPIError(f"carrier API rejected credentials for {path}: {response.status_code}")
+            if response.status_code == 429:
+                self.rate_limit_status_count += 1
+                retry_after = 1.0
+                header = response.headers.get("Retry-After")
+                if header:
+                    try:
+                        retry_after = max(0.1, float(header))
+                    except ValueError:
+                        retry_after = 1.0
+                if self.logger is not None:
+                    self.logger.warning(
+                        "carrier_api_retry",
+                        "carrier API returned 429; retrying after backoff",
+                        {
+                            "path": path,
+                            "attempt": attempt,
+                            "max_retries": self.max_retries,
+                            "status_code": 429,
+                            "retry_after_seconds": retry_after,
+                        },
+                    )
+                if attempt < self.max_retries:
+                    self.retry_count += 1
+                    time.sleep(min(retry_after, 5.0))
+                    continue
+                raise CarrierAPIError(
+                    f"carrier API rate limited request for {path} after retries: 429"
+                )
             if response.status_code >= 500:
                 last_error = CarrierAPIError(f"carrier API server error for {path}: {response.status_code}")
                 if attempt < self.max_retries:

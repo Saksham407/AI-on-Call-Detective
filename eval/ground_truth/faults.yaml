@@ -1,0 +1,76 @@
+faults:
+  upstream_field_renamed:
+    expected_verdict: confirmed_incident
+    failure_domain: schema_contract
+    pipeline_outcome: failed
+    root_cause: "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and triggering the null_required_field_count data quality failure."
+    primary_evidence:
+      - "ops.pipeline_runs.status = failed with critical data quality failure null_required_field_count"
+      - "ops.data_quality_metrics null_required_field_count value equals shipment count"
+      - "raw.shipments.raw_payload contains service_tier while service_level is NULL"
+      - "runtime repo recent commit changed carrier API shipment serialization"
+    repair: "Align carrier API response contract and ingestion mapping for service_level/service_tier, then reload."
+  sql_join_duplicates:
+    expected_verdict: confirmed_incident
+    failure_domain: sql_transform
+    pipeline_outcome: failed
+    root_cause: "The daily summary query joined shipments directly to scan events, fanning out one shipment across multiple rows and inflating summary shipment counts so reconciliation against staging failed."
+    primary_evidence:
+      - "ops.pipeline_runs failed with critical data quality failure summary_shipment_reconciliation"
+      - "marts.daily_delivery_summary total_shipments is roughly five times staging shipment count"
+      - "runtime repo recent commit changed warehouse/sql/20_marts.sql join logic"
+    repair: "Restore one row per shipment before aggregation (deduplicate/aggregate scan flags), rerun staging and mart transforms."
+  revoked_db_permission:
+    expected_verdict: confirmed_incident
+    failure_domain: database_permissions
+    pipeline_outcome: failed
+    root_cause: "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied."
+    primary_evidence:
+      - "ops.pipeline_runs failed with error containing permission denied for table shipments"
+      - "ops.pipeline_logs ingestion_failed error_type InsufficientPrivilege or permission denied"
+      - "information_schema.role_table_grants shows ingestion_app lacks INSERT on raw.shipments"
+    repair: "Grant INSERT on raw.shipments to ingestion_app (or restore role grants), then rerun ingestion."
+  api_rate_limit_retries:
+    expected_verdict: confirmed_incident
+    failure_domain: api_rate_limiting
+    pipeline_outcome: succeeded_with_degradation
+    root_cause: "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly."
+    primary_evidence:
+      - "ops.pipeline_logs warning event carrier_api_retry with status_code 429"
+      - "carrier_data_fetched context retry_events greater than zero"
+      - "carrier API logs show HTTP 429 responses on /v1 pages"
+      - "runtime repo recent commit added request throttling middleware to carrier API"
+    repair: "Raise or coordinate API rate limits, keep bounded retry/backoff, and consider request pacing or pagination tuning."
+  bad_config_value:
+    expected_verdict: confirmed_incident
+    failure_domain: configuration
+    pipeline_outcome: failed
+    root_cause: "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate."
+    primary_evidence:
+      - "ops.data_quality_metrics summary_populated passed false with threshold 50000"
+      - "ops.pipeline_runs failed with critical data quality failures summary_populated"
+      - "runtime repo recent commit diff shows min_summary_rows changed in config/pipeline.yaml"
+    repair: "Restore a realistic min_summary_rows threshold (100), then rerun ingestion."
+  duplicate_malformed_source:
+    expected_verdict: confirmed_incident
+    failure_domain: source_data_quality
+    pipeline_outcome: failed
+    root_cause: "The carrier feed contained duplicate shipment/scan records plus a malformed shipment, causing raw load to fail on the shipment primary key and adding invalid records."
+    primary_evidence:
+      - "ops.pipeline_runs failed with duplicate key value violates unique constraint shipments_pkey"
+      - "ops.pipeline_logs ingestion_failed error_type UniqueViolation"
+      - "carrier_data_fetched counts exceed baseline shipment and scan counts"
+      - "artifacts/raw/carrier_shipments_raw.jsonl contains duplicate shipment_id and malformed values"
+      - "runtime repo recent commit changed synthetic source generation"
+    repair: "Deduplicate upstream feed by shipment_id/event_id and quarantine malformed records before loading raw tables."
+  holiday_false_alarm:
+    expected_verdict: false_alarm_no_incident
+    failure_domain: none
+    pipeline_outcome: succeeded
+    root_cause: "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm."
+    primary_evidence:
+      - "config/calendar.yaml lists 2026-12-18 as Regional carrier holiday with reduced pickup schedule"
+      - "marts.daily_delivery_summary shows lower total_shipments for 2026-12-18 with normal on_time_rate, exception_rate, avg_delivery_hours"
+      - "ops.monitor_signals contains only delivery.shipment_volume signals on 2026-12-18"
+      - "runtime repo recent commit added holiday_volume_factors for 2026-12-18"
+    repair: "No incident repair needed; suppress or annotate expected holiday volume alerts."

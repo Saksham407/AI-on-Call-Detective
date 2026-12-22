@@ -16,6 +16,13 @@ def database_dsn(config):
     return dsn
 
 
+def admin_database_dsn(config):
+    admin = os.environ.get("ADMIN_DATABASE_URL")
+    if admin:
+        return admin
+    return database_dsn(config)
+
+
 def carrier_api_base_url(config):
     api_cfg = config.get("carrier_api", {})
     if api_cfg.get("base_url_env", "CARRIER_API_BASE_URL") in os.environ:
@@ -33,20 +40,23 @@ def carrier_api_token(config):
 
 def secret_values(config):
     values = []
-    for env_name in ("CARRIER_API_TOKEN", "WEBHOOK_SIGNING_SECRET", "POSTGRES_PASSWORD"):
+    for env_name in (
+        "CARRIER_API_TOKEN",
+        "WEBHOOK_SIGNING_SECRET",
+        "POSTGRES_PASSWORD",
+        "INGESTION_DB_PASSWORD",
+    ):
         value = os.environ.get(env_name)
         if value:
             values.append(value)
-    try:
-        dsn = database_dsn(config)
-    except RuntimeError:
-        dsn = ""
-    if dsn:
+    for env_name in ("DATABASE_URL", "ADMIN_DATABASE_URL"):
+        dsn = os.environ.get(env_name)
+        if not dsn:
+            continue
         parsed = urlparse(dsn)
         if parsed.password:
             values.append(parsed.password)
-        if dsn:
-            values.append(dsn)
+        values.append(dsn)
     return [value for value in dict.fromkeys(values) if value]
 
 

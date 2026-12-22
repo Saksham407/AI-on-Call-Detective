@@ -1,0 +1,11 @@
+calendar_year: 2026
+region: synthetic-network
+holidays:
+  - date: "2026-12-18"
+    name: "Regional carrier holiday"
+    schedule: "Reduced pickup and sorting schedule"
+    notes: "Lower shipment volume is expected for this date."
+  - date: "2026-12-25"
+    name: "Winter holiday"
+    schedule: "No pickup schedule"
+    notes: "Network closed."

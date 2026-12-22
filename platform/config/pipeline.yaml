@@ -36,6 +36,7 @@ synthetic:
   normal:
     exception_probability: 0.05
     delay_probability: 0.08
+  holiday_volume_factors: {}
 
 fault_injection:
   enabled: false
@@ -91,6 +92,7 @@ monitor:
   weekday_aware: true
   metrics:
     on_time_rate:
+      column: on_time_rate
       signal_name: delivery.on_time_rate
       direction: lower_is_bad
       unit: ratio
@@ -100,6 +102,7 @@ monitor:
       floor_relative: 0.06
       min_target_volume: 10
     exception_rate:
+      column: exception_rate
       signal_name: delivery.exception_rate
       direction: higher_is_bad
       unit: ratio
@@ -109,6 +112,7 @@ monitor:
       floor_relative: 0.08
       min_target_volume: 10
     avg_delivery_hours:
+      column: avg_delivery_hours
       signal_name: delivery.avg_delivery_hours
       direction: higher_is_bad
       unit: hours
@@ -118,6 +122,7 @@ monitor:
       floor_relative: 0.08
       min_target_volume: 10
     shipment_volume:
+      column: total_shipments
       signal_name: delivery.shipment_volume
       direction: both
       unit: count

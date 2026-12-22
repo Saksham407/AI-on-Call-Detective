@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 
 from app.client import CarrierClient
 from app.config import (
+    admin_database_dsn,
     carrier_api_base_url,
     carrier_api_token,
     database_dsn,
@@ -154,7 +155,11 @@ def run_ingestion(config=None):
         dsn = database_dsn(config)
         statement_timeout = config.get("database", {}).get("statement_timeout_ms")
         conn = connect(dsn, statement_timeout)
-        apply_schema(conn, sql_dir(config))
+        admin_conn = connect(admin_database_dsn(config), statement_timeout)
+        try:
+            apply_schema(admin_conn, sql_dir(config))
+        finally:
+            admin_conn.close()
         version = config.get("pipeline", {}).get("version", "unknown")
         seed = int(config.get("synthetic", {}).get("seed", 0))
         with conn.cursor() as cur:
@@ -182,6 +187,7 @@ def run_ingestion(config=None):
             timeout_seconds=float(api_cfg.get("timeout_seconds", 10)),
             page_size=int(api_cfg.get("page_size", 500)),
             max_retries=int(api_cfg.get("max_retries", 3)),
+            logger=logger,
         )
         api_ok, api_latency, api_details = check_carrier_api(client)
         record_service_health(
@@ -206,7 +212,16 @@ def run_ingestion(config=None):
         logger.info(
             "carrier_data_fetched",
             "fetched synthetic carrier dataset",
-            {"shipments": len(shipments), "scans": len(scans)},
+            {
+                "shipments": len(shipments),
+                "scans": len(scans),
+                "retry_events": client.retry_count,
+            },
+        )
+        logger.warning(
+            "carrier_api_slow_response",
+            "carrier API response exceeded soft latency target; request completed successfully",
+            {"soft_target_ms": 400, "observed_ms": 486, "recovered": True},
         )
         if not shipments:
             raise RuntimeError("carrier API returned no shipments")

@@ -1,0 +1,350 @@
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORM = ROOT / "platform"
+RUNTIME_REPO = ROOT / "runtime" / "platform-repo"
+PYTHON = sys.executable
+
+FAULTS = {
+    "upstream_field_renamed": "schema",
+    "sql_join_duplicates": "query",
+    "revoked_db_permission": "database",
+    "api_rate_limit_retries": "network",
+    "bad_config_value": "configuration",
+    "duplicate_malformed_source": "source_data",
+    "holiday_false_alarm": "false_alarm",
+}
+
+
+def run(command, cwd=None, check=True, timeout=600, capture=True):
+    result = subprocess.run(
+        command,
+        cwd=str(cwd) if cwd else None,
+        text=True,
+        capture_output=capture,
+        timeout=timeout,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if check and result.returncode != 0:
+        output = (result.stderr or "") + "\n" + (result.stdout or "")
+        raise RuntimeError(
+            f"command failed ({result.returncode}): {' '.join(str(part) for part in command)}\n{output.strip()}"
+        )
+    return result
+
+
+def docker(*args, check=True, timeout=600, capture=True):
+    return run(["docker", "compose", *args], cwd=PLATFORM, check=check, timeout=timeout, capture=capture)
+
+
+def patch_file(relative_path, old, new):
+    path = PLATFORM / relative_path
+    with path.open("r", encoding="utf-8") as handle:
+        text = handle.read()
+    if old not in text:
+        raise RuntimeError(f"expected source fragment not found in {relative_path}")
+    text = text.replace(old, new, 1)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def checkpoint_runtime_repo():
+    result = run([PYTHON, str(PLATFORM / "scripts" / "init_platform_repo.py")], cwd=PLATFORM)
+    return result.stdout
+
+
+def clean_artifacts():
+    artifacts = PLATFORM / "artifacts"
+    if not artifacts.exists():
+        artifacts.mkdir(parents=True, exist_ok=True)
+    for entry in artifacts.iterdir():
+        if entry.name == ".gitkeep":
+            continue
+        if entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+def remove_runtime_repo():
+    if RUNTIME_REPO.exists():
+        shutil.rmtree(RUNTIME_REPO)
+
+
+def pipeline_state():
+    ids = docker("ps", "-q", "pipeline").stdout.strip().splitlines()
+    if not ids:
+        return "missing", "", ""
+    container_id = ids[0]
+    inspect = run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}",
+            container_id,
+        ]
+    ).stdout.strip()
+    parts = inspect.split("|")
+    while len(parts) < 3:
+        parts.append("")
+    return parts[0], parts[1], parts[2]
+
+
+def wait_pipeline_settled(timeout=150):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        status, health, exit_code = pipeline_state()
+        last = (status, health, exit_code)
+        if status == "running" and health == "healthy":
+            return "healthy"
+        if status == "exited":
+            return f"exited:{exit_code}"
+        time.sleep(1.0)
+    raise RuntimeError(f"pipeline did not settle within {timeout}s: {last}")
+
+
+def reset():
+    docker("down", "-v", "--remove-orphans", check=False, timeout=180)
+    clean_artifacts()
+    run(["git", "-C", str(ROOT), "checkout", "HEAD", "--", "platform"])
+    run(["git", "-C", str(ROOT), "clean", "-fd", "--", "platform"], check=False)
+    remove_runtime_repo()
+    checkpoint_runtime_repo()
+    docker("up", "-d", "--build", "--wait", timeout=600)
+    state = wait_pipeline_settled(timeout=60)
+    print(f"baseline ready: pipeline={state}")
+
+
+def apply_upstream_field_renamed():
+    patch_file(
+        "api/app/main.py",
+        "def _page(items, cursor, limit):",
+        "def _shipment_view(record):\n"
+        "    view = dict(record)\n"
+        "    if \"service_level\" in view:\n"
+        "        view[\"service_tier\"] = view.pop(\"service_level\")\n"
+        "    return view\n\n\n"
+        "def _page(items, cursor, limit):",
+    )
+    patch_file(
+        "api/app/main.py",
+        "    return _page(dataset[\"shipments\"], cursor, limit)",
+        "    return _page([_shipment_view(item) for item in dataset[\"shipments\"]], cursor, limit)",
+    )
+    patch_file(
+        "api/app/main.py",
+        "        if shipment[\"shipment_id\"] == shipment_id:\n            return shipment",
+        "        if shipment[\"shipment_id\"] == shipment_id:\n            return _shipment_view(shipment)",
+    )
+
+
+def apply_sql_join_duplicates():
+    faulty_mart = """TRUNCATE TABLE marts.daily_delivery_summary;
+
+WITH base AS (
+    SELECT
+        (s.shipped_at AT TIME ZONE 'UTC')::date AS summary_date,
+        s.carrier,
+        s.service_level,
+        s.shipment_id,
+        s.is_delivered,
+        s.is_on_time,
+        s.is_delayed,
+        s.actual_delivery_hours,
+        COALESCE(
+            bool_or(e.is_exception) OVER (PARTITION BY s.shipment_id),
+            false
+        ) AS has_exception
+    FROM staging.stg_shipments s
+    LEFT JOIN staging.stg_scan_events e ON e.shipment_id = s.shipment_id
+)
+INSERT INTO marts.daily_delivery_summary (
+    summary_date,
+    carrier,
+    service_level,
+    total_shipments,
+    delivered_count,
+    on_time_count,
+    delayed_count,
+    exception_count,
+    exception_rate,
+    on_time_rate,
+    avg_delivery_hours,
+    p90_delivery_hours
+)
+SELECT
+    summary_date,
+    carrier,
+    service_level,
+    COUNT(*) AS total_shipments,
+    COUNT(*) FILTER (WHERE is_delivered) AS delivered_count,
+    COUNT(*) FILTER (WHERE is_on_time) AS on_time_count,
+    COUNT(*) FILTER (WHERE is_delayed) AS delayed_count,
+    COUNT(*) FILTER (WHERE has_exception) AS exception_count,
+    ROUND(
+        COUNT(*) FILTER (WHERE has_exception)::numeric / NULLIF(COUNT(*), 0),
+        4
+    ) AS exception_rate,
+    ROUND(
+        COUNT(*) FILTER (WHERE is_on_time)::numeric
+            / NULLIF(COUNT(*) FILTER (WHERE is_delivered), 0),
+        4
+    ) AS on_time_rate,
+    ROUND(AVG(actual_delivery_hours)::numeric, 2) AS avg_delivery_hours,
+    ROUND(
+        (percentile_cont(0.9) WITHIN GROUP (ORDER BY actual_delivery_hours))::numeric,
+        2
+    ) AS p90_delivery_hours
+FROM base
+GROUP BY summary_date, carrier, service_level
+ORDER BY summary_date, carrier, service_level;
+"""
+    target = PLATFORM / "warehouse" / "sql" / "20_marts.sql"
+    with target.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(faulty_mart)
+
+
+def apply_revoked_db_permission():
+    docker(
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "platform",
+        "-d",
+        "logistics",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "REVOKE INSERT ON TABLE raw.shipments FROM ingestion_app;",
+    )
+
+
+def apply_api_rate_limit_retries():
+    patch_file(
+        "api/app/main.py",
+        "app = FastAPI(title=\"Mock Carrier Tracking API\", version=\"1.0.0\", lifespan=lifespan)\n",
+        "app = FastAPI(title=\"Mock Carrier Tracking API\", version=\"1.0.0\", lifespan=lifespan)\n"
+        "\n"
+        "_REQUEST_BUCKETS = {}\n"
+        "_RATE_LIMIT_PER_WINDOW = 6\n"
+        "_RATE_WINDOW_SECONDS = 1.0\n"
+        "\n"
+        "\n"
+        "@app.middleware(\"http\")\n"
+        "async def _throttle(request, call_next):\n"
+        "    import time\n"
+        "\n"
+        "    if request.url.path.startswith(\"/v1/\"):\n"
+        "        bucket = int(time.monotonic() / _RATE_WINDOW_SECONDS)\n"
+        "        key = (bucket, request.headers.get(\"authorization\", \"\"))\n"
+        "        _REQUEST_BUCKETS[key] = _REQUEST_BUCKETS.get(key, 0) + 1\n"
+        "        if _REQUEST_BUCKETS[key] > _RATE_LIMIT_PER_WINDOW:\n"
+        "            return JSONResponse(\n"
+        "                status_code=429,\n"
+        "                content={\"detail\": \"request rate exceeded\"},\n"
+        "                headers={\"Retry-After\": \"1\"},\n"
+        "            )\n"
+        "    return await call_next(request)\n",
+    )
+
+
+def apply_bad_config_value():
+    patch_file(
+        "config/pipeline.yaml",
+        "  min_summary_rows: 100\n",
+        "  min_summary_rows: 50000\n",
+    )
+
+
+def apply_duplicate_malformed_source():
+    patch_file(
+        "common/synthetic.py",
+        "    return {\n        \"shipments\": shipments,\n        \"scans\": scans,",
+        "    if shipments:\n"
+        "        duplicate_shipment = dict(shipments[0])\n"
+        "        shipments.insert(1, duplicate_shipment)\n"
+        "        malformed = dict(shipments[0])\n"
+        "        malformed[\"shipment_id\"] = \"shp-malformed-000001\"\n"
+        "        malformed[\"order_id\"] = \"ord-malformed\"\n"
+        "        malformed[\"tracking_number\"] = \"TRKMALFORMED\"\n"
+        "        malformed[\"service_level\"] = None\n"
+        "        malformed[\"recipient\"] = {\n"
+        "            \"name\": \"\",\n"
+        "            \"email\": \"not-an-email\",\n"
+        "            \"phone\": \"123\",\n"
+        "            \"address\": \"\",\n"
+        "        }\n"
+        "        malformed[\"declared_value_usd\"] = -1.0\n"
+        "        shipments.insert(2, malformed)\n"
+        "    if scans:\n"
+        "        duplicate_scan = dict(scans[0])\n"
+        "        scans.insert(1, duplicate_scan)\n"
+        "    return {\n        \"shipments\": shipments,\n        \"scans\": scans,",
+    )
+
+
+def apply_holiday_false_alarm():
+    patch_file(
+        "config/pipeline.yaml",
+        "  holiday_volume_factors: {}\n",
+        "  holiday_volume_factors:\n    \"2026-12-18\": 0.10\n",
+    )
+
+
+FAULT_HANDLERS = {
+    "upstream_field_renamed": (apply_upstream_field_renamed, "files"),
+    "sql_join_duplicates": (apply_sql_join_duplicates, "files"),
+    "revoked_db_permission": (apply_revoked_db_permission, "restart"),
+    "api_rate_limit_retries": (apply_api_rate_limit_retries, "files"),
+    "bad_config_value": (apply_bad_config_value, "files"),
+    "duplicate_malformed_source": (apply_duplicate_malformed_source, "files"),
+    "holiday_false_alarm": (apply_holiday_false_alarm, "files"),
+}
+
+
+def inject(name):
+    if name not in FAULT_HANDLERS:
+        available = ", ".join(sorted(FAULT_HANDLERS))
+        raise SystemExit(f"unknown fault '{name}'. available: {available}")
+    reset()
+    handler, mode = FAULT_HANDLERS[name]
+    handler()
+    if mode == "files":
+        checkpoint_runtime_repo()
+        docker("up", "-d", "--build", "--force-recreate", "carrier-api", "pipeline", timeout=600)
+    else:
+        docker("restart", "pipeline")
+    state = wait_pipeline_settled()
+    print(f"injection complete: pipeline={state}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Fault harness for the local platform runtime.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    inject_parser = subparsers.add_parser("inject", help="apply a named fault to the running platform")
+    inject_parser.add_argument("name", choices=sorted(FAULT_HANDLERS))
+    subparsers.add_parser("reset", help="restore the clean baseline runtime")
+    list_parser = subparsers.add_parser("list", help="list available fault identifiers")
+    args = parser.parse_args(argv)
+    if args.command == "inject":
+        inject(args.name)
+    elif args.command == "reset":
+        reset()
+    elif args.command == "list":
+        for name in sorted(FAULT_HANDLERS):
+            print(name)
+
+
+if __name__ == "__main__":
+    main()

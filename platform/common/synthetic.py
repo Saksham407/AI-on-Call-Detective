@@ -99,6 +99,7 @@ def generate_dataset(config):
     normal = synthetic.get("normal", {})
     normal_exception_probability = float(normal.get("exception_probability", 0.05))
     normal_delay_probability = float(normal.get("delay_probability", 0.08))
+    holiday_factors = synthetic.get("holiday_volume_factors") or {}
     fault = config.get("fault_injection") or {}
 
     rng = random.Random(seed)
@@ -116,7 +117,10 @@ def generate_dataset(config):
                 base_count = int(service_cfg.get("base_count", 8))
                 promised_hours = int(service_cfg.get("promised_hours", 48))
                 is_anomaly = _matches_fault(fault, ship_date, carrier, service_level)
-                volume_factor = float(fault.get("volume_multiplier", 1.0)) if is_anomaly else 1.0
+                holiday_factor = float(holiday_factors.get(ship_date.isoformat(), 1.0))
+                volume_factor = (
+                    float(fault.get("volume_multiplier", 1.0)) if is_anomaly else holiday_factor
+                )
                 count = max(
                     1,
                     round(
