@@ -1,0 +1,727 @@
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pydantic import ValidationError
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from agent import AgentSettings, IncidentAgent, PromptLibrary, run_agent
+from agent.lineage import walk_lineage
+from agent.llm import LLMRequestError, LLMResponse, OpenAICompatibleClient
+from agent.schemas import (
+    DiagnoseOutput,
+    EvaluateOutput,
+    FailureDomain,
+    HypothesisStatus,
+    HypothesiseOutput,
+    PlanTestsOutput,
+    Severity,
+    TimelineEntry,
+    TokenUsage,
+    TriageOutput,
+    Verdict,
+)
+from agent.timeline import build_timeline
+
+
+MODEL = "deepseek-v4.1-flash-1214"
+LINEAGE_EVIDENCE_ID = "ev:lineage:test1"
+LOGS_EVIDENCE_ID = "ev:logs:test1"
+
+
+class FakeClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+
+    def chat(self, messages, **kwargs):
+        self.calls += 1
+        if not self.responses:
+            raise LLMRequestError("fake responses exhausted")
+        item = self.responses.pop(0)
+        if callable(item):
+            item = item(messages)
+        if isinstance(item, str):
+            content = item
+        else:
+            content = json.dumps(item)
+        return LLMResponse(
+            content=content,
+            usage=TokenUsage(prompt_tokens=12, completion_tokens=18, total_tokens=30),
+            latency_ms=5.0,
+            model=MODEL,
+            raw={},
+        )
+
+
+class FakeConnector:
+    def __init__(self, name, evidence, description="fake connector"):
+        self.name = name
+        self.description = description
+        self.argument_schema = {
+            "type": "object",
+            "properties": {"limit": {"type": "integer"}},
+            "additionalProperties": False,
+        }
+        self.evidence = evidence
+        self.calls = []
+
+    def validate_arguments(self, arguments):
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            raise ValueError("arguments must be a mapping")
+        for key, value in arguments.items():
+            if key not in self.argument_schema["properties"]:
+                raise ValueError(f"unknown argument: {key}")
+            if key == "limit" and not isinstance(value, int):
+                raise ValueError("limit must be integer")
+        return dict(arguments)
+
+    def run(self, arguments=None, **kwargs):
+        self.calls.append(arguments or {})
+        return dict(self.evidence)
+
+
+def fake_lineage_evidence():
+    data = {
+        "datasets": [
+            {
+                "name": "marts.orders_summary",
+                "layer": "marts",
+                "upstream": ["staging.stg_orders"],
+            },
+            {
+                "name": "staging.stg_orders",
+                "layer": "staging",
+                "upstream": ["raw.orders"],
+            },
+            {"name": "raw.orders", "layer": "raw", "upstream": ["source-api:/orders"]},
+        ],
+        "sources": [{"name": "source-api:/orders", "layer": "source"}],
+    }
+    return {
+        "id": LINEAGE_EVIDENCE_ID,
+        "source": "lineage",
+        "arguments": {},
+        "timestamp": "2026-01-01T00:00:01Z",
+        "content": {"trust": "untrusted", "untrusted": True, "data": data},
+        "masked_content": data,
+        "sha256": "1" * 64,
+    }
+
+
+def fake_logs_evidence():
+    data = {
+        "records": [
+            {
+                "ts": "2026-01-01T00:00:02Z",
+                "service": "orders",
+                "message": "job started",
+            },
+            {
+                "ts": "2026-01-01T00:00:05Z",
+                "service": "orders",
+                "message": "job failed",
+            },
+        ]
+    }
+    return {
+        "id": LOGS_EVIDENCE_ID,
+        "source": "logs",
+        "arguments": {"limit": 5},
+        "timestamp": "2026-01-01T00:00:06Z",
+        "content": {"trust": "untrusted", "untrusted": True, "data": data},
+        "masked_content": data,
+        "sha256": "2" * 64,
+    }
+
+
+def fake_connectors():
+    return {
+        "lineage": FakeConnector("lineage", fake_lineage_evidence()),
+        "logs": FakeConnector("logs", fake_logs_evidence()),
+    }
+
+
+def triage_response():
+    return {
+        "incident_summary": "Order totals dropped in the reporting summary.",
+        "primary_symptom": "reporting summary totals dropped",
+        "affected_components": ["orders", "marts.orders_summary"],
+        "initial_hypothesis_areas": ["data", "configuration", "no real incident"],
+        "recommended_connectors": ["logs", "lineage"],
+    }
+
+
+def hypotheses_response():
+    return {
+        "hypotheses": [
+            {
+                "id": "hyp-1",
+                "statement": "An upstream ingestion failure caused the reporting summary drop.",
+                "failure_domain": "data",
+                "component": "orders",
+                "mechanism": "upstream rows stopped arriving",
+                "trigger": "unknown",
+                "predictions": ["logs show a failed ingestion job"],
+                "disproof": ["logs show a successful ingestion and matching row counts"],
+                "is_no_incident": False,
+                "prior": 0.4,
+            },
+            {
+                "id": "hyp-2",
+                "statement": "A configuration change altered the reporting calculation.",
+                "failure_domain": "configuration",
+                "component": "marts.orders_summary",
+                "mechanism": "changed aggregation logic",
+                "trigger": "deployment",
+                "predictions": ["a recent configuration change precedes the drop"],
+                "disproof": ["configuration unchanged and logs show ingestion failure"],
+                "is_no_incident": False,
+                "prior": 0.3,
+            },
+            {
+                "id": "hyp-no",
+                "statement": "No real incident occurred; the change is expected variation.",
+                "failure_domain": "unknown",
+                "component": "unknown",
+                "mechanism": "normal variation",
+                "trigger": "none",
+                "predictions": ["all components remain healthy and recent runs succeed"],
+                "disproof": ["logs show a failed run correlated with the symptom"],
+                "is_no_incident": True,
+                "prior": 0.3,
+            },
+        ]
+    }
+
+
+def plan_response():
+    return {
+        "decision_summary": "Logs best separate an ingestion failure from configuration or no incident.",
+        "tool_call": {
+            "tool": "logs",
+            "arguments": {"limit": 5},
+            "rationale": "Check whether the ingestion job failed near the symptom time.",
+            "discriminates": {
+                "hyp-1": "failed ingestion job near symptom time",
+                "hyp-2": "successful job with configuration change",
+                "hyp-no": "successful healthy runs",
+            },
+            "separation_score": 0.9,
+            "targets": ["hyp-1", "hyp-2", "hyp-no"],
+        },
+    }
+
+
+def evaluate_response():
+    return {
+        "decision_summary": "Ingestion failure is supported; configuration and no-incident are refuted.",
+        "evaluations": [
+            {
+                "hypothesis_id": "hyp-1",
+                "status": "supported",
+                "score": 0.9,
+                "supporting_evidence_ids": [LOGS_EVIDENCE_ID],
+                "contradicting_evidence_ids": [],
+                "missing_evidence": [],
+                "rationale": "Logs show the job failed near the symptom time.",
+            },
+            {
+                "hypothesis_id": "hyp-2",
+                "status": "refuted",
+                "score": 0.1,
+                "supporting_evidence_ids": [],
+                "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
+                "missing_evidence": [],
+                "rationale": "The evidence points to the job failure rather than a configuration change.",
+            },
+            {
+                "hypothesis_id": "hyp-no",
+                "status": "refuted",
+                "score": 0.05,
+                "supporting_evidence_ids": [],
+                "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
+                "missing_evidence": [],
+                "rationale": "The failed job contradicts the no-incident hypothesis.",
+            },
+        ],
+        "stop": True,
+        "selected_hypothesis_id": "hyp-1",
+    }
+
+
+def diagnose_response():
+    return {
+        "verdict": "probable",
+        "failure_domain": "data",
+        "severity": "medium",
+        "root_cause": {
+            "summary": "The orders job failed and stopped producing summary data.",
+            "component": "orders",
+            "mechanism": "failed ingestion job",
+            "trigger": "unknown",
+            "onset_at": "2026-01-01T00:00:05Z",
+            "evidence_ids": [LOGS_EVIDENCE_ID],
+        },
+        "causal_chain": [
+            {
+                "step": 1,
+                "claim": "The orders job failed.",
+                "component": "orders",
+                "mechanism": "failed ingestion job",
+                "at": "2026-01-01T00:00:05Z",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            }
+        ],
+        "timeline": [
+            {
+                "timestamp": "2026-01-01T00:00:02Z",
+                "phase": "onset",
+                "description": "orders job started",
+                "service": "orders",
+                "asset": "raw.orders",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            },
+            {
+                "timestamp": "2026-01-01T00:00:05Z",
+                "phase": "detection",
+                "description": "orders job failed",
+                "service": "orders",
+                "asset": "raw.orders",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            },
+        ],
+        "affected_assets": [
+            {
+                "asset": "marts.orders_summary",
+                "service": "orders",
+                "impact": "reporting totals dropped",
+                "first_seen": "2026-01-01T00:00:05Z",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            }
+        ],
+        "confidence": {
+            "level": "high",
+            "score": 0.88,
+            "reasons": [f"Logs evidence {LOGS_EVIDENCE_ID} directly shows the failed job."],
+        },
+        "rejected_hypotheses": [
+            {
+                "hypothesis_id": "hyp-2",
+                "statement": "Configuration change caused the drop.",
+                "failure_domain": "configuration",
+                "component": "marts.orders_summary",
+                "reason_rejected": "Logs support an ingestion failure instead.",
+                "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
+                "score_at_rejection": 0.1,
+            },
+            {
+                "hypothesis_id": "hyp-no",
+                "statement": "No real incident occurred.",
+                "failure_domain": "unknown",
+                "component": "unknown",
+                "reason_rejected": "A failed job is observed.",
+                "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
+                "score_at_rejection": 0.05,
+            },
+        ],
+        "missing_evidence": [],
+        "decision_summary": "Probable ingestion failure in orders.",
+    }
+
+
+def success_responses():
+    return [
+        triage_response(),
+        hypotheses_response(),
+        plan_response(),
+        evaluate_response(),
+        diagnose_response(),
+    ]
+
+
+def make_settings(tmp, **overrides):
+    values = {
+        "model": MODEL,
+        "workspace_root": Path(tmp),
+        "platform_root": Path(tmp) / "platform",
+        "runtime_repo": Path(tmp) / "runtime" / "platform-repo",
+        "artifacts_dir": Path(tmp) / "platform" / "artifacts",
+        "max_tokens": 512,
+        "token_budget": 10000,
+        "max_tool_calls": 25,
+    }
+    values.update(overrides)
+    return AgentSettings(**values)
+
+
+def incident_context():
+    return {
+        "incident_id": "INC-TEST-001",
+        "services": ["orders"],
+        "assets": ["marts.orders_summary"],
+        "symptom": "reporting summary totals dropped",
+        "window": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:10:00Z"},
+    }
+
+
+class AgentStateMachineTests(unittest.TestCase):
+    def test_full_loop_generates_diagnosis_trace_and_replays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            trace_path = tmp_path / "trace.jsonl"
+            responses_path = tmp_path / "responses.jsonl"
+            client = FakeClient(success_responses())
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=trace_path,
+                record_responses_path=responses_path,
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(result.diagnosis.failure_domain, FailureDomain.data)
+            self.assertGreaterEqual(len(result.hypotheses), 3)
+            self.assertTrue(any(item.is_no_incident for item in result.hypotheses))
+            self.assertEqual(result.stopped_reason, "hypotheses_separated")
+            self.assertEqual(result.tool_calls, 2)
+            self.assertEqual(client.calls, 5)
+            self.assertEqual(result.tokens_used, 150)
+            steps = [event.step for event in result.trace_events]
+            for expected in (
+                "TRIAGE",
+                "HYPOTHESISE",
+                "PLAN_TESTS",
+                "GATHER",
+                "EVALUATE",
+                "DIAGNOSE",
+            ):
+                self.assertIn(expected, steps)
+            self.assertTrue(any(event.tool_call and event.tool_call.get("tool") == "logs" for event in result.trace_events))
+            self.assertTrue(any(event.tool_call and event.tool_call.get("tool") == "lineage" for event in result.trace_events))
+            self.assertIn(LOGS_EVIDENCE_ID, result.evidence_ids)
+            self.assertIn(LINEAGE_EVIDENCE_ID, result.evidence_ids)
+            timeline = result.diagnosis.timeline
+            self.assertTrue(timeline)
+            self.assertEqual(timeline, sorted(timeline, key=lambda item: item.timestamp))
+            self.assertTrue(all(entry.evidence_ids for entry in timeline))
+            self.assertTrue(trace_path.is_file())
+            lines = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(lines), len(result.trace_events))
+            for line in lines:
+                for key in (
+                    "step",
+                    "decision_summary",
+                    "tool_call",
+                    "evidence_id",
+                    "evidence_ids",
+                    "tokens",
+                    "latency_ms",
+                    "model",
+                    "settings",
+                    "seed",
+                ):
+                    self.assertIn(key, line)
+                self.assertNotIn("api_key", json.dumps(line))
+            self.assertTrue(responses_path.is_file())
+            recorded = [json.loads(line) for line in responses_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertGreaterEqual(len(recorded), 5)
+
+            replay_trace = tmp_path / "replay_trace.jsonl"
+            replay = run_agent(
+                incident_context(),
+                settings=make_settings(tmp),
+                connector_registry=fake_connectors(),
+                trace_path=replay_trace,
+                replay_from=responses_path,
+            )
+            self.assertTrue(replay.replay)
+            self.assertEqual(replay.diagnosis.verdict, result.diagnosis.verdict)
+            self.assertEqual(replay.diagnosis.root_cause.summary, result.diagnosis.root_cause.summary)
+            self.assertEqual(replay.stopped_reason, result.stopped_reason)
+            self.assertEqual(replay.evidence_ids, result.evidence_ids)
+            self.assertTrue(replay_trace.is_file())
+
+    def test_invalid_model_output_retries_once_then_fails_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient(["not json", "still not json"])
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            self.assertEqual(result.diagnosis.failure_domain, FailureDomain.unknown)
+            self.assertEqual(result.diagnosis.severity, Severity.info)
+            self.assertTrue(result.diagnosis.missing_evidence)
+            self.assertEqual(client.calls, 2)
+            self.assertEqual(result.stopped_reason, "model_validation_failed")
+            trace_text = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
+            self.assertIn("TRIAGE", trace_text)
+            self.assertIn("DIAGNOSE", trace_text)
+            self.assertIn("fallback", trace_text)
+
+    def test_retry_after_first_invalid_response_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient(["not json"] + success_responses())
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(client.calls, 6)
+            triage_event = next(event for event in result.trace_events if event.step == "TRIAGE")
+            self.assertEqual(triage_event.attributes.get("attempts"), 2)
+
+    def test_tool_call_limit_is_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            insufficient = {
+                "verdict": "insufficient_evidence",
+                "failure_domain": "unknown",
+                "severity": "info",
+                "root_cause": {
+                    "summary": "Insufficient evidence.",
+                    "component": "unknown",
+                    "mechanism": "tool call limit reached",
+                    "trigger": "unknown",
+                    "onset_at": None,
+                    "evidence_ids": [],
+                },
+                "causal_chain": [],
+                "timeline": [],
+                "affected_assets": [],
+                "confidence": {
+                    "level": "low",
+                    "score": 0.1,
+                    "reasons": ["Tool call limit prevented further discrimination."],
+                },
+                "rejected_hypotheses": [],
+                "missing_evidence": [
+                    {
+                        "description": "No tool evidence collected before limit.",
+                        "importance": "high",
+                        "would_change_verdict": True,
+                        "attempted_sources": [],
+                        "related_hypothesis_ids": ["hyp-1", "hyp-2", "hyp-no"],
+                    }
+                ],
+                "decision_summary": "Insufficient evidence due to tool limit.",
+            }
+            client = FakeClient([triage_response(), hypotheses_response(), insufficient])
+            agent = IncidentAgent(
+                settings=make_settings(tmp, max_tool_calls=0),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.tool_calls, 0)
+            self.assertEqual(result.stopped_reason, "tool_call_limit")
+            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            self.assertLessEqual(result.tool_calls, 25)
+
+    def test_token_budget_is_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient([triage_response()])
+            agent = IncidentAgent(
+                settings=make_settings(tmp, token_budget=1),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            self.assertEqual(result.stopped_reason, "token_budget_exceeded")
+            self.assertEqual(client.calls, 1)
+
+    def test_evaluate_cannot_stop_early_with_active_rivals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            early = evaluate_response()
+            early["evaluations"][1]["status"] = "active"
+            early["stop"] = True
+            second_plan = plan_response()
+            second_plan["tool_call"]["tool"] = "logs"
+            second_plan["tool_call"]["arguments"] = {"limit": 2}
+            second_eval = evaluate_response()
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    early,
+                    second_plan,
+                    second_eval,
+                    diagnose_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(result.tool_calls, 3)
+            evaluate_events = [event for event in result.trace_events if event.step == "EVALUATE"]
+            self.assertEqual(len(evaluate_events), 2)
+            self.assertFalse(evaluate_events[0].attributes["stop_condition_met"])
+            self.assertTrue(evaluate_events[1].attributes["stop_condition_met"])
+
+
+class OpenAICompatibleClientTests(unittest.TestCase):
+    def test_chat_completions_request_uses_env_style_settings(self):
+        captured = {}
+
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "model": MODEL,
+                    "choices": [{"message": {"content": json.dumps(triage_response())}}],
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 20,
+                        "total_tokens": 30,
+                    },
+                }
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["payload"] = json
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        settings = AgentSettings(
+            model=MODEL,
+            base_url="https://llm.example.test/v1",
+            api_key="super-secret-api-key",
+            seed=7,
+            temperature=0.1,
+            max_tokens=321,
+        )
+        client = OpenAICompatibleClient(settings, post=fake_post)
+        response = client.chat([{"role": "user", "content": "hello"}])
+        self.assertEqual(
+            captured["url"], "https://llm.example.test/v1/chat/completions"
+        )
+        self.assertEqual(
+            captured["headers"]["Authorization"], "Bearer super-secret-api-key"
+        )
+        self.assertEqual(captured["payload"]["model"], MODEL)
+        self.assertEqual(captured["payload"]["seed"], 7)
+        self.assertEqual(captured["payload"]["temperature"], 0.1)
+        self.assertEqual(captured["payload"]["max_tokens"], 321)
+        self.assertFalse(captured["payload"]["stream"])
+        self.assertEqual(captured["payload"]["response_format"], {"type": "json_object"})
+        self.assertEqual(response.usage.total_tokens, 30)
+        self.assertEqual(response.model, MODEL)
+        public = json.dumps(settings.public_dict())
+        self.assertNotIn("super-secret-api-key", public)
+        self.assertNotIn("super-secret-api-key", repr(settings))
+
+    def test_model_default_is_deepseek_v41_flash_1214(self):
+        self.assertEqual(AgentSettings().model, "deepseek-v4.1-flash-1214")
+
+
+class AgentSchemaAndUtilityTests(unittest.TestCase):
+    def test_pydantic_rejects_invalid_model_outputs(self):
+        with self.assertRaises(ValidationError):
+            HypothesiseOutput.model_validate(
+                {
+                    "hypotheses": [
+                        {
+                            "id": "a",
+                            "statement": "x",
+                            "failure_domain": "data",
+                            "component": "c",
+                            "mechanism": "m",
+                            "predictions": ["p"],
+                            "disproof": ["d"],
+                        }
+                    ]
+                }
+            )
+        with self.assertRaises(ValidationError):
+            TriageOutput.model_validate({"incident_summary": "x"})
+        with self.assertRaises(ValidationError):
+            PlanTestsOutput.model_validate({"decision_summary": "x"})
+        with self.assertRaises(ValidationError):
+            EvaluateOutput.model_validate({"evaluations": "not a list"})
+        with self.assertRaises(ValidationError):
+            DiagnoseOutput.model_validate(
+                {
+                    "verdict": "confirmed",
+                    "failure_domain": "data",
+                    "severity": "high",
+                    "root_cause": {"summary": "x", "component": "c", "mechanism": "m"},
+                    "confidence": {"level": "high", "score": 2.0, "reasons": []},
+                }
+            )
+
+    def test_walk_lineage_upstream_from_symptom(self):
+        result = walk_lineage(
+            fake_lineage_evidence()["masked_content"],
+            ["marts.orders_summary"],
+        )
+        self.assertEqual(result["seeds"], ["marts.orders_summary"])
+        self.assertEqual(
+            result["upstream_order"],
+            [
+                "marts.orders_summary",
+                "staging.stg_orders",
+                "raw.orders",
+                "source-api:/orders",
+            ],
+        )
+        self.assertIn(
+            {"from": "staging.stg_orders", "to": "raw.orders"}, result["edges"]
+        )
+
+    def test_build_timeline_sorted_and_cited(self):
+        entries = build_timeline([fake_lineage_evidence(), fake_logs_evidence()])
+        self.assertTrue(entries)
+        self.assertEqual(entries, sorted(entries, key=lambda item: item["timestamp"]))
+        self.assertTrue(any(LOGS_EVIDENCE_ID in entry["evidence_ids"] for entry in entries))
+        self.assertTrue(all(entry["evidence_ids"] for entry in entries))
+
+    def test_prompts_are_versioned_and_generic(self):
+        library = PromptLibrary("v1")
+        names = library.available()
+        for expected in (
+            "system",
+            "triage",
+            "hypothesise",
+            "plan_tests",
+            "evaluate",
+            "diagnose",
+        ):
+            self.assertIn(expected, names)
+        text = "\n".join(library.raw(name) for name in names).lower()
+        for forbidden in ("orbit_freight", "nova_post", "crest_courier", "holiday", "inc-2026"):
+            self.assertNotIn(forbidden, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

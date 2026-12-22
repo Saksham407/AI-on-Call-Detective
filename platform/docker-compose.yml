@@ -72,6 +72,7 @@ services:
     environment:
       DATABASE_URL: postgresql://ingestion_app:${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
       ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      AGENT_READONLY_DATABASE_URL: postgresql://agent_ro:${AGENT_RO_PASSWORD:-agent_ro_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
       INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD:-ingestion_fake_password_do_not_use}
       CARRIER_API_BASE_URL: http://carrier-api:8000
       CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
@@ -91,6 +92,24 @@ services:
         condition: service_healthy
       pipeline:
         condition: service_healthy
+
+  agent:
+    profiles: ["agent"]
+    build:
+      context: .
+      dockerfile: ingestion/Dockerfile
+    working_dir: /workspace
+    environment:
+      WORKSPACE_ROOT: /workspace
+      PLATFORM_ROOT: /workspace/platform
+      RUNTIME_REPO: /workspace/runtime/platform-repo
+      AGENT_READONLY_DATABASE_URL: postgresql://agent_ro:${AGENT_RO_PASSWORD:-agent_ro_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+    volumes:
+      - ..:/workspace:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-c", "import connectors; print(len(connectors.CONNECTORS))"]
 
 volumes:
   postgres_data:

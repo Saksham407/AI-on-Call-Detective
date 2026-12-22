@@ -1,0 +1,690 @@
+from datetime import date, datetime, time, timezone
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def parse_datetime_value(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        result = value
+    elif isinstance(value, date):
+        result = datetime.combine(value, time.min, tzinfo=timezone.utc)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if len(text) == 10:
+            try:
+                result = datetime.combine(date.fromisoformat(text), time.min, tzinfo=timezone.utc)
+            except ValueError:
+                result = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        else:
+            result = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    else:
+        raise ValueError("invalid datetime value")
+    if result.tzinfo is None:
+        result = result.replace(tzinfo=timezone.utc)
+    return result.astimezone(timezone.utc)
+
+
+class AgentState(str, Enum):
+    TRIAGE = "TRIAGE"
+    HYPOTHESISE = "HYPOTHESISE"
+    PLAN_TESTS = "PLAN_TESTS"
+    GATHER = "GATHER"
+    EVALUATE = "EVALUATE"
+    DIAGNOSE = "DIAGNOSE"
+
+
+class HypothesisStatus(str, Enum):
+    active = "active"
+    supported = "supported"
+    refuted = "refuted"
+    selected = "selected"
+    rejected = "rejected"
+
+
+class Verdict(str, Enum):
+    confirmed = "confirmed"
+    probable = "probable"
+    no_incident = "no_incident"
+    insufficient_evidence = "insufficient_evidence"
+
+
+class FailureDomain(str, Enum):
+    application = "application"
+    configuration = "configuration"
+    dependency = "dependency"
+    infrastructure = "infrastructure"
+    network = "network"
+    data = "data"
+    security = "security"
+    capacity = "capacity"
+    unknown = "unknown"
+
+
+class Severity(str, Enum):
+    critical = "critical"
+    high = "high"
+    medium = "medium"
+    low = "low"
+    info = "info"
+
+
+class ConfidenceLevel(str, Enum):
+    high = "high"
+    medium = "medium"
+    low = "low"
+
+
+class TimelinePhase(str, Enum):
+    onset = "onset"
+    propagation = "propagation"
+    detection = "detection"
+    mitigation = "mitigation"
+    unknown = "unknown"
+
+
+class TokenUsage(BaseModel):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+    def __add__(self, other):
+        if other is None:
+            return self
+        return TokenUsage(
+            prompt_tokens=self.prompt_tokens + int(other.prompt_tokens),
+            completion_tokens=self.completion_tokens + int(other.completion_tokens),
+            total_tokens=self.total_tokens + int(other.total_tokens),
+        )
+
+
+class IncidentContext(BaseModel):
+    incident_id: str
+    services: list[str] = Field(default_factory=list)
+    assets: list[str] = Field(default_factory=list)
+    symptom: str
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        window = value.pop("window", None)
+        if isinstance(window, dict):
+            value.setdefault("window_start", window.get("start"))
+            value.setdefault("window_end", window.get("end"))
+        if isinstance(value.get("services"), str):
+            value["services"] = [value["services"]]
+        if isinstance(value.get("assets"), str):
+            value["assets"] = [value["assets"]]
+        if "affected_assets" in value and "assets" not in value:
+            value["assets"] = value["affected_assets"]
+        return value
+
+    @field_validator("window_start", "window_end", mode="before")
+    @classmethod
+    def _parse_dt(cls, value):
+        return parse_datetime_value(value)
+
+
+class Evidence(BaseModel):
+    id: str
+    source: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    timestamp: datetime | str | None = None
+    content: Any = None
+    masked_content: Any = None
+    sha256: str = ""
+    untrusted: bool = True
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def _parse_timestamp(cls, value):
+        if isinstance(value, str):
+            return parse_datetime_value(value) or value
+        return value
+
+
+class TriageOutput(BaseModel):
+    incident_summary: str
+    primary_symptom: str
+    affected_components: list[str] = Field(default_factory=list)
+    initial_hypothesis_areas: list[str] = Field(default_factory=list)
+    recommended_connectors: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        for key in ("affected_components", "initial_hypothesis_areas", "recommended_connectors"):
+            if isinstance(value.get(key), str):
+                value[key] = [value[key]]
+        if "summary" in value and "incident_summary" not in value:
+            value["incident_summary"] = value["summary"]
+        if "symptom" in value and "primary_symptom" not in value:
+            value["primary_symptom"] = value["symptom"]
+        if "components" in value and "affected_components" not in value:
+            value["affected_components"] = value["components"]
+        if "areas" in value and "initial_hypothesis_areas" not in value:
+            value["initial_hypothesis_areas"] = value["areas"]
+        if "connectors" in value and "recommended_connectors" not in value:
+            value["recommended_connectors"] = value["connectors"]
+        return value
+
+
+class Hypothesis(BaseModel):
+    id: str
+    statement: str
+    failure_domain: FailureDomain
+    component: str
+    mechanism: str
+    trigger: str | None = None
+    predictions: list[str] = Field(min_length=1)
+    disproof: list[str] = Field(min_length=1)
+    is_no_incident: bool = False
+    prior: float = Field(default=0.5, ge=0.0, le=1.0)
+    supporting_evidence_ids: list[str] = Field(default_factory=list)
+    contradicting_evidence_ids: list[str] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    score: float = Field(default=0.0, ge=0.0, le=1.0)
+    status: HypothesisStatus = HypothesisStatus.active
+    rejection_reason: str | None = None
+    generator: str = "llm"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        for alias in ("predicted_observations", "predicts", "predictions"):
+            if alias in value and "predictions" not in value:
+                value["predictions"] = value[alias]
+        if "predictions" in value and isinstance(value["predictions"], str):
+            value["predictions"] = [value["predictions"]]
+        for alias in (
+            "falsifiers",
+            "disproofs",
+            "what_would_disprove_it",
+            "falsification",
+            "disproved_by",
+        ):
+            if alias in value and "disproof" not in value:
+                value["disproof"] = value[alias]
+        if "disproof" in value and isinstance(value["disproof"], str):
+            value["disproof"] = [value["disproof"]]
+        if "domain" in value and "failure_domain" not in value:
+            value["failure_domain"] = value["domain"]
+        if "no_incident" in value and "is_no_incident" not in value:
+            value["is_no_incident"] = value["no_incident"]
+        if "hypothesis" in value and "statement" not in value:
+            value["statement"] = value["hypothesis"]
+        return value
+
+
+class HypothesiseOutput(BaseModel):
+    hypotheses: list[Hypothesis]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if isinstance(data, list):
+            return {"hypotheses": data}
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "hypotheses" not in value and "candidates" in value:
+            value["hypotheses"] = value["candidates"]
+        hypotheses = value.get("hypotheses")
+        if isinstance(hypotheses, list):
+            normalized = []
+            for index, item in enumerate(hypotheses):
+                if isinstance(item, dict):
+                    item = dict(item)
+                    if not item.get("id"):
+                        item["id"] = f"hyp-{index + 1}"
+                normalized.append(item)
+            value["hypotheses"] = normalized
+        return value
+
+    @model_validator(mode="after")
+    def _validate_set(self):
+        if len(self.hypotheses) < 3:
+            raise ValueError("at least three competing hypotheses are required")
+        ids = [item.id for item in self.hypotheses]
+        if len(set(ids)) != len(ids):
+            raise ValueError("hypothesis ids must be unique")
+        if not any(item.is_no_incident for item in self.hypotheses):
+            raise ValueError("one hypothesis must represent no real incident")
+        return self
+
+
+class PlannedToolCall(BaseModel):
+    tool: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    rationale: str = ""
+    discriminates: dict[str, str] = Field(default_factory=dict)
+    separation_score: float = 0.0
+    targets: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "tool_name" in value and "tool" not in value:
+            value["tool"] = value["tool_name"]
+        if "connector" in value and "tool" not in value:
+            value["tool"] = value["connector"]
+        if "args" in value and "arguments" not in value:
+            value["arguments"] = value["args"]
+        if "why" in value and "rationale" not in value:
+            value["rationale"] = value["why"]
+        if "separates" in value and "discriminates" not in value:
+            value["discriminates"] = value["separates"]
+        if isinstance(value.get("arguments"), str):
+            try:
+                import json
+
+                value["arguments"] = json.loads(value["arguments"])
+            except Exception:
+                pass
+        discriminates = value.get("discriminates")
+        if isinstance(discriminates, list):
+            mapped = {}
+            for item in discriminates:
+                if isinstance(item, dict):
+                    hypothesis_id = item.get("hypothesis_id") or item.get("id")
+                    outcome = item.get("expected_outcome") or item.get("outcome") or item.get("prediction")
+                    if hypothesis_id:
+                        mapped[str(hypothesis_id)] = str(outcome or "")
+            value["discriminates"] = mapped
+        if isinstance(value.get("targets"), str):
+            value["targets"] = [value["targets"]]
+        return value
+
+
+class PlanTestsOutput(BaseModel):
+    decision_summary: str = ""
+    tool_call: PlannedToolCall
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "tool_call" not in value and "tool" in value:
+            tool_call = {
+                key: value.get(key)
+                for key in (
+                    "tool",
+                    "arguments",
+                    "rationale",
+                    "discriminates",
+                    "separation_score",
+                    "targets",
+                )
+                if key in value
+            }
+            value["tool_call"] = tool_call
+        if not value.get("decision_summary"):
+            tool_call = value.get("tool_call") or {}
+            if isinstance(tool_call, dict) and tool_call.get("rationale"):
+                value["decision_summary"] = str(tool_call["rationale"])
+        return value
+
+
+class HypothesisEvaluation(BaseModel):
+    hypothesis_id: str
+    status: HypothesisStatus
+    score: float = Field(default=0.0, ge=0.0, le=1.0)
+    supporting_evidence_ids: list[str] = Field(default_factory=list)
+    contradicting_evidence_ids: list[str] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "id" in value and "hypothesis_id" not in value:
+            value["hypothesis_id"] = value["id"]
+        if "hypothesis" in value and "hypothesis_id" not in value:
+            value["hypothesis_id"] = value["hypothesis"]
+        if isinstance(value.get("status"), str):
+            value["status"] = value["status"].strip().lower()
+        if "supporting_evidence" in value and "supporting_evidence_ids" not in value:
+            value["supporting_evidence_ids"] = value["supporting_evidence"]
+        if "support" in value and "supporting_evidence_ids" not in value:
+            value["supporting_evidence_ids"] = value["support"]
+        if "evidence_for" in value and "supporting_evidence_ids" not in value:
+            value["supporting_evidence_ids"] = value["evidence_for"]
+        if "contradicting_evidence" in value and "contradicting_evidence_ids" not in value:
+            value["contradicting_evidence_ids"] = value["contradicting_evidence"]
+        if "contradictions" in value and "contradicting_evidence_ids" not in value:
+            value["contradicting_evidence_ids"] = value["contradictions"]
+        if "evidence_against" in value and "contradicting_evidence_ids" not in value:
+            value["contradicting_evidence_ids"] = value["evidence_against"]
+        if "gaps" in value and "missing_evidence" not in value:
+            value["missing_evidence"] = value["gaps"]
+        for key in ("supporting_evidence_ids", "contradicting_evidence_ids", "missing_evidence"):
+            if isinstance(value.get(key), str):
+                value[key] = [value[key]]
+        return value
+
+
+class EvaluateOutput(BaseModel):
+    decision_summary: str = ""
+    evaluations: list[HypothesisEvaluation]
+    stop: bool = False
+    selected_hypothesis_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "evaluations" not in value and "hypotheses" in value:
+            value["evaluations"] = value["hypotheses"]
+        return value
+
+
+class RootCause(BaseModel):
+    summary: str
+    component: str
+    mechanism: str
+    trigger: str = "unknown"
+    onset_at: datetime | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("onset_at", mode="before")
+    @classmethod
+    def _parse_onset(cls, value):
+        return parse_datetime_value(value)
+
+
+class CausalStep(BaseModel):
+    step: int = Field(ge=1)
+    claim: str
+    component: str
+    mechanism: str
+    at: datetime | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("at", mode="before")
+    @classmethod
+    def _parse_at(cls, value):
+        return parse_datetime_value(value)
+
+
+class TimelineEntry(BaseModel):
+    timestamp: datetime
+    phase: TimelinePhase = TimelinePhase.unknown
+    description: str
+    service: str | None = None
+    asset: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "time" in value and "timestamp" not in value:
+            value["timestamp"] = value["time"]
+        if isinstance(value.get("phase"), str):
+            phase = value["phase"].strip().lower()
+            aliases = {
+                "start": "onset",
+                "begin": "onset",
+                "started": "onset",
+                "detect": "detection",
+                "detected": "detection",
+                "mitigate": "mitigation",
+                "mitigated": "mitigation",
+                "resolved": "mitigation",
+                "propagated": "propagation",
+            }
+            value["phase"] = aliases.get(phase, phase)
+        return value
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def _parse_timestamp(cls, value):
+        return parse_datetime_value(value)
+
+
+class AffectedAsset(BaseModel):
+    asset: str
+    service: str | None = None
+    impact: str
+    first_seen: datetime | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("first_seen", mode="before")
+    @classmethod
+    def _parse_first_seen(cls, value):
+        return parse_datetime_value(value)
+
+
+class Confidence(BaseModel):
+    level: ConfidenceLevel
+    score: float = Field(ge=0.0, le=1.0)
+    reasons: list[str] = Field(min_length=1)
+
+
+class RejectedHypothesis(BaseModel):
+    hypothesis_id: str
+    statement: str
+    failure_domain: FailureDomain
+    component: str
+    reason_rejected: str
+    contradicting_evidence_ids: list[str] = Field(default_factory=list)
+    score_at_rejection: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class MissingEvidence(BaseModel):
+    description: str
+    importance: Literal["high", "medium", "low"]
+    would_change_verdict: bool
+    attempted_sources: list[str] = Field(default_factory=list)
+    related_hypothesis_ids: list[str] = Field(default_factory=list)
+
+
+class DiagnoseOutput(BaseModel):
+    verdict: Verdict
+    failure_domain: FailureDomain
+    severity: Severity
+    root_cause: RootCause
+    causal_chain: list[CausalStep] = Field(default_factory=list)
+    timeline: list[TimelineEntry] = Field(default_factory=list)
+    affected_assets: list[AffectedAsset] = Field(default_factory=list)
+    confidence: Confidence
+    rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
+    missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    decision_summary: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if isinstance(value.get("root_cause"), str):
+            value["root_cause"] = {
+                "summary": value["root_cause"],
+                "component": "unknown",
+                "mechanism": "unknown",
+                "trigger": "unknown",
+                "onset_at": None,
+                "evidence_ids": [],
+            }
+        if isinstance(value.get("confidence"), str):
+            value["confidence"] = {
+                "level": "medium",
+                "score": 0.5,
+                "reasons": [value["confidence"]],
+            }
+        return value
+
+
+class DiagnosisWindow(BaseModel):
+    start: datetime | None = None
+    end: datetime | None = None
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def _parse_window(cls, value):
+        return parse_datetime_value(value)
+
+
+class DiagnosisMetadata(BaseModel):
+    pipeline_version: str = "1.0"
+    generator: str = "none"
+    llm_used: bool = False
+    signal_count: int = 0
+    duration_ms: float = 0.0
+    stop_reason: str = ""
+    tool_calls: int = 0
+    tokens_used: int = 0
+    model: str = ""
+    prompt_version: str = "v1"
+    seed: int | None = None
+    replay: bool = False
+    hypotheses_count: int = 0
+
+
+class Diagnosis(BaseModel):
+    schema_version: str = "1.0"
+    incident_id: str
+    trace_id: str
+    generated_at: datetime
+    window: DiagnosisWindow = Field(default_factory=DiagnosisWindow)
+    verdict: Verdict
+    failure_domain: FailureDomain
+    severity: Severity
+    root_cause: RootCause
+    causal_chain: list[CausalStep] = Field(default_factory=list)
+    timeline: list[TimelineEntry] = Field(default_factory=list)
+    affected_assets: list[AffectedAsset] = Field(default_factory=list)
+    confidence: Confidence
+    rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
+    missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: DiagnosisMetadata = Field(default_factory=DiagnosisMetadata)
+
+    @field_validator("generated_at", mode="before")
+    @classmethod
+    def _parse_generated_at(cls, value):
+        return parse_datetime_value(value)
+
+
+class TraceEvent(BaseModel):
+    schema_version: str = "1.0"
+    trace_id: str
+    incident_id: str
+    seq: int = Field(ge=0)
+    timestamp: datetime
+    step: str
+    state: str | None = None
+    status: str = "ok"
+    decision_summary: str = ""
+    tool_call: dict[str, Any] | None = None
+    evidence_id: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    latency_ms: float | None = None
+    model: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
+    seed: int | None = None
+    error: dict[str, Any] | None = None
+    attributes: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def _parse_timestamp(cls, value):
+        return parse_datetime_value(value)
+
+
+class AgentRunResult(BaseModel):
+    trace_id: str
+    incident_id: str
+    diagnosis: Diagnosis
+    hypotheses: list[Hypothesis] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    trace_events: list[TraceEvent] = Field(default_factory=list)
+    trace_path: str | None = None
+    model_responses_path: str | None = None
+    tool_calls: int = 0
+    tokens_used: int = 0
+    stopped_reason: str = ""
+    replay: bool = False
+
+
+def _evidence_refs(model):
+    refs = []
+    refs.extend(model.root_cause.evidence_ids)
+    for step in model.causal_chain:
+        refs.extend(step.evidence_ids)
+    for entry in model.timeline:
+        refs.extend(entry.evidence_ids)
+    for asset in model.affected_assets:
+        refs.extend(asset.evidence_ids)
+    for rejected in model.rejected_hypotheses:
+        refs.extend(rejected.contradicting_evidence_ids)
+    return refs
+
+
+def validate_diagnosis(diagnosis, evidence_ids=None):
+    errors = []
+    known = set(evidence_ids) if evidence_ids is not None else {item.get("id") for item in diagnosis.evidence}
+    for ref in _evidence_refs(diagnosis):
+        if ref not in known:
+            errors.append(f"unknown evidence reference: {ref}")
+    if diagnosis.causal_chain:
+        steps = [step.step for step in diagnosis.causal_chain]
+        if steps != list(range(1, len(steps) + 1)):
+            errors.append("causal_chain steps must be contiguous from 1")
+        for step in diagnosis.causal_chain:
+            if not step.evidence_ids:
+                errors.append(f"causal step {step.step} has no evidence ids")
+        times = [step.at for step in diagnosis.causal_chain if step.at is not None]
+        if any(times[i] > times[i + 1] for i in range(len(times) - 1)):
+            errors.append("causal_chain times must be non-decreasing")
+    timestamps = [entry.timestamp for entry in diagnosis.timeline]
+    if any(timestamps[i] > timestamps[i + 1] for i in range(len(timestamps) - 1)):
+        errors.append("timeline must be sorted ascending")
+    if diagnosis.verdict in (Verdict.confirmed, Verdict.probable):
+        if not diagnosis.root_cause.evidence_ids:
+            errors.append("confirmed/probable diagnosis requires root_cause evidence ids")
+        if not diagnosis.affected_assets:
+            errors.append("confirmed/probable diagnosis requires affected assets")
+    if diagnosis.verdict == Verdict.insufficient_evidence:
+        if not diagnosis.missing_evidence:
+            errors.append("insufficient_evidence requires missing_evidence")
+        if diagnosis.confidence.level not in (ConfidenceLevel.low, ConfidenceLevel.medium):
+            errors.append("insufficient_evidence requires low or medium confidence")
+    if not diagnosis.confidence.reasons:
+        errors.append("confidence reasons must not be empty")
+    if not (0.0 <= diagnosis.confidence.score <= 1.0):
+        errors.append("confidence score out of range")
+    if errors:
+        raise ValueError("; ".join(errors))
+    return True

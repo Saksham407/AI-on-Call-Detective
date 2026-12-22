@@ -1,0 +1,153 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from connectors import (
+    ConnectorContext,
+    GitDiffConnector,
+    GitHistoryConnector,
+    list_connectors,
+)
+from safety.paths import PathAccessError, PathTraversalError
+
+
+def git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+@unittest.skipUnless(shutil.which("git"), "git is required")
+class GitConnectorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.platform = self.root / "platform"
+        (self.platform / "artifacts").mkdir(parents=True, exist_ok=True)
+        self.repo = self.root / "runtime" / "platform-repo"
+        self.repo.mkdir(parents=True, exist_ok=True)
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.name", "Alice Johnson")
+        git(self.repo, "config", "user.email", "alice.johnson@example.test")
+        (self.repo / "config").mkdir(parents=True, exist_ok=True)
+        (self.repo / "tests").mkdir(parents=True, exist_ok=True)
+        (self.repo / "config" / "ok.txt").write_text("SAFE_CHANGE\n", encoding="utf-8")
+        (self.repo / "tests" / "test_secret.py").write_text(
+            "TEST_FILE_SECRET = 'carrier_api_fake_gitsecret123456'\n", encoding="utf-8"
+        )
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-m", "Change platform config")
+        self.context = ConnectorContext(
+            workspace_root=self.root,
+            platform_root=self.platform,
+            runtime_repo=self.repo,
+            artifacts_dir=self.platform / "artifacts",
+            dsn=None,
+            db=None,
+            timeout_ms=5000,
+            max_rows=50,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_git_history_masks_identity_and_blocks_forbidden_paths(self):
+        connector = GitHistoryConnector(context=self.context)
+        evidence = connector.run(limit=5)
+        rendered = json.dumps(evidence.to_dict())
+        self.assertIn("Change platform config", rendered)
+        self.assertNotIn("Alice Johnson", rendered)
+        self.assertNotIn("alice.johnson@example.test", rendered)
+        with self.assertRaises(PathAccessError):
+            connector.run(path="tests/test_secret.py")
+        with self.assertRaises(PathTraversalError):
+            connector.run(path="../faults/README.md")
+        with self.assertRaises(PathAccessError):
+            connector.run(repo=str(ROOT))
+
+    def test_git_diff_filters_forbidden_test_files_and_masks_secrets(self):
+        connector = GitDiffConnector(context=self.context)
+        evidence = connector.run(commit="HEAD")
+        rendered = json.dumps(evidence.to_dict())
+        self.assertIn("SAFE_CHANGE", rendered)
+        self.assertNotIn("TEST_FILE_SECRET", rendered)
+        self.assertNotIn("carrier_api_fake_gitsecret123456", rendered)
+        self.assertNotIn("Alice Johnson", rendered)
+        with self.assertRaises(PathAccessError):
+            connector.run(commit="HEAD", path="tests/test_secret.py")
+        with self.assertRaises(PathTraversalError):
+            connector.run(commit="HEAD", path="../faults/README.md")
+
+    def test_git_diff_explicit_forbidden_path_is_blocked_before_git(self):
+        connector = GitDiffConnector(context=self.context)
+        for path in (
+            "tests/test_secret.py",
+            "faults/secret.txt",
+            "eval/ground_truth/faults.yaml",
+            "runtime/fault_hashes.json",
+        ):
+            with self.subTest(path=path):
+                with self.assertRaises((PathAccessError, PathTraversalError)):
+                    connector.run(commit="HEAD", path=path)
+
+
+class ReadOnlyGuardTests(unittest.TestCase):
+    def test_readonly_role_sql_is_select_only_and_read_only(self):
+        for path in (
+            ROOT / "connectors" / "readonly_role.sql",
+            ROOT / "platform" / "warehouse" / "init" / "10_agent_readonly_role.sql",
+        ):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("CREATE ROLE agent_ro", text)
+            self.assertIn("GRANT SELECT ON ALL TABLES", text)
+            self.assertIn("ALTER ROLE agent_ro SET default_transaction_read_only = on", text)
+            self.assertIn("REVOKE INSERT, UPDATE, DELETE, TRUNCATE", text)
+            for forbidden in (
+                "GRANT INSERT",
+                "GRANT UPDATE",
+                "GRANT DELETE",
+                "GRANT TRUNCATE",
+                "GRANT ALL",
+                "GRANT CREATE",
+            ):
+                self.assertNotIn(forbidden, text)
+
+    def test_compose_uses_readonly_volume_mounts(self):
+        text = (ROOT / "platform" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("..:/workspace:ro", text)
+        self.assertIn("./warehouse/init:/docker-entrypoint-initdb.d:ro", text)
+        self.assertIn("AGENT_READONLY_DATABASE_URL", text)
+
+    def test_connector_registry_has_all_required_connectors(self):
+        names = {item["name"] for item in list_connectors()}
+        self.assertEqual(
+            names,
+            {
+                "logs",
+                "run_history",
+                "metrics",
+                "sql_select",
+                "schema",
+                "git_history",
+                "git_diff",
+                "config",
+                "lineage",
+                "service_health",
+                "past_incidents",
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
