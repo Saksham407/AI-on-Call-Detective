@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}
+      POSTGRES_DB: ${POSTGRES_DB:-logistics}
+    ports:
+      - "${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-platform} -d ${POSTGRES_DB:-logistics}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  carrier-api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-whsec_fake_do_not_use_5b2e8a10}
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+    ports:
+      - "${CARRIER_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  pipeline:
+    build:
+      context: .
+      dockerfile: ingestion/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      CARRIER_API_BASE_URL: http://carrier-api:8000
+      CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-whsec_fake_do_not_use_5b2e8a10}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}
+      PLATFORM_CONFIG: /app/config/pipeline.yaml
+      PIPELINE_REFRESH_SECONDS: ${PIPELINE_REFRESH_SECONDS:-0}
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+    volumes:
+      - ./artifacts:/app/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      carrier-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: ingestion/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      CARRIER_API_BASE_URL: http://carrier-api:8000
+      CARRIER_API_TOKEN: ${CARRIER_API_TOKEN:-carrier_api_fake_token_do_not_use_7f3a91c2}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-whsec_fake_do_not_use_5b2e8a10}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform_fake_password_do_not_use}
+      PLATFORM_CONFIG: /app/config/pipeline.yaml
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["pytest", "-q", "tests"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      carrier-api:
+        condition: service_healthy
+      pipeline:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

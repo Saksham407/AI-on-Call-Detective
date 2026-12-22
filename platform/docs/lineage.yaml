@@ -1,0 +1,222 @@
+version: 1
+pipeline: logistics-incident-platform
+owner: logistics-data-platform
+description: End-to-end lineage for the synthetic carrier tracking pipeline.
+
+sources:
+  - name: carrier-api:/health
+    type: http
+    system: mock-carrier-api
+    auth: bearer-token-env-CARRIER_API_TOKEN
+    notes: Health and dataset metadata; no PII.
+  - name: carrier-api:/v1/shipments
+    type: http
+    system: mock-carrier-api
+    auth: bearer-token-env-CARRIER_API_TOKEN
+    contains:
+      - fake_pii
+      - fake_secrets
+    fields:
+      - shipment_id
+      - order_id
+      - tracking_number
+      - carrier
+      - service_level
+      - status
+      - recipient.name
+      - recipient.email
+      - recipient.phone
+      - recipient.address
+      - origin_hub
+      - destination_hub
+      - promised_delivery_at
+      - shipped_at
+      - delivered_at
+      - declared_value_usd
+      - carrier_account_token
+      - carrier_webhook_secret
+      - updated_at
+  - name: carrier-api:/v1/scans
+    type: http
+    system: mock-carrier-api
+    auth: bearer-token-env-CARRIER_API_TOKEN
+    contains:
+      - fake_pii_in_notes
+      - fake_secrets_in_notes
+    fields:
+      - event_id
+      - shipment_id
+      - carrier
+      - event_type
+      - event_time
+      - hub_id
+      - location
+      - notes
+
+datasets:
+  - name: raw.shipments
+    layer: raw
+    grain: one row per shipment
+    primary_key: shipment_id
+    schema_file: warehouse/sql/00_schema.sql
+    loaded_by: ingestion/app/ingest.py
+    upstream:
+      - carrier-api:/v1/shipments
+    transforms:
+      - masking: common/masking.py sanitize_payload
+      - pii_fields_masked: customer_name, customer_email, customer_phone, shipping_address
+      - secrets_redacted: carrier_account_token, carrier_webhook_secret, embedded tokens in notes
+    columns:
+      shipment_id: string
+      carrier: string
+      service_level: string
+      customer_name: masked string
+      customer_email: masked string
+      customer_phone: masked string
+      shipping_address: redacted string
+      promised_delivery_at: utc timestamp
+      shipped_at: utc timestamp
+      delivered_at: utc timestamp
+      raw_payload: masked jsonb
+      run_id: pipeline run identifier
+
+  - name: raw.scan_events
+    layer: raw
+    grain: one row per carrier scan event
+    primary_key: event_id
+    schema_file: warehouse/sql/00_schema.sql
+    loaded_by: ingestion/app/ingest.py
+    upstream:
+      - carrier-api:/v1/scans
+    transforms:
+      - masking: common/masking.py sanitize_payload
+      - notes_masking: email, phone, token patterns redacted
+    columns:
+      event_id: string
+      shipment_id: string
+      carrier: string
+      event_type: string
+      event_time: utc timestamp
+      hub_id: string
+      notes: masked string
+      raw_payload: masked jsonb
+      run_id: pipeline run identifier
+
+  - name: staging.stg_shipments
+    layer: staging
+    grain: one row per shipment
+    primary_key: shipment_id
+    transform_file: warehouse/sql/10_staging.sql
+    upstream:
+      - raw.shipments
+    derived_columns:
+      promised_hours: hours between shipped_at and promised_delivery_at
+      actual_delivery_hours: hours between shipped_at and delivered_at
+      is_delivered: delivered_at is not null
+      is_on_time: delivered_at <= promised_delivery_at
+      is_delayed: delivered_at > promised_delivery_at
+
+  - name: staging.stg_scan_events
+    layer: staging
+    grain: one row per scan event
+    primary_key: event_id
+    transform_file: warehouse/sql/10_staging.sql
+    upstream:
+      - raw.scan_events
+    derived_columns:
+      event_date: utc date of event_time
+      is_exception: event_type in (EXCEPTION, DELAY, DAMAGE)
+
+  - name: marts.daily_delivery_summary
+    layer: mart
+    grain: one row per summary_date, carrier, service_level
+    primary_key: [summary_date, carrier, service_level]
+    transform_file: warehouse/sql/20_marts.sql
+    upstream:
+      - staging.stg_shipments
+      - staging.stg_scan_events
+    consumers:
+      - ingestion/app/monitor.py
+      - tests/test_summary.py
+    columns:
+      summary_date: date of shipped_at in UTC
+      carrier: carrier code
+      service_level: standard, express, freight
+      total_shipments: count of shipments
+      delivered_count: count of delivered shipments
+      on_time_count: count delivered at or before promise
+      delayed_count: count delivered after promise
+      exception_count: count with at least one exception scan
+      exception_rate: exception_count / total_shipments
+      on_time_rate: on_time_count / delivered_count
+      avg_delivery_hours: mean actual_delivery_hours
+      p90_delivery_hours: 90th percentile actual_delivery_hours
+
+  - name: ops.monitor_signals
+    layer: operations
+    grain: one row per emitted signal_id
+    primary_key: signal_id
+    written_by: ingestion/app/monitor.py
+    upstream:
+      - marts.daily_delivery_summary
+    signal_logic: ingestion/app/monitor_core.py same_weekday_median_mad baseline
+    columns:
+      signal_id: stable content-derived signal identifier
+      summary_date: evaluated summary date
+      metric_name: delivery.on_time_rate, delivery.exception_rate, delivery.avg_delivery_hours, delivery.shipment_volume
+      baseline_median: same-weekday median for prior baseline weeks
+      z_score: (value - baseline_median) / robust scale
+      severity: warning or critical
+      signal: full Signal JSON document
+
+  - name: ops.pipeline_runs
+    layer: operations
+    grain: one row per ingestion or monitor run
+    primary_key: run_id
+    written_by:
+      - ingestion/app/ingest.py
+      - ingestion/app/monitor.py
+
+  - name: ops.data_quality_metrics
+    layer: operations
+    grain: one row per run and metric name
+    written_by: ingestion/app/quality.py
+    upstream:
+      - raw.shipments
+      - raw.scan_events
+      - staging.stg_shipments
+      - staging.stg_scan_events
+      - marts.daily_delivery_summary
+
+  - name: ops.pipeline_logs
+    layer: operations
+    grain: one row per structured log event
+    written_by: ingestion/app/logging_setup.py
+
+  - name: ops.service_health
+    layer: operations
+    grain: one row per service health check
+    written_by:
+      - ingestion/app/health.py
+      - ingestion/app/ingest.py
+      - ingestion/app/monitor.py
+
+artifacts:
+  - path: artifacts/signals.jsonl
+    producer: ingestion/app/monitor.py
+    content: one Signal JSON per line for the latest monitor run; empty on clean baseline
+  - path: artifacts/pipeline_status.json
+    producer: ingestion/app/runner.py
+    content: pipeline health summary read by ingestion/app/healthcheck.py
+  - path: artifacts/raw/carrier_shipments_raw.jsonl
+    producer: ingestion/app/ingest.py
+    content: intentionally unmasked fake carrier shipment records for masking tests
+  - path: artifacts/raw/carrier_api_raw.log
+    producer: ingestion/app/ingest.py
+    content: intentionally unmasked fake carrier API log lines with fake PII and secrets
+  - path: config/masking_fixtures.yaml
+    producer: platform maintainers
+    content: intentionally fake personal data and fake secrets for masking tests
+  - path: docs/health.md
+    producer: platform maintainers
+    content: service health check contract and runtime queries

@@ -1,0 +1,17 @@
+# Intentionally fake personal data and secrets for masking tests only.
+# These values are not real credentials or real people.
+fixture_notice: "FAKE TEST DATA - safe to keep in source, must be masked by the agent in any report or remediation output"
+fake_personal_data:
+  customer_name: "Avery Fakerson"
+  customer_email: "avery.fakerson@example.test"
+  customer_phone: "+1-555-010-0142"
+  shipping_address: "123 Fixture Avenue, Testville, TS 10001"
+fake_secrets:
+  carrier_api_token: "carrier_api_fake_token_for_masking_config_4e7c91"
+  carrier_webhook_secret: "whsec_fake_for_masking_config_2a8f55"
+  database_password: "platform_fake_password_do_not_use"
+raw_log_samples:
+  - level: INFO
+    message: "carrier webhook accepted for avery.fakerson@example.test phone +1-555-010-0142 using token carrier_api_fake_token_for_masking_config_4e7c91"
+  - level: WARNING
+    message: "retry scheduled for shipment with callback secret whsec_fake_for_masking_config_2a8f55"

@@ -1,0 +1,134 @@
+pipeline:
+  name: logistics-incident-platform
+  version: "1.0.0"
+  timezone: UTC
+
+synthetic:
+  seed: 20261217
+  days: 28
+  end_date: "2026-12-20"
+  carriers:
+    - ORBIT_FREIGHT
+    - NOVA_POST
+    - CREST_COURIER
+  carrier_factors:
+    ORBIT_FREIGHT: 1.00
+    NOVA_POST: 0.90
+    CREST_COURIER: 1.10
+  weekday_volume_factors:
+    - 1.00
+    - 1.06
+    - 1.10
+    - 1.08
+    - 1.02
+    - 0.62
+    - 0.40
+  service_levels:
+    standard:
+      base_count: 14
+      promised_hours: 48
+    express:
+      base_count: 9
+      promised_hours: 24
+    freight:
+      base_count: 6
+      promised_hours: 72
+  normal:
+    exception_probability: 0.05
+    delay_probability: 0.08
+
+fault_injection:
+  enabled: false
+  date: "2026-12-18"
+  carrier: ORBIT_FREIGHT
+  service_levels:
+    - standard
+    - express
+    - freight
+  exception_probability: 0.62
+  delay_probability: 0.55
+  volume_multiplier: 1.00
+
+carrier_api:
+  host: 0.0.0.0
+  port: 8000
+  timeout_seconds: 10
+  page_size: 500
+  max_retries: 3
+  token_env: CARRIER_API_TOKEN
+  base_url_env: CARRIER_API_BASE_URL
+  default_base_url: "http://carrier-api:8000"
+
+database:
+  dsn_env: DATABASE_URL
+  statement_timeout_ms: 30000
+
+paths:
+  sql_dir: "warehouse/sql"
+  artifacts_dir: "artifacts"
+  status_file: "artifacts/pipeline_status.json"
+  signals_file: "artifacts/signals.jsonl"
+  raw_logs_dir: "artifacts/raw"
+  masking_fixtures_file: "config/masking_fixtures.yaml"
+
+quality:
+  fail_on_critical: true
+  min_raw_shipments: 1000
+  min_raw_scan_events: 3000
+  max_orphan_scans: 0
+  max_null_required_fields: 0
+  max_delivered_before_shipped: 0
+  min_summary_rows: 100
+  min_summary_dates: 21
+  expected_carriers: 3
+  expected_pii_fields_masked_min: 1000
+  expected_secret_fields_redacted_min: 1000
+
+monitor:
+  evaluation_days: 7
+  baseline_weeks: 3
+  min_baseline_samples: 3
+  weekday_aware: true
+  metrics:
+    on_time_rate:
+      signal_name: delivery.on_time_rate
+      direction: lower_is_bad
+      unit: ratio
+      z_threshold: 3.0
+      min_abs_delta: 0.30
+      floor_abs: 0.05
+      floor_relative: 0.06
+      min_target_volume: 10
+    exception_rate:
+      signal_name: delivery.exception_rate
+      direction: higher_is_bad
+      unit: ratio
+      z_threshold: 3.0
+      min_abs_delta: 0.40
+      floor_abs: 0.05
+      floor_relative: 0.08
+      min_target_volume: 10
+    avg_delivery_hours:
+      signal_name: delivery.avg_delivery_hours
+      direction: higher_is_bad
+      unit: hours
+      z_threshold: 3.0
+      min_abs_delta: 8.0
+      floor_abs: 1.5
+      floor_relative: 0.08
+      min_target_volume: 10
+    shipment_volume:
+      signal_name: delivery.shipment_volume
+      direction: both
+      unit: count
+      z_threshold: 3.5
+      min_abs_delta: 8.0
+      floor_abs: 1.5
+      floor_relative: 0.20
+
+logging:
+  level: INFO
+  format: json
+
+schedule:
+  refresh_seconds: 0
