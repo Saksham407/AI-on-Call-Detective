@@ -649,6 +649,9 @@ class SkepticChallenge(BaseModel):
     reason: str = ""
     evidence_ids: list[str] = Field(default_factory=list)
     severity: str = "unsupported"
+    missing_check: str = ""
+    check_tool: str = ""
+    check_arguments: dict = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
@@ -677,6 +680,50 @@ class SkepticChallenge(BaseModel):
             value["evidence_ids"] = [evidence_ids]
         elif evidence_ids is not None:
             value["evidence_ids"] = list(evidence_ids)
+        for alias in (
+            "check",
+            "named_check",
+            "needed_check",
+            "suggested_check",
+            "missing_evidence_check",
+        ):
+            if alias in value and not value.get("missing_check"):
+                value["missing_check"] = value[alias]
+        if isinstance(value.get("missing_check"), dict):
+            check = dict(value["missing_check"])
+            value["missing_check"] = str(
+                check.get("description")
+                or check.get("query")
+                or check.get("sql")
+                or check.get("name")
+                or ""
+            )
+            if not value.get("check_tool"):
+                value["check_tool"] = (
+                    check.get("tool") or check.get("connector") or ""
+                )
+            if not value.get("check_arguments"):
+                value["check_arguments"] = (
+                    check.get("arguments")
+                    or check.get("args")
+                    or (
+                        {"sql": check.get("sql")}
+                        if check.get("sql")
+                        else {}
+                    )
+                )
+        for alias in ("tool", "check_connector", "verification_tool"):
+            if alias in value and not value.get("check_tool"):
+                value["check_tool"] = value[alias]
+        for alias in ("arguments", "tool_arguments", "check_args", "args"):
+            if alias in value and not value.get("check_arguments"):
+                value["check_arguments"] = value[alias]
+        if isinstance(value.get("check_tool"), str):
+            value["check_tool"] = value["check_tool"].strip()
+        if value.get("check_arguments") is None:
+            value["check_arguments"] = {}
+        if not isinstance(value.get("check_arguments"), dict):
+            value["check_arguments"] = {"sql": str(value["check_arguments"])}
         return value
 
 

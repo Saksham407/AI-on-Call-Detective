@@ -7,8 +7,8 @@ HIGH_MIN_SCORE = 0.80
 MEDIUM_MIN_SCORE = 0.55
 LOW_MIN_SCORE = 0.20
 HIGH_MAX_OPEN_CONTRADICTIONS = 0
-MEDIUM_MAX_OPEN_CONTRADICTIONS = 1
-MAX_OPEN_CONTRADICTIONS_BEFORE_INCONCLUSIVE = 2
+MEDIUM_MAX_OPEN_CONTRADICTIONS = 0
+MAX_OPEN_CONTRADICTIONS_BEFORE_INCONCLUSIVE = 1
 
 DIRECT_QUERY_SOURCES = {
     "sql_select",
@@ -183,9 +183,11 @@ def compute_confidence(features):
     if open_contradictions:
         notes = "; ".join(features.contradiction_notes[:3])
         suffix = f": {notes}" if notes else ""
-        reasons.append(f"Open contradictions: {open_contradictions}{suffix}.")
+        reasons.append(f"Unresolved root-cause contradictions: {open_contradictions}{suffix}.")
     else:
-        reasons.append("Open contradictions: 0 after verifier and skeptic review.")
+        reasons.append(
+            "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+        )
     if unverified:
         reasons.append(
             f"Evidence gap: {unverified} claim(s) lacked a verified quote or value."
@@ -219,7 +221,7 @@ def compute_confidence(features):
         notes = "; ".join(features.contradiction_notes[:3])
         missing_reasons.append(
             _gap(
-                "Unresolved contradictions remain"
+                "Unresolved contradiction of the root cause remains"
                 + (f": {notes}" if notes else "."),
                 "Re-run the conflicting query or source, confirm which observation is current, and add evidence that resolves the contradiction.",
                 "high",

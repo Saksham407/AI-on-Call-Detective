@@ -33,6 +33,7 @@ def make_evidence(evidence_id, source, content):
 
 
 def make_output(root_quote="job failed", causal_quote="job failed", root_summary="orders job failed", evidence_ids=None):
+    claim_evidence_ids = evidence_ids or [LOGS_ID]
     return DiagnoseOutput.model_validate(
         {
             "verdict": "probable",
@@ -44,7 +45,7 @@ def make_output(root_quote="job failed", causal_quote="job failed", root_summary
                 "mechanism": "job failed",
                 "trigger": "unknown",
                 "onset_at": "2026-01-01T00:00:05Z",
-                "evidence_ids": evidence_ids or [LOGS_ID],
+                "evidence_ids": claim_evidence_ids,
                 "evidence_quote": root_quote,
             },
             "causal_chain": [
@@ -54,7 +55,7 @@ def make_output(root_quote="job failed", causal_quote="job failed", root_summary
                     "component": "orders",
                     "mechanism": "job failed",
                     "at": "2026-01-01T00:00:05Z",
-                    "evidence_ids": [LOGS_ID],
+                    "evidence_ids": claim_evidence_ids,
                     "evidence_quote": causal_quote,
                 }
             ],
@@ -63,7 +64,7 @@ def make_output(root_quote="job failed", causal_quote="job failed", root_summary
                     "timestamp": "2026-01-01T00:00:05Z",
                     "phase": "detection",
                     "description": "orders job failed",
-                    "evidence_ids": [LOGS_ID],
+                    "evidence_ids": claim_evidence_ids,
                     "evidence_quote": causal_quote,
                 }
             ],
@@ -72,7 +73,7 @@ def make_output(root_quote="job failed", causal_quote="job failed", root_summary
                     "asset": "marts.orders_summary",
                     "service": "orders",
                     "impact": "job failed",
-                    "evidence_ids": [LOGS_ID],
+                    "evidence_ids": claim_evidence_ids,
                     "evidence_quote": causal_quote,
                 }
             ],
@@ -173,6 +174,24 @@ class VerifierTests(unittest.TestCase):
         self.assertFalse(timeline_fail.timing_ok)
         self.assertIn("after symptom", timeline_fail.timing_message)
 
+    def test_accepts_quotes_from_evidence_arguments_and_metadata(self):
+        run_id = "ing-20261223T035409Z-bcd5ae4e"
+        self.store["ev:run:args"] = {
+            **make_evidence("ev:run:args", "run_history", {"records": []}),
+            "arguments": {"run_id": run_id},
+            "metadata": {"run_key": run_id},
+        }
+        output = make_output(
+            root_quote=run_id,
+            causal_quote=run_id,
+            root_summary=f"run {run_id} failed",
+            evidence_ids=["ev:run:args"],
+        )
+        report = verify_diagnosis_output(output, self.store, make_incident())
+        self.assertEqual(report.unknown_evidence_ids, [])
+        self.assertFalse(report.root_unsupported)
+        self.assertEqual(report.unverified_claims, 0)
+
     def test_prunes_unsupported_non_root_claims(self):
         output = make_output(causal_quote="never appears in logs")
         report = verify_diagnosis_output(output, self.store, make_incident())
@@ -211,10 +230,9 @@ class ConfidenceRulesTests(unittest.TestCase):
                 direct_confirming_query=True,
                 rivals_refuted=1,
                 total_rivals=2,
-                open_contradictions=1,
+                open_contradictions=0,
                 verified_claims=2,
                 unverified_claims=1,
-                contradiction_notes=["one open contradiction"],
             )
         )
         self.assertEqual(medium["level"], "medium")
@@ -265,10 +283,10 @@ class ConfidenceRulesTests(unittest.TestCase):
                 direct_confirming_query=True,
                 rivals_refuted=2,
                 total_rivals=2,
-                open_contradictions=2,
+                open_contradictions=1,
                 verified_claims=3,
                 unverified_claims=0,
-                contradiction_notes=["a", "b"],
+                contradiction_notes=["root contradiction"],
             )
         )
         self.assertTrue(contradictions["inconclusive"])

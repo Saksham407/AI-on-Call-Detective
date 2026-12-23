@@ -63,13 +63,14 @@ from agent.schemas import (
 from agent.timeline import build_timeline, parse_timestamp
 from agent.trace import TraceWriter, utc_now
 from agent.verifier import (
-    apply_skeptic_findings,
     apply_verified_quotes,
     collect_cited_evidence,
     collect_direct_evidence_ids,
     collect_hypothesis_contradictions,
     evaluate_timing,
+    find_claim_target,
     hypothesis_rival_counts,
+    prune_side_claims,
     prune_unsupported_claims,
     verify_diagnosis_output,
 )
@@ -324,14 +325,45 @@ class IncidentAgent:
                 text = json.dumps(summary, sort_keys=True, default=str)
                 return text[:max_chars] + ("..." if len(text) > max_chars else "")
             if isinstance(content.get("records"), list):
+                records = content.get("records") or []
+                sample_records = []
+                keep_keys = (
+                    "metric_name",
+                    "metric_value",
+                    "threshold",
+                    "passed",
+                    "run_id",
+                    "status",
+                    "error",
+                    "error_message",
+                    "service",
+                    "level",
+                    "message",
+                    "check",
+                    "name",
+                    "checks",
+                )
+                for record in records[:2]:
+                    if isinstance(record, dict):
+                        selected = {
+                            key: record.get(key)
+                            for key in keep_keys
+                            if key in record
+                        }
+                        if not selected:
+                            selected = _shrink(record, max_string=80)
+                        sample_records.append(selected)
+                    else:
+                        sample_records.append(_shrink(record, max_string=80))
                 summary = {
                     "available": content.get("available"),
-                    "row_count": content.get("row_count", len(content.get("records") or [])),
+                    "row_count": content.get("row_count", len(records)),
                     "truncated": content.get("truncated"),
-                    "sample_records": _shrink(
-                        (content.get("records") or [])[:1], max_string=120
-                    ),
+                    "sample_records": sample_records,
                 }
+                for key in ("reason", "missing_privileges", "roles", "tables"):
+                    if key in content:
+                        summary[key] = _shrink(content.get(key), max_string=80)
                 if content.get("columns"):
                     summary["columns"] = content.get("columns")[:20]
                 for key in (
@@ -653,14 +685,181 @@ class IncidentAgent:
                 return str(path)
         return None
 
+    def _derive_failed_records_from_evidence(self):
+        records = []
+        seen = set()
+        pattern = re.compile(
+            r"(?:critical\s+)?(?:data[- ]quality|dq)\s+fail(?:ure)?s?\s*:\s*([A-Za-z0-9_,\s\-]+)",
+            re.IGNORECASE,
+        )
+
+        def add(name, source):
+            cleaned = str(name or "").strip().strip(".;:")
+            if not cleaned or cleaned in seen:
+                return
+            if not re.match(r"^[A-Za-z][A-Za-z0-9_]{2,80}$", cleaned):
+                return
+            seen.add(cleaned)
+            records.append(
+                {
+                    "metric_name": cleaned,
+                    "threshold": None,
+                    "metric_value": None,
+                    "passed": False,
+                    "derived_from": source,
+                }
+            )
+
+        def scan_text(text, source):
+            for match in pattern.finditer(str(text or "")):
+                for token in re.split(r"[,\s]+", match.group(1)):
+                    add(token, source)
+
+        def walk(node, source):
+            if isinstance(node, dict):
+                checks = node.get("checks")
+                if isinstance(checks, dict):
+                    for key, value in checks.items():
+                        if value is False or str(value).strip().lower() in {
+                            "false",
+                            "failed",
+                            "fail",
+                        }:
+                            add(key, source)
+                for key, value in node.items():
+                    if isinstance(value, str):
+                        scan_text(value, source)
+                    else:
+                        walk(value, source)
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item, source)
+
+        for evidence_id in self.evidence_order:
+            evidence = self.evidence_store.get(evidence_id) or {}
+            source = str(evidence.get("source") or "")
+            if source not in {"run_history", "logs", "failed_checks"}:
+                continue
+            content = self._evidence_content(evidence_id)
+            if content:
+                walk(content, source)
+        return records
+
+    def _settings_from_bootstrap_diff(self, rule_data):
+        config_id = self.bootstrap_evidence_ids.get("config") or rule_data.get(
+            "config_evidence_id"
+        )
+        config_path = rule_data.get("config_path") or self._config_path(config_id)
+        if not config_path:
+            return []
+        config = self._evidence_content(config_id) if config_id else {}
+        if isinstance(config, dict) and isinstance(config.get("data"), dict):
+            config_data = config["data"]
+        else:
+            config_data = config if isinstance(config, dict) else {}
+        scalars = self._flatten_scalars(config_data)
+        diff_id = self.bootstrap_evidence_ids.get("git_diff")
+        if not diff_id:
+            return []
+        diff_content = self._evidence_content(diff_id) or {}
+        diff_text = str(diff_content.get("diff") or "")
+        changed_keys = []
+        for line in diff_text.splitlines():
+            if line.startswith(("+++", "---", "@@", "diff ", "index ")):
+                continue
+            match = re.match(r"^[+-]\s{2,}([A-Za-z0-9_]+):\s*(.+?)\s*$", line)
+            if match:
+                changed_keys.append(match.group(1))
+        settings = []
+        for key in dict.fromkeys(changed_keys):
+            for path, value in scalars:
+                if path == key or path.endswith("." + key):
+                    settings.append(
+                        {
+                            "metric_name": None,
+                            "threshold": None,
+                            "setting_path": path,
+                            "value": value,
+                            "config_path": config_path,
+                            "config_evidence_id": config_id,
+                            "failed_evidence_id": None,
+                        }
+                    )
+        return settings
+
+    def _rule_trace_digest(self):
+        data = self.rule_trace or {}
+        records = []
+        for record in (data.get("failed_records") or [])[:5]:
+            if not isinstance(record, dict):
+                continue
+            records.append(
+                {
+                    "metric_name": record.get("metric_name"),
+                    "metric_value": record.get("metric_value"),
+                    "threshold": record.get("threshold"),
+                    "passed": record.get("passed"),
+                    "derived_from": record.get("derived_from"),
+                }
+            )
+        settings = []
+        for item in (data.get("settings") or [])[:10]:
+            if not isinstance(item, dict):
+                continue
+            settings.append(
+                {
+                    "metric_name": item.get("metric_name"),
+                    "threshold": item.get("threshold"),
+                    "setting_path": item.get("setting_path"),
+                    "value": item.get("value"),
+                    "config_path": item.get("config_path"),
+                    "config_evidence_id": item.get("config_evidence_id"),
+                    "failed_evidence_id": item.get("failed_evidence_id"),
+                }
+            )
+        if not data and not records and not settings:
+            return None
+        return {
+            "summary": data.get("summary") or "",
+            "config_path": data.get("config_path"),
+            "config_evidence_id": data.get("config_evidence_id"),
+            "failed_evidence_id": data.get("failed_evidence_id"),
+            "failed_records": records,
+            "settings": settings,
+        }
+
+    def _setting_history_digest(self):
+        items = []
+        for item in self.setting_history or []:
+            if not isinstance(item, dict):
+                continue
+            items.append(
+                {
+                    "setting": item.get("setting"),
+                    "status": item.get("status"),
+                    "current_value": item.get("current_value"),
+                    "previous_value": item.get("previous_value"),
+                    "introduced_by": item.get("introduced_by"),
+                    "commit_date": item.get("commit_date"),
+                    "commit_subject": item.get("commit_subject"),
+                    "config_path": item.get("config_path"),
+                    "metric_name": item.get("metric_name"),
+                    "threshold": item.get("threshold"),
+                    "searched_commits": item.get("searched_commits", 0),
+                    "reason": item.get("reason"),
+                    "evidence_ids": item.get("evidence_ids") or [],
+                }
+            )
+        return items
+
     def _rule_trace_data(self):
         failed_id = self.bootstrap_evidence_ids.get("failed_checks")
-        if not failed_id:
-            return {"summary": "", "settings": [], "failed_records": []}
-        failed = self._evidence_content(failed_id) or {}
+        failed = self._evidence_content(failed_id) or {} if failed_id else {}
         records = failed.get("records") if isinstance(failed, dict) else []
         if not isinstance(records, list):
             records = []
+        if not records:
+            records = self._derive_failed_records_from_evidence()
         config_id = self.bootstrap_evidence_ids.get("config")
         config = self._evidence_content(config_id) if config_id else {}
         if isinstance(config, dict):
@@ -702,8 +901,11 @@ class IncidentAgent:
                             "failed_evidence_id": failed_id,
                         }
                     )
+            metric_value = record.get("metric_value")
+            passed = record.get("passed")
             parts.append(
-                f"{name} threshold={threshold} config_matches={matches[:3]} [{config_id}]"
+                f"{name} metric_value={metric_value} threshold={threshold} passed={passed} "
+                f"config_matches={matches[:3]} [{config_id}]"
             )
         diff_id = self.bootstrap_evidence_ids.get("git_diff")
         if diff_id:
@@ -822,7 +1024,7 @@ class IncidentAgent:
             },
         )
 
-    def _find_setting_introductions(self, rule_data):
+    def _find_setting_introductions_legacy(self, rule_data):
         results = []
         self.git_repo_check = self._git_repo_check()
         settings = rule_data.get("settings") or []
@@ -1073,6 +1275,198 @@ class IncidentAgent:
                         "previous_value": None,
                         "searched_commits": searched,
                         "recent_commits_listed": len(commits or []),
+                        "reason": "; ".join(errors)
+                        if errors
+                        else f"current value not introduced in {searched} recent commits touching {config_path}",
+                        "evidence_ids": evidence_ids,
+                    }
+                )
+        return results
+
+    def _find_setting_introductions(self, rule_data):
+        results = []
+        self.git_repo_check = self._git_repo_check()
+        settings = list(rule_data.get("settings") or [])
+        failed_records = rule_data.get("failed_records") or []
+        if not settings:
+            fallback = self._settings_from_bootstrap_diff(rule_data)
+            if fallback:
+                settings = fallback
+        if not settings:
+            if not failed_records:
+                return results
+            legacy = self._find_setting_introductions_legacy(
+                {**rule_data, "settings": []}
+            )
+            return legacy
+        seen = set()
+        history_cache = {}
+        diff_cache = {}
+        for setting in settings:
+            key = setting.get("setting_path")
+            config_path = setting.get("config_path")
+            current_value = setting.get("value")
+            identity = (config_path, key, str(current_value))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            base = {
+                "setting": key,
+                "current_value": str(current_value),
+                "config_path": config_path,
+                "metric_name": setting.get("metric_name"),
+                "threshold": setting.get("threshold"),
+                "repo": self.git_repo_check.get("repo"),
+                "repo_verified": self.git_repo_check.get("verified"),
+            }
+            if not key or not config_path:
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": "config path or setting path unavailable",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            if not self.git_repo_check.get("verified"):
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": f"git repository check failed: {self.git_repo_check.get('reason')}",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            if (
+                "git_history" not in self.connector_registry
+                or "git_diff" not in self.connector_registry
+            ):
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": "git_history or git_diff connector missing",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            if config_path not in history_cache:
+                try:
+                    hist_evidence, hist_latency = self._call_tool(
+                        "git_history", {"path": config_path, "limit": 20}
+                    )
+                except ToolCallLimitExceeded:
+                    history_cache[config_path] = {
+                        "error": "tool call limit reached before setting history search"
+                    }
+                except Exception as exc:
+                    history_cache[config_path] = {
+                        "error": f"git_history failed: {type(exc).__name__}"
+                    }
+                else:
+                    history = self._evidence_content(hist_evidence.get("id")) or {}
+                    commits = history.get("records") if isinstance(history, dict) else []
+                    history_cache[config_path] = {
+                        "evidence_id": hist_evidence.get("id"),
+                        "commits": commits or [],
+                    }
+                    self._emit_setting_evidence(
+                        "setting_history_commits",
+                        "git_history",
+                        {"path": config_path, "limit": 20},
+                        hist_evidence,
+                        hist_latency,
+                        key,
+                    )
+            cached_history = history_cache[config_path]
+            if cached_history.get("error"):
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": cached_history["error"],
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            evidence_ids = [cached_history.get("evidence_id")]
+            searched = 0
+            found = None
+            errors = []
+            for record in cached_history.get("commits") or []:
+                if not isinstance(record, dict):
+                    continue
+                commit = record.get("hash")
+                if not commit:
+                    continue
+                cache_key = (commit, config_path)
+                if cache_key not in diff_cache:
+                    try:
+                        diff_evidence, diff_latency = self._call_tool(
+                            "git_diff", {"commit": commit, "path": config_path}
+                        )
+                    except ToolCallLimitExceeded:
+                        diff_cache[cache_key] = {
+                            "error": "tool call limit reached before checking all commits"
+                        }
+                    except Exception as exc:
+                        diff_cache[cache_key] = {
+                            "error": f"git_diff {commit} failed: {type(exc).__name__}"
+                        }
+                    else:
+                        diff_cache[cache_key] = {
+                            "evidence_id": diff_evidence.get("id"),
+                            "content": self._evidence_content(diff_evidence.get("id")) or {},
+                        }
+                        self._emit_setting_evidence(
+                            "setting_history_diff",
+                            "git_diff",
+                            {"commit": commit, "path": config_path},
+                            diff_evidence,
+                            diff_latency,
+                            key,
+                        )
+                cached_diff = diff_cache[cache_key]
+                if cached_diff.get("error"):
+                    errors.append(cached_diff["error"])
+                    continue
+                if cached_diff["evidence_id"] not in evidence_ids:
+                    evidence_ids.append(cached_diff["evidence_id"])
+                searched += 1
+                diff_text = str(cached_diff["content"].get("diff") or "")
+                parsed = parse_setting_from_diff(diff_text, key, current_value)
+                if parsed.get("introduced"):
+                    found = {
+                        "introduced_by": commit,
+                        "commit_date": record.get("date"),
+                        "commit_subject": record.get("subject"),
+                        "previous_value": parsed.get("previous_value"),
+                        "diff_evidence_id": cached_diff["evidence_id"],
+                    }
+                    break
+            if found:
+                results.append(
+                    {
+                        **base,
+                        "status": "found",
+                        "searched_commits": searched,
+                        "recent_commits_listed": len(cached_history.get("commits") or []),
+                        "evidence_ids": evidence_ids,
+                        **found,
+                    }
+                )
+            else:
+                status = "could_not_check" if errors and searched == 0 else "not_found"
+                results.append(
+                    {
+                        **base,
+                        "status": status,
+                        "introduced_by": None,
+                        "previous_value": None,
+                        "searched_commits": searched,
+                        "recent_commits_listed": len(cached_history.get("commits") or []),
                         "reason": "; ".join(errors)
                         if errors
                         else f"current value not introduced in {searched} recent commits touching {config_path}",
@@ -2261,6 +2655,298 @@ class IncidentAgent:
         )
         return updated, decision
 
+    def _skeptic_check_config(self, challenge):
+        missing = str(getattr(challenge, "missing_check", "") or "").strip()
+        if not missing:
+            return None
+        tool = str(getattr(challenge, "check_tool", "") or "").strip()
+        arguments = getattr(challenge, "check_arguments", {}) or {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        if tool and tool in self.connector_registry:
+            arguments = dict(arguments)
+            if not arguments:
+                if tool == "sql_select":
+                    arguments = {"sql": missing}
+                elif tool == "config":
+                    arguments = {"name": "pipeline.yaml"}
+                elif tool in {"permissions", "logs"}:
+                    arguments = {"limit": 50}
+            return tool, arguments
+        lower = missing.lower()
+        run_id = self._extract_run_id()
+        if (
+            lower.startswith(("select ", "with "))
+            or "sql_select" in lower
+            or lower.startswith(("query ", "count "))
+        ):
+            if "sql_select" in self.connector_registry:
+                return "sql_select", {"sql": missing}
+        if any(
+            token in lower
+            for token in ("permission", "privilege", "grant", "role", "policy")
+        ) and "permissions" in self.connector_registry:
+            return "permissions", {"limit": 50}
+        if any(token in lower for token in ("config", ".yaml", ".yml", "pipeline")) and "config" in self.connector_registry:
+            name = "docker-compose.yml" if "docker-compose" in lower else "pipeline.yaml"
+            return "config", {"name": name}
+        if "log" in lower and "logs" in self.connector_registry:
+            arguments = {"level": "ERROR", "limit": 20}
+            if run_id:
+                arguments["run_id"] = run_id
+            return "logs", arguments
+        if any(
+            token in lower
+            for token in ("run history", "run_history", "pipeline_runs", "run record")
+        ) and "run_history" in self.connector_registry:
+            arguments = {"limit": 10}
+            if run_id:
+                arguments["run_id"] = run_id
+            return "run_history", arguments
+        return None
+
+    def _run_skeptic_check(self, challenge):
+        config = self._skeptic_check_config(challenge)
+        if not config:
+            return {"status": "no_check", "ran": False}
+        tool, arguments = config
+        try:
+            evidence, latency_ms = self._call_tool(tool, arguments)
+        except ToolCallLimitExceeded:
+            return {
+                "status": "tool_limit",
+                "ran": False,
+                "tool": tool,
+                "arguments": arguments,
+            }
+        except Exception as exc:
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="error",
+                decision_summary="Skeptic requested check failed",
+                tool_call={
+                    "tool": tool,
+                    "arguments": arguments,
+                    "status": "error",
+                },
+                tokens=TokenUsage(),
+                latency_ms=0.0,
+                model=None,
+                error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                attributes={
+                    "skeptic_check": True,
+                    "missing_check": getattr(challenge, "missing_check", ""),
+                },
+            )
+            return {
+                "status": "error",
+                "ran": True,
+                "tool": tool,
+                "arguments": arguments,
+                "error": type(exc).__name__,
+            }
+        self._emit(
+            "GATHER",
+            state="GATHER",
+            status="ok",
+            decision_summary=f"Skeptic requested check: {tool}",
+            tool_call={
+                "tool": tool,
+                "arguments": arguments,
+                "status": "ok",
+                "evidence_id": evidence.get("id"),
+                "latency_ms": latency_ms,
+            },
+            evidence_id=evidence.get("id"),
+            evidence_ids=[evidence.get("id")],
+            evidence=evidence,
+            tokens=TokenUsage(),
+            latency_ms=latency_ms,
+            model=None,
+            attributes={
+                "skeptic_check": True,
+                "missing_check": getattr(challenge, "missing_check", ""),
+            },
+        )
+        content = self._evidence_content(evidence.get("id"))
+        available = True
+        has_rows = False
+        if isinstance(content, dict):
+            available = content.get("available", True) is not False
+            records = content.get("records")
+            rows = content.get("rows")
+            if isinstance(records, list):
+                has_rows = bool(records)
+            elif isinstance(rows, list):
+                has_rows = bool(rows)
+            else:
+                has_rows = bool(content) and available
+        elif content is not None:
+            has_rows = bool(content)
+        return {
+            "status": "resolved" if available and has_rows else "unresolved",
+            "ran": True,
+            "tool": tool,
+            "arguments": arguments,
+            "evidence_id": evidence.get("id"),
+        }
+
+    def _sanitize_root_trigger(self, output):
+        trigger = str(output.root_cause.trigger or "").strip()
+        if trigger.lower() in {"", "unknown"}:
+            return output, False
+        root = output.root_cause.model_copy(update={"trigger": "unknown"})
+        return output.model_copy(update={"root_cause": root}), True
+
+    def _apply_skeptic_review(self, output, report, skeptic):
+        if skeptic is None:
+            return (
+                output,
+                report,
+                {"root_contradictions": 0, "ignored_objections": 0, "checks": []},
+            )
+        removals = {
+            "causal_step": set(),
+            "timeline_entry": set(),
+            "affected_asset": set(),
+            "rejected_hypothesis": set(),
+        }
+        list_attrs = {
+            "causal_step": "causal_chain",
+            "timeline_entry": "timeline",
+            "affected_asset": "affected_assets",
+            "rejected_hypothesis": "rejected_hypotheses",
+        }
+        root_contradictions = 0
+        ignored = 0
+        notes = list(report.contradiction_notes)
+        pruned = list(report.pruned)
+        checks = []
+        check_cache = {}
+        sanitized_root = False
+        challenges = [
+            ("contradiction", item)
+            for item in (getattr(skeptic, "contradictions", None) or [])
+        ] + [
+            ("unsupported", item)
+            for item in (getattr(skeptic, "unsupported_claims", None) or [])
+        ]
+        for category, challenge in challenges:
+            target = (
+                getattr(challenge, "target", "")
+                or getattr(challenge, "claim", "")
+                or getattr(challenge, "objection", "")
+            )
+            kind, index = find_claim_target(target, output)
+            valid_ids = [
+                evidence_id
+                for evidence_id in (getattr(challenge, "evidence_ids", None) or [])
+                if evidence_id in self.evidence_store
+            ]
+            missing_check = str(
+                getattr(challenge, "missing_check", "") or ""
+            ).strip()
+            check_result = None
+            if not valid_ids and missing_check:
+                check_config = self._skeptic_check_config(challenge)
+                cache_key = (
+                    missing_check,
+                    json.dumps(check_config or {}, sort_keys=True, default=str),
+                )
+                if cache_key not in check_cache:
+                    check_cache[cache_key] = self._run_skeptic_check(challenge)
+                    checks.append(
+                        {
+                            **check_cache[cache_key],
+                            "missing_check": missing_check,
+                        }
+                    )
+                check_result = check_cache[cache_key]
+                if check_result.get("evidence_id"):
+                    valid_ids = [check_result["evidence_id"]]
+            if not valid_ids and not missing_check:
+                ignored += 1
+                continue
+            objection = (
+                getattr(challenge, "objection", "")
+                or getattr(challenge, "reason", "")
+                or target
+            )
+            if not valid_ids and missing_check:
+                if category == "contradiction" and kind == "root_cause":
+                    root_contradictions += 1
+                    notes.append(
+                        "Skeptic root contradiction unresolved after check: "
+                        + str(objection)[:180]
+                    )
+                elif (
+                    category == "unsupported"
+                    and kind == "root_cause"
+                    and not sanitized_root
+                ):
+                    output, changed = self._sanitize_root_trigger(output)
+                    sanitized_root = sanitized_root or changed
+                    if changed:
+                        pruned.append("skeptic:root_cause.trigger")
+                continue
+            if category == "contradiction":
+                if kind == "root_cause":
+                    if check_result and check_result.get("status") == "resolved":
+                        continue
+                    root_contradictions += 1
+                    notes.append(f"Skeptic root contradiction: {str(objection)[:180]}")
+                elif kind in removals and index is not None:
+                    items = getattr(output, list_attrs[kind], [])
+                    if index < len(items):
+                        removals[kind].add(index)
+                        label = f"skeptic:{kind}[{index}]"
+                        if label not in pruned:
+                            pruned.append(label)
+                    else:
+                        ignored += 1
+                else:
+                    ignored += 1
+            else:
+                if kind in removals and index is not None:
+                    items = getattr(output, list_attrs[kind], [])
+                    if index < len(items):
+                        removals[kind].add(index)
+                        label = f"skeptic:{kind}[{index}]"
+                        if label not in pruned:
+                            pruned.append(label)
+                    else:
+                        ignored += 1
+                elif kind == "root_cause" and not sanitized_root:
+                    output, changed = self._sanitize_root_trigger(output)
+                    sanitized_root = sanitized_root or changed
+                    if changed:
+                        pruned.append("skeptic:root_cause.trigger")
+                else:
+                    ignored += 1
+        if any(removals.values()):
+            output = prune_side_claims(output, removals)
+        fresh = verify_diagnosis_output(
+            output, self.evidence_store, incident=self.incident
+        )
+        fresh.pruned = list(dict.fromkeys(pruned + fresh.pruned))
+        fresh.root_contradictions = root_contradictions
+        fresh.open_contradictions = root_contradictions + (
+            0 if fresh.timing_ok else 1
+        )
+        fresh.contradiction_notes = notes + [
+            note for note in fresh.contradiction_notes if note not in notes
+        ]
+        return (
+            output,
+            fresh,
+            {
+                "root_contradictions": root_contradictions,
+                "ignored_objections": ignored,
+                "checks": checks,
+            },
+        )
+
     def _skeptic_context(self, output, report):
         return wrap_untrusted(
             {
@@ -2276,6 +2962,8 @@ class IncidentAgent:
                 "database_role_confirmation": self._database_role_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "rule_trace": self._rule_trace_digest(),
+                "setting_history": self._setting_history_digest(),
             }
         )
 
@@ -2564,6 +3252,8 @@ class IncidentAgent:
                 "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "rule_trace": self._rule_trace_digest(),
+                "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "running_summary": self._running_summary_text(),
                 "known_evidence_ids": self._known_evidence_ids(),
@@ -2602,6 +3292,8 @@ class IncidentAgent:
                 "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "rule_trace": self._rule_trace_digest(),
+                "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "running_summary": self._running_summary_text(),
                 "known_evidence_ids": self._known_evidence_ids(),
@@ -2677,6 +3369,8 @@ class IncidentAgent:
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "rule_trace": self._rule_trace_digest(),
+                "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
                     max_chars=250, only_new=True, mark_sent=True
@@ -2891,6 +3585,8 @@ class IncidentAgent:
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "rule_trace": self._rule_trace_digest(),
+                "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
                     max_chars=250, only_new=True, mark_sent=True
@@ -3009,6 +3705,8 @@ class IncidentAgent:
             "hypotheses": self._hypotheses_digest(),
             "source_data_range": self.source_data_range,
             "bootstrap_summary": self.bootstrap_summary,
+            "rule_trace": self._rule_trace_digest(),
+            "setting_history": self._setting_history_digest(),
             "database_role_confirmation": self._database_role_digest(),
             "evidence": self._evidence_excerpts(
                 max_chars=250, only_new=False
@@ -3187,8 +3885,15 @@ class IncidentAgent:
             },
         )
         skeptic = self._run_skeptic(output, report)
+        skeptic_review = {
+            "root_contradictions": 0,
+            "ignored_objections": 0,
+            "checks": [],
+        }
         if skeptic is not None:
-            output = apply_skeptic_findings(output, report, skeptic)
+            output, report, skeptic_review = self._apply_skeptic_review(
+                output, report, skeptic
+            )
         output, confidence_decision = self._finalize_verified_output(
             output, report, skeptic_output=skeptic
         )
@@ -3212,7 +3917,12 @@ class IncidentAgent:
                 "inconclusive": confidence_decision["inconclusive"],
                 "force_reasons": confidence_decision["force_reasons"],
                 "open_contradictions": report.open_contradictions,
+                "root_contradictions": report.root_contradictions,
                 "skeptic_verdict": getattr(skeptic, "verdict", None) if skeptic else None,
+                "skeptic_ignored_objections": skeptic_review.get(
+                    "ignored_objections", 0
+                ),
+                "skeptic_checks": skeptic_review.get("checks", []),
             },
         )
         try:

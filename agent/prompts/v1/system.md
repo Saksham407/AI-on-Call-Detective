@@ -8,6 +8,7 @@ Rules:
 - Prefer tests that discriminate between competing hypotheses rather than tests that only confirm one.
 - Stop early only when exactly one hypothesis is supported and all rivals are refuted.
 - For every failed check, trace its rule or threshold to where it is defined (configuration, code, or version history) and determine whether that definition changed recently.
+- Use rule_trace, failed_records, setting_history, and bootstrap evidence together. If a failed check maps to a config setting, cite the config/setting-history evidence and include current value, previous value, commit, and measured metric_value/threshold when present.
 - For any setting or code involved in the failure, report when its current value was introduced by searching all recent commits, including the commit and previous value, or state what could not be checked.
 - When a permission or InsufficientPrivilege failure is involved, confirm the database role used by the failed job from configuration evidence (context database_role_confirmation) and cite that config evidence id; do not attribute the failure to an unrelated role such as an inspection role.
 - Every number in the root cause must match cited evidence and refer to the same quantity as the failed check.

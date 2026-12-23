@@ -525,6 +525,136 @@ def bootstrap_connectors():
     }
 
 
+def setting_history_connectors(failed_record=None):
+    def evidence(name, data, arguments=None, evidence_id=None):
+        return {
+            "id": evidence_id or f"ev:{name}:setting",
+            "source": name,
+            "arguments": arguments or {},
+            "timestamp": "2026-12-22T23:38:48Z",
+            "content": {"trust": "untrusted", "untrusted": True, "data": data},
+            "masked_content": data,
+            "sha256": "8" * 64,
+        }
+
+    config_data = {
+        "path": "config/pipeline.yaml",
+        "format": "yaml",
+        "data": {
+            "quality": {
+                "min_summary_rows": 50000,
+                "min_summary_dates": 21,
+            },
+            "database": {"dsn_env": "DATABASE_URL"},
+        },
+    }
+    run_data = {
+        "records": [
+            {
+                "run_id": "run-1",
+                "status": "failed",
+                "checks": {"summary_populated": False},
+                "error_message": "critical data quality failures: summary_populated",
+            }
+        ]
+    }
+    diff_text = (
+        "commit newcommit\n"
+        "--- a/config/pipeline.yaml\n"
+        "+++ b/config/pipeline.yaml\n"
+        "@@ -1 +1 @@\n"
+        "-  min_summary_rows: 100\n"
+        "+  min_summary_rows: 50000\n"
+    )
+
+    def sql_evidence(args):
+        records = []
+        if failed_record:
+            records = [failed_record]
+        return evidence(
+            "sql_select",
+            {
+                "available": True,
+                "columns": ["metric_name", "metric_value", "threshold", "passed"],
+                "records": records,
+                "row_count": len(records),
+                "truncated": False,
+            },
+            args,
+            "ev:sql_select:failed",
+        )
+
+    def git_history_evidence(args):
+        return evidence(
+            "git_history",
+            {
+                "available": True,
+                "records": [
+                    {
+                        "hash": "newcommit",
+                        "date": "2026-12-22T23:38:48Z",
+                        "subject": "Raise summary threshold",
+                        "author": "P*** M***",
+                        "email": "m***@platform.invalid",
+                    }
+                ],
+                "row_count": 1,
+                "truncated": False,
+            },
+            args,
+            "ev:git_history:setting",
+        )
+
+    def git_diff_evidence(args):
+        commit = args.get("commit")
+        evidence_id = (
+            "ev:git_diff:head" if commit == "HEAD" else "ev:git_diff:newcommit"
+        )
+        return evidence(
+            "git_diff",
+            {
+                "available": True,
+                "commit": commit,
+                "diff": diff_text,
+                "paths": ["config/pipeline.yaml"],
+                "repo": "platform-repo",
+                "truncated": False,
+            },
+            args,
+            evidence_id,
+        )
+
+    return {
+        "run_history": FlexibleFakeConnector(
+            "run_history",
+            lambda args: evidence(
+                "run_history", run_data, args, "ev:run_history:setting"
+            ),
+        ),
+        "sql_select": FlexibleFakeConnector("sql_select", sql_evidence),
+        "logs": FlexibleFakeConnector(
+            "logs",
+            lambda args: evidence(
+                "logs",
+                {"records": [{"service": "orders", "message": "job failed"}]},
+                args,
+                LOGS_EVIDENCE_ID,
+            ),
+        ),
+        "git_history": FlexibleFakeConnector("git_history", git_history_evidence),
+        "git_diff": FlexibleFakeConnector("git_diff", git_diff_evidence),
+        "config": FlexibleFakeConnector(
+            "config",
+            lambda args: evidence(
+                "config", config_data, args, "ev:config:setting"
+            ),
+        ),
+        "lineage": FlexibleFakeConnector(
+            "lineage", lambda args: fake_lineage_evidence()
+        ),
+    }
+
+
 class AgentStateMachineTests(unittest.TestCase):
     def test_full_loop_generates_diagnosis_trace_and_replays(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -785,7 +915,8 @@ class AgentStateMachineTests(unittest.TestCase):
 
     def test_token_budget_default_and_reserve_for_final_diagnosis(self):
         default = AgentSettings()
-        self.assertEqual(default.token_budget, 200000)
+        self.assertEqual(default.token_budget, 88000)
+        self.assertLess(default.token_budget, 90000)
         self.assertEqual(default.diagnosis_reserve_tokens, 30000)
         self.assertEqual(default.diagnosis_max_tokens, 8192)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1177,6 +1308,233 @@ class AgentStateMachineTests(unittest.TestCase):
             )
             self.assertTrue(
                 all(item.attempted_sources for item in result.diagnosis.missing_evidence)
+            )
+
+    def test_setting_history_collected_when_failed_checks_empty_and_reaches_prompts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(success_responses())
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=setting_history_connectors(failed_record=None),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            agent._git_repo_check = lambda: {
+                "repo": "fake-repo",
+                "expected_repo": "fake-repo",
+                "verified": True,
+                "reason": "ok",
+            }
+            agent.run(incident_context())
+            found = [
+                item
+                for item in agent.setting_history
+                if item.get("status") == "found"
+                and item.get("setting") == "quality.min_summary_rows"
+            ]
+            self.assertTrue(found)
+            self.assertEqual(str(found[0].get("previous_value")), "100")
+            self.assertEqual(str(found[0].get("current_value")), "50000")
+            self.assertTrue(
+                any(
+                    str(eid).startswith("ev:git_history:setting")
+                    or str(eid).startswith("ev:git_diff:")
+                    for eid in found[0].get("evidence_ids") or []
+                )
+            )
+            self.assertIn("SETTING_HISTORY", agent.bootstrap_summary)
+            self.assertIn("min_summary_rows", agent.bootstrap_summary)
+            user_texts = [entry[-1]["content"] for entry in client.message_log]
+            self.assertGreaterEqual(len(user_texts), 6)
+            for text in user_texts:
+                self.assertIn("setting_history", text)
+                self.assertIn("min_summary_rows", text)
+                self.assertIn("previous_value", text)
+            self.assertIn("adversarial skeptic", user_texts[-1].lower())
+            self.assertIn("min_summary_rows", user_texts[-2])
+            self.assertIn("previous_value", user_texts[-2])
+
+    def test_rule_trace_measured_value_reaches_diagnose_and_skeptic(self):
+        failed_record = {
+            "metric_name": "summary_populated",
+            "metric_value": 252.0,
+            "threshold": 50000.0,
+            "passed": False,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(success_responses())
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=setting_history_connectors(
+                    failed_record=failed_record
+                ),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            agent._git_repo_check = lambda: {
+                "repo": "fake-repo",
+                "expected_repo": "fake-repo",
+                "verified": True,
+                "reason": "ok",
+            }
+            agent.run(incident_context())
+            self.assertIn("metric_value=252.0", agent.bootstrap_summary)
+            self.assertIn("threshold=50000.0", agent.bootstrap_summary)
+            user_texts = [entry[-1]["content"] for entry in client.message_log]
+            self.assertGreaterEqual(len(user_texts), 6)
+            for text in user_texts:
+                self.assertIn("252.0", text)
+                self.assertIn("50000.0", text)
+                self.assertIn("previous_value", text)
+            self.assertIn("252.0", user_texts[-2])
+            self.assertIn("252.0", user_texts[-1])
+
+    def test_skeptic_side_claim_contradiction_removes_claim_not_verdict(self):
+        skeptic = skeptic_response()
+        skeptic["verdict"] = "challenged"
+        skeptic["contradictions"] = [
+            {
+                "target": "timeline[0]",
+                "objection": "timeline claim unsupported by the cited logs",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    diagnose_response(),
+                    skeptic,
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(len(result.diagnosis.timeline), 1)
+            confidence_event = next(
+                event for event in result.trace_events if event.step == "CONFIDENCE"
+            )
+            self.assertFalse(confidence_event.attributes["inconclusive"])
+            self.assertEqual(confidence_event.attributes["open_contradictions"], 0)
+
+    def test_skeptic_uncited_and_unchecked_objection_is_ignored(self):
+        skeptic = skeptic_response()
+        skeptic["verdict"] = "challenged"
+        skeptic["contradictions"] = [
+            {
+                "target": "root_cause",
+                "objection": "I dislike the root cause wording",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    diagnose_response(),
+                    skeptic,
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            confidence_event = next(
+                event for event in result.trace_events if event.step == "CONFIDENCE"
+            )
+            self.assertEqual(
+                confidence_event.attributes["skeptic_ignored_objections"], 1
+            )
+            self.assertEqual(confidence_event.attributes["open_contradictions"], 0)
+            self.assertFalse(confidence_event.attributes["inconclusive"])
+
+    def test_skeptic_missing_check_runs_once(self):
+        class CountingSqlConnector(FlexibleFakeConnector):
+            def __init__(self, name, evidence_factory):
+                super().__init__(name, evidence_factory)
+                self.calls = []
+
+            def run(self, arguments=None, **kwargs):
+                self.calls.append(dict(arguments or {}))
+                return super().run(arguments, **kwargs)
+
+        def sql_factory(args):
+            data = {
+                "available": True,
+                "columns": ["ok"],
+                "records": [{"ok": 1}],
+                "row_count": 1,
+                "truncated": False,
+            }
+            return {
+                "id": "ev:sql_select:skeptic",
+                "source": "sql_select",
+                "arguments": args or {},
+                "timestamp": "2026-01-01T00:00:07Z",
+                "content": {"trust": "untrusted", "untrusted": True, "data": data},
+                "masked_content": data,
+                "sha256": "9" * 64,
+            }
+
+        conns = fake_connectors()
+        counting_sql = CountingSqlConnector("sql_select", sql_factory)
+        conns["sql_select"] = counting_sql
+        skeptic = skeptic_response()
+        skeptic["verdict"] = "challenged"
+        skeptic["contradictions"] = [
+            {
+                "target": "root_cause",
+                "objection": "Need a direct metric check",
+                "missing_check": "SELECT 1 AS ok",
+                "check_tool": "sql_select",
+                "check_arguments": {"sql": "SELECT 1 AS ok"},
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    diagnose_response(),
+                    skeptic,
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=conns,
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(
+                [call for call in counting_sql.calls if call.get("sql") == "SELECT 1 AS ok"],
+                [{"sql": "SELECT 1 AS ok"}],
+            )
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            confidence_event = next(
+                event for event in result.trace_events if event.step == "CONFIDENCE"
+            )
+            self.assertFalse(confidence_event.attributes["inconclusive"])
+            self.assertEqual(confidence_event.attributes["open_contradictions"], 0)
+            self.assertEqual(
+                confidence_event.attributes["skeptic_checks"][0]["status"],
+                "resolved",
             )
 
 

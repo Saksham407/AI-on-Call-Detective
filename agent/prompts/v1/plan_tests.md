@@ -14,6 +14,7 @@ Requirements:
 - Do not repeat a tool call whose result is already available unless new arguments materially change the test.
 - If a failed check is involved, include the test that traces where its rule or threshold is defined and whether it changed recently.
 - If a permission failure is involved, confirm the database role used by the failed job from configuration (database_role_confirmation) and inspect privileges for that role, not for unrelated roles.
+- Check rule_trace, failed_records, setting_history, and bootstrap evidence before repeating queries; only query values that are still missing.
 - Keep decision_summary to at most two sentences, rationale to one sentence, and each expected outcome to one short sentence; output is token-capped.
 
 Return JSON with this shape:

@@ -78,6 +78,7 @@ class VerificationReport:
     verified_claims: int = 0
     unverified_claims: int = 0
     open_contradictions: int = 0
+    root_contradictions: int = 0
     contradiction_notes: list[str] = field(default_factory=list)
     pruned: list[str] = field(default_factory=list)
     root_unsupported: bool = False
@@ -102,6 +103,7 @@ class VerificationReport:
             "verified_claims": self.verified_claims,
             "unverified_claims": self.unverified_claims,
             "open_contradictions": self.open_contradictions,
+            "root_contradictions": self.root_contradictions,
             "contradiction_notes": list(self.contradiction_notes),
             "pruned": list(self.pruned),
             "root_unsupported": self.root_unsupported,
@@ -112,22 +114,36 @@ def _normalize_text(value):
     return re.sub(r"\s+", " ", str(value or "").strip().strip("\"'`")).lower()
 
 
-def _evidence_search_text(evidence):
+def _evidence_search_payload(evidence):
     if not isinstance(evidence, dict):
-        return ""
+        return {}
     content = evidence.get("masked_content")
     if content is None:
         content = evidence.get("content")
     if isinstance(content, dict) and content.get("trust") == "untrusted" and "data" in content:
         content = content["data"]
-    return json.dumps(content, sort_keys=True, default=str, ensure_ascii=False)
+    payload = {
+        "id": evidence.get("id"),
+        "source": evidence.get("source"),
+        "arguments": evidence.get("arguments") or {},
+        "metadata": evidence.get("metadata") or {},
+        "timestamp": evidence.get("timestamp"),
+        "content": content,
+    }
+    return payload
+
+
+def _evidence_search_text(evidence):
+    return json.dumps(
+        _evidence_search_payload(evidence),
+        sort_keys=True,
+        default=str,
+        ensure_ascii=False,
+    )
 
 
 def _evidence_numbers(evidence):
-    content = evidence.get("masked_content")
-    if content is None:
-        content = evidence.get("content")
-    return {str(item) for item in collect_numbers(content)}
+    return {str(item) for item in collect_numbers(_evidence_search_payload(evidence))}
 
 
 def _support_hit(text, evidence_ids, evidence_store):
@@ -734,6 +750,31 @@ def _list_attr(kind):
         "affected_asset": "affected_assets",
         "rejected_hypothesis": "rejected_hypotheses",
     }.get(kind, "")
+
+
+def find_claim_target(target, output):
+    return _find_claim_target(target, output)
+
+
+def prune_side_claims(output, removals):
+    update = {}
+    if removals.get("causal_step"):
+        update["causal_chain"] = _prune_claim_objects(
+            output.causal_chain, removals["causal_step"], renumber=True
+        )
+    if removals.get("timeline_entry"):
+        update["timeline"] = _prune_claim_objects(
+            output.timeline, removals["timeline_entry"], renumber=False
+        )
+    if removals.get("affected_asset"):
+        update["affected_assets"] = _prune_claim_objects(
+            output.affected_assets, removals["affected_asset"], renumber=False
+        )
+    if removals.get("rejected_hypothesis"):
+        update["rejected_hypotheses"] = _prune_claim_objects(
+            output.rejected_hypotheses, removals["rejected_hypothesis"], renumber=False
+        )
+    return output.model_copy(update=update) if update else output
 
 
 def collect_cited_evidence(output):

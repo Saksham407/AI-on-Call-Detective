@@ -422,12 +422,19 @@ model call:
 1. Every cited evidence id must exist in the current run.
 2. Every root-cause, causal-chain, timeline, affected-asset, and rejected-hypothesis claim
    must carry a short `evidence_quote` or value that literally appears in one of its
-   cited evidence records; unsupported non-root claims are removed, and root/timing
-   failures are sent back to `DIAGNOSE` at most once.
+   cited evidence records, including the evidence item's arguments and metadata (for
+   example a run ID); unsupported non-root claims are removed, and root/timing failures
+   are sent back to `DIAGNOSE` at most once.
 3. The asserted cause onset must not be later than the symptom time in the timeline.
 4. The skeptic tries to disprove the diagnosis using only supplied evidence and returns
-   contradictions, unsupported claims, and missing evidence with `how_to_get`; unsupported
-   target claims are removed and contradictions remain open.
+   contradictions, unsupported claims, and missing evidence with `how_to_get`. Each
+   objection must cite existing evidence or name a concrete missing check; named checks
+   are run once. Side-claim problems remove only those side claims; only an unresolved
+   contradiction of the root cause itself forces `inconclusive`.
+5. Bootstrap must collect rule-definition and setting-history evidence when failed-check
+   rows are unavailable (falling back to failed-check names in run evidence and changed
+   config settings in git), and expose rule trace, measured value/threshold, and setting
+   history to `TRIAGE`, `DIAGNOSE`, and `SKEPTIC`.
 
 Confidence is computed in code after verification and skeptic review; model confidence is
 ignored. Inputs: count of distinct cited evidence source types, timing fit, presence of a
@@ -438,9 +445,9 @@ verified/unverified claim counts.
 | Level | Rules |
 |---|---|
 | High | >= 3 independent source types; timing fit (or no incident); direct confirming query present; all rivals refuted (or none remain); 0 open contradictions; 0 unverified claims; >= 1 verified claim. Score 0.80-1.00. |
-| Medium | >= 2 independent source types; timing fit (or no incident); direct confirming query present; all rivals refuted or >= 1 rival refuted; <= 1 open contradiction; <= 1 unverified claim; >= 1 verified claim. Score 0.55-0.79. |
-| Low | Not High, Medium, or Inconclusive; >= 1 verified claim; timing fit (or no incident); <= 1 open contradiction; score 0.20-0.54. |
-| Inconclusive | Verdict is forced to `inconclusive` with confidence low when: 0 verified claims; cause timing is invalid for an incident; >= 2 open contradictions; no direct confirming query and < 2 source types; the model requested inconclusive; no verified affected asset remains for confirmed/probable; or the root cause itself is unverified. `missing_evidence` is mandatory and every entry must include `how_to_get` describing the concrete source or query to obtain it. Score <= 0.30. |
+| Medium | >= 2 independent source types; timing fit (or no incident); direct confirming query present; all rivals refuted or >= 1 rival refuted; 0 open root-cause contradictions; <= 1 unverified claim; >= 1 verified claim. Score 0.55-0.79. |
+| Low | Not High, Medium, or Inconclusive; >= 1 verified claim; timing fit (or no incident); 0 open root-cause contradictions; score 0.20-0.54. |
+| Inconclusive | Verdict is forced to `inconclusive` with confidence low when: 0 verified claims; cause timing is invalid for an incident; >= 1 unresolved root-cause contradiction; no direct confirming query and < 2 source types; the model requested inconclusive; no verified affected asset remains for confirmed/probable; or the root cause itself is unverified. `missing_evidence` is mandatory and every entry must include `how_to_get` describing the concrete source or query to obtain it. Score <= 0.30. |
 
 The model cannot override the computed level, score, or the Inconclusive forced-verdict
 rule.

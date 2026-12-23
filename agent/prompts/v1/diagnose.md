@@ -6,7 +6,8 @@ $context_json
 Requirements:
 - Use only evidence ids present in the supplied evidence list.
 - Every root_cause, causal_chain, timeline, affected_assets, and rejected_hypotheses claim must include evidence_quote: a short exact quote or numeric value copied from one of its cited evidence records.
-- The asserted cause must precede the symptom in the timeline.
+- The asserted cause must precede the symptom in the timeline; set onset_at from a cited evidence timestamp (for a setting change use the introducing commit timestamp/date).
+- Use rule_trace, failed_records, setting_history, and bootstrap evidence together; include previous/current setting values and measured metric_value/threshold when present.
 - For failed checks, explain where the rule or threshold is defined and whether it changed recently; cite evidence ids.
 - For any setting or code involved, report when its current value was introduced (commit and previous value) or state what could not be checked; cite evidence ids.
 - If a permission failure is involved, state the database role the failed job used as confirmed from configuration evidence and cite that config evidence id; distinguish it from other roles inspected.
