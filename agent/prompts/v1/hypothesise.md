@@ -4,11 +4,12 @@ Context:
 $context_json
 
 Requirements:
-- Produce at least three distinct, competing hypotheses.
+- Produce at least three and at most four distinct, competing hypotheses.
 - Include at least one hypothesis with "is_no_incident": true representing the claim that no real incident occurred.
 - Each hypothesis must state concrete predictions and what would disprove it.
 - Use generic failure domains from: application, configuration, dependency, infrastructure, network, data, security, capacity, unknown.
 - Give every hypothesis a unique short id.
+- Keep statements, predictions, and disproof concise; output is token-capped.
 - Do not reference evidence that has not been collected.
 
 Return JSON with this shape:

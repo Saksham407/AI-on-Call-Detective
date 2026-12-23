@@ -30,7 +30,10 @@ def build_parser():
     parser.add_argument("--model")
     parser.add_argument("--base-url")
     parser.add_argument("--token-budget", type=int)
+    parser.add_argument("--diagnosis-reserve-tokens", type=int)
     parser.add_argument("--max-tool-calls", type=int)
+    parser.add_argument("--max-rounds", type=int)
+    parser.add_argument("--reasoning-effort")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--max-tokens", type=int)
@@ -47,7 +50,10 @@ def main(argv=None):
         "model",
         "base_url",
         "token_budget",
+        "diagnosis_reserve_tokens",
         "max_tool_calls",
+        "max_rounds",
+        "reasoning_effort",
         "seed",
         "temperature",
         "max_tokens",

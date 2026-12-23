@@ -1,9 +1,11 @@
-import json
+﻿import json
+import os
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from pydantic import ValidationError
 
@@ -36,12 +38,15 @@ LOGS_EVIDENCE_ID = "ev:logs:test1"
 
 
 class FakeClient:
-    def __init__(self, responses):
+    def __init__(self, responses, model=MODEL):
         self.responses = list(responses)
         self.calls = 0
+        self.model = model
+        self.message_log = []
 
     def chat(self, messages, **kwargs):
         self.calls += 1
+        self.message_log.append(messages)
         if not self.responses:
             raise LLMRequestError("fake responses exhausted")
         item = self.responses.pop(0)
@@ -55,7 +60,7 @@ class FakeClient:
             content=content,
             usage=TokenUsage(prompt_tokens=12, completion_tokens=18, total_tokens=30),
             latency_ms=5.0,
-            model=MODEL,
+            model=self.model,
             raw={},
         )
 
@@ -348,6 +353,41 @@ def success_responses():
     ]
 
 
+def inconclusive_response():
+    return {
+        "verdict": "inconclusive",
+        "failure_domain": "unknown",
+        "severity": "info",
+        "root_cause": {
+            "summary": "Insufficient evidence.",
+            "component": "unknown",
+            "mechanism": "budget reserve",
+            "trigger": "unknown",
+            "onset_at": None,
+            "evidence_ids": [],
+        },
+        "causal_chain": [],
+        "timeline": [],
+        "affected_assets": [],
+        "confidence": {
+            "level": "low",
+            "score": 0.1,
+            "reasons": ["Evidence is insufficient."],
+        },
+        "rejected_hypotheses": [],
+        "missing_evidence": [
+            {
+                "description": "More evidence is required.",
+                "importance": "high",
+                "would_change_verdict": True,
+                "attempted_sources": [],
+                "related_hypothesis_ids": ["hyp-1", "hyp-2", "hyp-no"],
+            }
+        ],
+        "decision_summary": "Inconclusive.",
+    }
+
+
 def make_settings(tmp, **overrides):
     values = {
         "model": MODEL,
@@ -356,7 +396,8 @@ def make_settings(tmp, **overrides):
         "runtime_repo": Path(tmp) / "runtime" / "platform-repo",
         "artifacts_dir": Path(tmp) / "platform" / "artifacts",
         "max_tokens": 512,
-        "token_budget": 10000,
+        "token_budget": 200000,
+        "diagnosis_reserve_tokens": 20000,
         "max_tool_calls": 25,
     }
     values.update(overrides)
@@ -370,6 +411,98 @@ def incident_context():
         "assets": ["marts.orders_summary"],
         "symptom": "reporting summary totals dropped",
         "window": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:10:00Z"},
+    }
+
+
+class FlexibleFakeConnector:
+    def __init__(self, name, evidence_factory):
+        self.name = name
+        self.description = f"fake {name}"
+        self.argument_schema = {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": True,
+        }
+        self.evidence_factory = evidence_factory
+
+    def validate_arguments(self, arguments):
+        return dict(arguments or {})
+
+    def run(self, arguments=None, **kwargs):
+        return self.evidence_factory(arguments or {})
+
+
+def bootstrap_connectors():
+    def evidence(name, data, arguments=None, evidence_id=None):
+        return {
+            "id": evidence_id or f"ev:{name}:boot",
+            "source": name,
+            "arguments": arguments or {},
+            "timestamp": "2026-01-01T00:00:00Z",
+            "content": {"trust": "untrusted", "untrusted": True, "data": data},
+            "masked_content": data,
+            "sha256": "3" * 64,
+        }
+
+    return {
+        "run_history": FlexibleFakeConnector(
+            "run_history",
+            lambda args: evidence("run_history", {"records": [{"run_id": "run-1", "status": "failed"}]}, args),
+        ),
+        "sql_select": FlexibleFakeConnector(
+            "sql_select",
+            lambda args: evidence(
+                "sql_select",
+                (
+                    {
+                        "records": [
+                            {
+                                "source_start_date": "2026-01-01",
+                                "source_end_date": "2026-01-10",
+                                "source_rows": 100,
+                            }
+                        ]
+                    }
+                    if "raw.shipments" in str(args.get("sql") or "")
+                    else {
+                        "records": [
+                            {
+                                "metric_name": "check_x",
+                                "metric_value": 1,
+                                "threshold": 10,
+                                "passed": False,
+                            }
+                        ]
+                    }
+                ),
+                args,
+                evidence_id="ev:sql_select:" + ("range" if "raw.shipments" in str(args.get("sql") or "") else "failed"),
+            ),
+        ),
+        "logs": FlexibleFakeConnector(
+            "logs",
+            lambda args: evidence("logs", {"records": [{"level": "ERROR", "message": "failed"}]}, args, LOGS_EVIDENCE_ID),
+        ),
+        "git_history": FlexibleFakeConnector(
+            "git_history",
+            lambda args: evidence("git_history", {"records": [{"hash": "abc", "subject": "recent change"}]}, args),
+        ),
+        "git_diff": FlexibleFakeConnector(
+            "git_diff",
+            lambda args: evidence("git_diff", {"paths": ["config/pipeline.yaml"], "diff": "recent diff"}, args),
+        ),
+        "config": FlexibleFakeConnector(
+            "config",
+            lambda args: evidence(
+                "config",
+                {"path": "config/pipeline.yaml", "format": "yaml", "data": {"quality": {"min_rows": 10}}},
+                args,
+            ),
+        ),
+        "lineage": FlexibleFakeConnector(
+            "lineage",
+            lambda args: fake_lineage_evidence(),
+        ),
     }
 
 
@@ -410,6 +543,21 @@ class AgentStateMachineTests(unittest.TestCase):
             self.assertTrue(any(event.tool_call and event.tool_call.get("tool") == "lineage" for event in result.trace_events))
             self.assertIn(LOGS_EVIDENCE_ID, result.evidence_ids)
             self.assertIn(LINEAGE_EVIDENCE_ID, result.evidence_ids)
+            gather_logs = next(
+                event
+                for event in result.trace_events
+                if event.step == "GATHER"
+                and event.tool_call
+                and event.tool_call.get("tool") == "logs"
+                and event.status == "ok"
+            )
+            self.assertEqual(gather_logs.evidence["id"], LOGS_EVIDENCE_ID)
+            self.assertIn("records", gather_logs.evidence["masked_content"])
+            self.assertEqual(result.tokens_by_step.get("TRIAGE"), 30)
+            self.assertEqual(
+                result.diagnosis.metadata.tokens_by_step.get("TRIAGE"), 30
+            )
+            self.assertEqual(result.tokens_by_step.get("DIAGNOSE"), 30)
             timeline = result.diagnosis.timeline
             self.assertTrue(timeline)
             self.assertEqual(timeline, sorted(timeline, key=lambda item: item.timestamp))
@@ -461,10 +609,12 @@ class AgentStateMachineTests(unittest.TestCase):
                 connector_registry=fake_connectors(),
                 trace_path=tmp_path / "trace.jsonl",
             )
-            result = agent.run(incident_context())
-            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            incident = incident_context()
+            incident["metadata"] = {"severity": "critical"}
+            result = agent.run(incident)
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
             self.assertEqual(result.diagnosis.failure_domain, FailureDomain.unknown)
-            self.assertEqual(result.diagnosis.severity, Severity.info)
+            self.assertEqual(result.diagnosis.severity, Severity.critical)
             self.assertTrue(result.diagnosis.missing_evidence)
             self.assertEqual(client.calls, 2)
             self.assertEqual(result.stopped_reason, "model_validation_failed")
@@ -493,7 +643,7 @@ class AgentStateMachineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             insufficient = {
-                "verdict": "insufficient_evidence",
+                "verdict": "inconclusive",
                 "failure_domain": "unknown",
                 "severity": "info",
                 "root_cause": {
@@ -534,7 +684,7 @@ class AgentStateMachineTests(unittest.TestCase):
             result = agent.run(incident_context())
             self.assertEqual(result.tool_calls, 0)
             self.assertEqual(result.stopped_reason, "tool_call_limit")
-            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
             self.assertLessEqual(result.tool_calls, 25)
 
     def test_token_budget_is_enforced(self):
@@ -542,15 +692,142 @@ class AgentStateMachineTests(unittest.TestCase):
             tmp_path = Path(tmp)
             client = FakeClient([triage_response()])
             agent = IncidentAgent(
-                settings=make_settings(tmp, token_budget=1),
+                settings=make_settings(tmp, token_budget=1, diagnosis_reserve_tokens=0),
                 llm=client,
                 connector_registry=fake_connectors(),
                 trace_path=tmp_path / "trace.jsonl",
             )
             result = agent.run(incident_context())
-            self.assertEqual(result.diagnosis.verdict, Verdict.insufficient_evidence)
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
             self.assertEqual(result.stopped_reason, "token_budget_exceeded")
             self.assertEqual(client.calls, 1)
+
+    def test_bootstrap_evidence_collected_before_model_planning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient(success_responses())
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=bootstrap_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            steps = [event.step for event in result.trace_events]
+            first_model_index = steps.index("TRIAGE")
+            bootstrap_tools = [
+                event.tool_call.get("tool")
+                for event in result.trace_events[:first_model_index]
+                if event.attributes.get("bootstrap")
+            ]
+            for expected in (
+                "run_history",
+                "sql_select",
+                "logs",
+                "git_history",
+                "git_diff",
+                "config",
+            ):
+                self.assertIn(expected, bootstrap_tools)
+            self.assertEqual(
+                result.diagnosis.metadata.source_data_range,
+                {"start": "2026-01-01", "end": "2026-01-10", "rows": 100},
+            )
+            self.assertIn("RULE_TRACE", agent.bootstrap_summary)
+            self.assertIn("quality.min_rows=10", agent.bootstrap_summary)
+
+    def test_round_limit_stops_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            active_eval = evaluate_response()
+            for evaluation in active_eval["evaluations"]:
+                evaluation["status"] = "active"
+            active_eval["stop"] = False
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    active_eval,
+                    diagnose_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp, max_rounds=1),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.stopped_reason, "round_limit")
+            self.assertEqual(result.diagnosis.metadata.rounds, 1)
+            self.assertEqual(len([e for e in result.trace_events if e.step == "EVALUATE"]), 1)
+
+    def test_token_budget_default_and_reserve_for_final_diagnosis(self):
+        default = AgentSettings()
+        self.assertEqual(default.token_budget, 200000)
+        self.assertEqual(default.diagnosis_reserve_tokens, 30000)
+        self.assertEqual(default.diagnosis_max_tokens, 8192)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient(
+                [triage_response(), hypotheses_response(), inconclusive_response()]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(
+                    tmp, token_budget=50000, diagnosis_reserve_tokens=49950
+                ),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.stopped_reason, "token_budget_reserved")
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
+            self.assertEqual(result.tool_calls, 0)
+            self.assertEqual(client.calls, 3)
+            self.assertEqual(result.tokens_used, 90)
+            steps = [(event.step, event.status) for event in result.trace_events]
+            self.assertIn(("PLAN_TESTS", "skipped"), steps)
+            self.assertIn(("DIAGNOSE", "ok"), steps)
+
+    def test_agent_loads_dotenv_itself_without_printing_secret(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".env").write_text(
+                "\n".join(
+                    [
+                        "LLM_MODEL=test-model-from-dotenv",
+                        "LLM_BASE_URL=https://dotenv.example.test/v1",
+                        "LLM_API_KEY=dotenv-secret-key",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=False):
+                for key in ("LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY"):
+                    os.environ.pop(key, None)
+                settings = AgentSettings.from_env(workspace_root=tmp)
+                self.assertEqual(settings.model, "test-model-from-dotenv")
+                self.assertEqual(settings.base_url, "https://dotenv.example.test/v1")
+                self.assertTrue(settings.api_key)
+                self.assertNotIn("dotenv-secret-key", json.dumps(settings.public_dict()))
+                self.assertNotIn("dotenv-secret-key", repr(settings))
+
+    def test_trace_records_actual_answering_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            client = FakeClient(success_responses(), model="actual-answering-model")
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=tmp_path / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            triage = next(event for event in result.trace_events if event.step == "TRIAGE")
+            self.assertEqual(triage.model, "actual-answering-model")
+            self.assertEqual(result.diagnosis.metadata.model, "actual-answering-model")
+            self.assertEqual(result.diagnosis.metadata.generator, "actual-answering-model")
 
     def test_evaluate_cannot_stop_early_with_active_rivals(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -633,6 +910,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["seed"], 7)
         self.assertEqual(captured["payload"]["temperature"], 0.1)
         self.assertEqual(captured["payload"]["max_tokens"], 321)
+        self.assertEqual(captured["payload"]["reasoning_effort"], "low")
         self.assertFalse(captured["payload"]["stream"])
         self.assertEqual(captured["payload"]["response_format"], {"type": "json_object"})
         self.assertEqual(response.usage.total_tokens, 30)
@@ -725,3 +1003,4 @@ class AgentSchemaAndUtilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

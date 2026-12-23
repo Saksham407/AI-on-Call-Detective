@@ -1,5 +1,5 @@
 from connectors.base import ArgumentError, Connector
-from safety.paths import read_text_readonly
+from safety.paths import read_text_readonly, safe_list_dir
 
 try:
     import yaml
@@ -28,7 +28,34 @@ class ConfigConnector(Connector):
             path_arg = "pipeline.yaml"
         elif path_arg is None:
             path_arg = name_arg
-        target = self._platform_path(path_arg, "config")
+        allowed_root = (self.context.platform_root / "config").resolve()
+        try:
+            target = self._platform_path(path_arg, "config", allow_directory=True)
+        except FileNotFoundError:
+            files = safe_list_dir(
+                allowed_root,
+                allowed_root=allowed_root,
+                workspace_root=self.context.workspace_root,
+                limit=100,
+            ) if allowed_root.is_dir() else []
+            return {
+                "available": False,
+                "path": path_arg,
+                "files": [item.name for item in files],
+            }
+        if target.is_dir():
+            files = safe_list_dir(
+                target,
+                allowed_root=allowed_root,
+                workspace_root=self.context.workspace_root,
+                limit=100,
+            )
+            return {
+                "available": True,
+                "directory": True,
+                "path": target.relative_to(self.context.platform_root.resolve()).as_posix(),
+                "files": [item.name for item in files],
+            }
         text, truncated = read_text_readonly(target, max_bytes=262144)
         relative = target.relative_to(self.context.platform_root.resolve()).as_posix()
         payload = {

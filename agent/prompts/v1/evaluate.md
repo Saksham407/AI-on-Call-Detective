@@ -9,7 +9,9 @@ Requirements:
 - Record supporting evidence ids, contradicting evidence ids, and missing evidence gaps.
 - Use status values from: active, supported, refuted, selected, rejected.
 - Set stop to true only when exactly one hypothesis is supported and every rival is refuted or rejected.
-- Give a concise factual rationale for each evaluation.
+- For any failed check, evaluate whether its rule or threshold definition was traced and whether it changed recently.
+- Respect source_data_range: dates outside it are not missing data.
+- Keep decision_summary to at most two sentences and each rationale to one sentence; output is token-capped.
 
 Return JSON with this shape:
 {

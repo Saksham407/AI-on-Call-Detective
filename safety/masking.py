@@ -29,6 +29,13 @@ SECRET_SAFE_SUFFIXES = (
     "_name",
     "_keys",
     "_required",
+    "_tokens",
+    "_token_budget",
+    "_budget",
+    "_used",
+    "_remaining",
+    "_limit",
+    "_by_step",
 )
 
 NAME_KEYS = {

@@ -5,16 +5,22 @@ $context_json
 
 Requirements:
 - Use only evidence ids present in the supplied evidence list.
+- For failed checks, explain where the rule or threshold is defined and whether it changed recently; cite evidence ids.
+- For any setting or code involved, report when its current value was introduced (commit and previous value) or state what could not be checked; cite evidence ids.
+- Every number in root_cause must match the cited evidence and refer to the same quantity as the failed check.
+- Do not include timestamps or derived numbers in root_cause text unless they appear in cited evidence.
+- Keep root_cause.summary to at most three sentences, causal_chain to at most four steps, timeline to at most six entries, affected_assets to at most three, confidence.reasons to at most three, and rejected_hypotheses to at most four; output is token-capped.
+- Respect source_data_range: dates outside it are outside source coverage, not missing data.
 - The timeline must be chronological and every entry must cite evidence ids.
 - Confidence reasons must cite evidence ids or state an explicit evidence gap.
 - For verdict confirmed or probable, provide root-cause evidence ids and at least one affected asset.
-- For verdict insufficient_evidence, provide at least one missing_evidence item and low or medium confidence.
+- For verdict inconclusive, provide at least one missing_evidence item and low or medium confidence.
 - For verdict no_incident, explain why the observed signals are benign.
 - Do not include credentials or secrets in any field.
 
 Return JSON with this shape:
 {
-  "verdict": "confirmed | probable | no_incident | insufficient_evidence",
+  "verdict": "confirmed | probable | no_incident | inconclusive",
   "failure_domain": "application | configuration | dependency | infrastructure | network | data | security | capacity | unknown",
   "severity": "critical | high | medium | low | info",
   "root_cause": {

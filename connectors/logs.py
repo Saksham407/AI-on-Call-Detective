@@ -47,40 +47,60 @@ class LogsConnector(Connector):
 
     def _read_db(self, arguments, limit):
         ph = placeholder_for_context(self.context)
-        clauses = []
-        params = []
-        for column in ("run_id", "level", "service", "event"):
-            value = arguments.get(column)
-            if value is not None:
-                clauses.append(f"{column} = {ph}")
-                params.append(value)
-        if arguments.get("contains") is not None:
-            clauses.append(f"LOWER(COALESCE(message, '')) LIKE LOWER({ph})")
-            params.append(f"%{arguments['contains']}%")
-        if arguments.get("since") is not None:
-            clauses.append(f"ts >= {ph}")
-            params.append(arguments["since"])
-        if arguments.get("until") is not None:
-            clauses.append(f"ts <= {ph}")
-            params.append(arguments["until"])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = (
-            "SELECT id, run_id, ts, level, service, event, message, context "
-            f"FROM ops.pipeline_logs {where} ORDER BY ts DESC, id DESC"
-        )
-        result = execute_readonly_query(
-            self.context, sql, params=params, max_rows=limit
-        )
+
+        def query(include_service):
+            clauses = []
+            params = []
+            for column in ("run_id", "level", "service", "event"):
+                value = arguments.get(column)
+                if value is not None:
+                    if column == "service" and not include_service:
+                        continue
+                    clauses.append(f"{column} = {ph}")
+                    params.append(value)
+            if arguments.get("contains") is not None:
+                clauses.append(f"LOWER(COALESCE(message, '')) LIKE LOWER({ph})")
+                params.append(f"%{arguments['contains']}%")
+            if arguments.get("since") is not None:
+                clauses.append(f"ts >= {ph}")
+                params.append(arguments["since"])
+            if arguments.get("until") is not None:
+                clauses.append(f"ts <= {ph}")
+                params.append(arguments["until"])
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            sql = (
+                "SELECT id, run_id, ts, level, service, event, message, context "
+                f"FROM ops.pipeline_logs {where} ORDER BY ts DESC, id DESC"
+            )
+            return execute_readonly_query(
+                self.context, sql, params=params, max_rows=limit
+            )
+
+        requested_service = arguments.get("service")
+        result = query(include_service=True)
+        relaxed = False
+        if requested_service is not None and result["row_count"] == 0:
+            fallback = query(include_service=False)
+            if fallback["row_count"] > 0:
+                result = fallback
+                relaxed = True
         records = [
             dict(zip(result["columns"], row)) for row in result["rows"]
         ]
-        return {
+        payload = {
             "source": "db",
             "available": True,
             "records": records,
             "row_count": result["row_count"],
             "truncated": result["truncated"],
         }
+        if requested_service is not None:
+            payload["requested_service"] = requested_service
+            payload["service_filter_relaxed"] = relaxed
+            payload["services_returned"] = sorted(
+                {str(item.get("service")) for item in records if item.get("service")}
+            )
+        return payload
 
     def _read_files(self, arguments, limit, fallback=False):
         path_arg = arguments.get("path")

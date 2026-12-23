@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -6,6 +7,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from agent.accuracy import (
+    extract_failed_checks,
+    parse_setting_from_diff,
+    verify_root_cause_numbers,
+)
 from agent.config import AgentSettings
 from agent.llm import (
     LLMValidationError,
@@ -13,6 +19,7 @@ from agent.llm import (
     ReplayClient,
     ResponseRecorder,
     ValidatingLLM,
+    estimate_tokens,
 )
 from agent.lineage import extract_lineage_terms, walk_lineage
 from agent.prompts import PromptLibrary
@@ -58,6 +65,10 @@ class ToolCallLimitExceeded(AgentError):
 
 
 class TokenBudgetExceeded(AgentError):
+    pass
+
+
+class TokenBudgetReserveReached(AgentError):
     pass
 
 
@@ -172,6 +183,16 @@ class IncidentAgent:
         self.state = None
         self.planned_tool = None
         self.started_at = None
+        self.running_summary = []
+        self.last_actual_model = None
+        self.evidence_sent = set()
+        self.rounds = 0
+        self.source_data_range = None
+        self.bootstrap_summary = ""
+        self.bootstrap_evidence_ids = {}
+        self.rule_trace = None
+        self.setting_history = []
+        self.git_repo_check = None
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -200,12 +221,28 @@ class IncidentAgent:
             "argument_schema": getattr(connector, "argument_schema", {}),
         }
 
-    def _connector_descriptors(self):
-        return [
-            self._connector_descriptor(name)
-            for name in self._tool_names()
-            if self._connector_descriptor(name) is not None
-        ]
+    def _connector_descriptors(self, compact=True):
+        descriptors = []
+        for name in self._tool_names():
+            descriptor = self._connector_descriptor(name)
+            if descriptor is None:
+                continue
+            if compact:
+                schema = descriptor.get("argument_schema") or {}
+                descriptors.append(
+                    {
+                        "name": descriptor.get("name"),
+                        "description": str(descriptor.get("description") or "")[:80],
+                        "arguments": {
+                            key: (value.get("type") if isinstance(value, dict) else "any")
+                            for key, value in (schema.get("properties") or {}).items()
+                        },
+                        "required": schema.get("required", []),
+                    }
+                )
+            else:
+                descriptors.append(_shrink(descriptor, max_string=140))
+        return descriptors
 
     def _resolve_connector(self, name):
         if name in self._resolved_connectors:
@@ -231,29 +268,908 @@ class IncidentAgent:
     def _evidence_list(self):
         return [self.evidence_store[evidence_id] for evidence_id in self.evidence_order]
 
-    def _evidence_digest(self, max_string=500):
-        items = []
-        for evidence in self._evidence_list():
-            items.append(
-                {
-                    "id": evidence.get("id"),
-                    "source": evidence.get("source"),
-                    "arguments": _shrink(evidence.get("arguments") or {}, max_string=max_string),
-                    "timestamp": evidence.get("timestamp"),
-                    "sha256": evidence.get("sha256"),
-                    "content": _shrink(
-                        evidence.get("masked_content", evidence.get("content")),
-                        max_string=max_string,
+    def _add_summary(self, text):
+        cleaned = redact_text(str(text or "")).strip()
+        if not cleaned:
+            return
+        self.running_summary.append(cleaned[:180])
+        self.running_summary = self.running_summary[-5:]
+
+    def _running_summary_text(self):
+        return "\n".join(self.running_summary)[-600:]
+
+    def _compact_content(self, content, max_chars=400):
+        if isinstance(content, dict) and "data" in content and isinstance(content["data"], dict):
+            content = content["data"]
+        if isinstance(content, dict):
+            if "datasets" in content or "sources" in content:
+                datasets = []
+                for item in (content.get("datasets") or [])[:30]:
+                    if isinstance(item, dict):
+                        datasets.append(
+                            {
+                                "name": item.get("name"),
+                                "layer": item.get("layer"),
+                                "upstream": item.get("upstream"),
+                            }
+                        )
+                sources = []
+                for item in (content.get("sources") or [])[:20]:
+                    sources.append(item.get("name") if isinstance(item, dict) else item)
+                summary = {"datasets": datasets, "sources": sources}
+                text = json.dumps(summary, sort_keys=True, default=str)
+                return text[:max_chars] + ("..." if len(text) > max_chars else "")
+            if isinstance(content.get("records"), list):
+                summary = {
+                    "available": content.get("available"),
+                    "row_count": content.get("row_count", len(content.get("records") or [])),
+                    "truncated": content.get("truncated"),
+                    "sample_records": _shrink(
+                        (content.get("records") or [])[:1], max_string=120
                     ),
                 }
+                if content.get("columns"):
+                    summary["columns"] = content.get("columns")[:20]
+                for key in (
+                    "requested_service",
+                    "service_filter_relaxed",
+                    "services_returned",
+                    "source",
+                ):
+                    if key in content:
+                        summary[key] = content.get(key)
+                text = json.dumps(summary, sort_keys=True, default=str)
+                return text[:max_chars] + ("..." if len(text) > max_chars else "")
+            if isinstance(content.get("lines"), list):
+                summary = {
+                    "available": content.get("available"),
+                    "line_count": content.get("line_count", len(content.get("lines") or [])),
+                    "truncated": content.get("truncated"),
+                    "sample_lines": (content.get("lines") or [])[:3],
+                }
+                text = json.dumps(summary, sort_keys=True, default=str)
+                return text[:max_chars] + ("..." if len(text) > max_chars else "")
+        text = json.dumps(_shrink(content, max_string=120), sort_keys=True, default=str)
+        return text[:max_chars] + ("..." if len(text) > max_chars else "")
+
+    def _known_evidence_ids(self):
+        return list(self.evidence_order)
+
+    def _evidence_excerpts(
+        self, max_chars=400, only_new=False, mark_sent=False
+    ):
+        items = []
+        for evidence in self._evidence_list():
+            evidence_id = evidence.get("id")
+            if only_new and evidence_id in self.evidence_sent:
+                continue
+            content = evidence.get("masked_content", evidence.get("content"))
+            items.append(
+                {
+                    "id": evidence_id,
+                    "source": evidence.get("source"),
+                    "arguments": _shrink(evidence.get("arguments") or {}, max_string=120),
+                    "timestamp": evidence.get("timestamp"),
+                    "sha256": evidence.get("sha256"),
+                    "excerpt": self._compact_content(content, max_chars=max_chars),
+                }
             )
+            if mark_sent and evidence_id:
+                self.evidence_sent.add(evidence_id)
         return wrap_untrusted(items)
+
+    def _evidence_digest(self, max_string=500):
+        return self._evidence_excerpts(max_chars=max(250, min(450, max_string)))
 
     def _timeline(self):
         return build_timeline(self._evidence_list())
 
+    def _timeline_digest(self, limit=2):
+        timeline = self._timeline()
+        selected = timeline[:limit]
+        return {
+            "total_entries": len(timeline),
+            "entries": [
+                {
+                    "timestamp": item.get("timestamp"),
+                    "phase": item.get("phase"),
+                    "description": str(item.get("description") or "")[:120],
+                    "evidence_ids": item.get("evidence_ids") or [],
+                }
+                for item in selected
+            ],
+        }
+
+    def _lineage_digest(self):
+        if not self.lineage_walk:
+            return None
+        return {
+            "available": self.lineage_walk.get("available"),
+            "seeds": self.lineage_walk.get("seeds"),
+            "fallback": self.lineage_walk.get("fallback"),
+            "upstream_order": (self.lineage_walk.get("upstream_order") or [])[:10],
+            "edges": (self.lineage_walk.get("edges") or [])[:5],
+            "nodes": [
+                {
+                    "name": item.get("name"),
+                    "depth": item.get("depth"),
+                    "layer": item.get("layer"),
+                    "upstream": item.get("upstream"),
+                }
+                for item in (self.lineage_walk.get("nodes") or [])[:5]
+            ],
+        }
+
+    def _tool_history_digest(self, limit=2):
+        return [
+            {
+                "tool": item.get("tool"),
+                "arguments": _shrink(item.get("arguments") or {}, max_string=100),
+                "status": item.get("status"),
+                "evidence_id": item.get("evidence_id"),
+                "error": item.get("error"),
+            }
+            for item in self.tool_call_history[-limit:]
+        ]
+
     def _hypotheses_digest(self):
-        return [item.model_dump(mode="json") for item in self.hypotheses]
+        items = []
+        for item in self.hypotheses:
+            items.append(
+                {
+                    "id": item.id,
+                    "statement": item.statement[:150],
+                    "failure_domain": item.failure_domain.value,
+                    "component": item.component,
+                    "mechanism": item.mechanism[:100],
+                    "trigger": item.trigger,
+                    "predictions": [text[:80] for text in item.predictions[:1]],
+                    "disproof": [text[:80] for text in item.disproof[:1]],
+                    "is_no_incident": item.is_no_incident,
+                    "status": item.status.value,
+                    "score": item.score,
+                    "supporting_evidence_ids": item.supporting_evidence_ids,
+                    "contradicting_evidence_ids": item.contradicting_evidence_ids,
+                    "missing_evidence": item.missing_evidence[:2],
+                    "rejection_reason": item.rejection_reason,
+                }
+            )
+        return items
+
+    def _triage_digest(self):
+        if not self.triage:
+            return None
+        return {
+            "incident_summary": self.triage.incident_summary[:300],
+            "primary_symptom": self.triage.primary_symptom[:200],
+            "affected_components": self.triage.affected_components[:20],
+            "initial_hypothesis_areas": self.triage.initial_hypothesis_areas[:10],
+            "recommended_connectors": self.triage.recommended_connectors[:20],
+        }
+
+    def _tokens_by_step(self):
+        totals = {}
+        for event in self.trace.events if self.trace else []:
+            step = event.step
+            totals[step] = totals.get(step, 0) + int(event.tokens.total_tokens)
+        return totals
+
+    def _extract_run_id(self):
+        metadata = self.incident.metadata if self.incident else {}
+
+        def search(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if str(key).lower() == "run_id" and isinstance(value, str) and value.strip():
+                        return value.strip()
+                    if isinstance(value, str):
+                        match = re.search(r"[?&]run_id=([^&\s]+)", value)
+                        if match:
+                            return match.group(1)
+                    found = search(value)
+                    if found:
+                        return found
+            elif isinstance(node, (list, tuple)):
+                for item in node:
+                    found = search(item)
+                    if found:
+                        return found
+            return None
+
+        return search(metadata)
+
+    def _parse_source_range(self, evidence):
+        content = evidence.get("masked_content", evidence.get("content"))
+        if isinstance(content, dict) and "data" in content:
+            content = content["data"]
+        if not isinstance(content, dict):
+            return None
+        records = content.get("records")
+        if isinstance(records, list) and records and isinstance(records[0], dict):
+            record = records[0]
+            start = (
+                record.get("source_start_date")
+                or record.get("min_date")
+                or record.get("start_date")
+                or record.get("min_summary_date")
+            )
+            end = (
+                record.get("source_end_date")
+                or record.get("max_date")
+                or record.get("end_date")
+                or record.get("max_summary_date")
+            )
+            if start is not None or end is not None:
+                return {
+                    "start": str(start) if start is not None else None,
+                    "end": str(end) if end is not None else None,
+                    "rows": record.get("source_rows", record.get("rows")),
+                }
+        return None
+
+    def _evidence_content(self, evidence_id):
+        evidence = self.evidence_store.get(evidence_id)
+        if not evidence:
+            return None
+        content = evidence.get("masked_content", evidence.get("content"))
+        if isinstance(content, dict) and "data" in content and isinstance(content["data"], dict):
+            return content["data"]
+        return content
+
+    def _flatten_scalars(self, node, prefix=""):
+        values = []
+        if isinstance(node, dict):
+            for key, value in node.items():
+                path = f"{prefix}.{key}" if prefix else str(key)
+                if isinstance(value, (dict, list)):
+                    values.extend(self._flatten_scalars(value, path))
+                else:
+                    values.append((path, value))
+        elif isinstance(node, list):
+            for index, value in enumerate(node[:20]):
+                path = f"{prefix}[{index}]"
+                if isinstance(value, (dict, list)):
+                    values.extend(self._flatten_scalars(value, path))
+                else:
+                    values.append((path, value))
+        return values
+
+    def _config_path(self, config_id):
+        evidence = self.evidence_store.get(config_id)
+        if not evidence:
+            return None
+        raw = evidence.get("masked_content", evidence.get("content"))
+        if isinstance(raw, dict):
+            path = raw.get("path")
+            if path:
+                return str(path)
+        return None
+
+    def _rule_trace_data(self):
+        failed_id = self.bootstrap_evidence_ids.get("failed_checks")
+        if not failed_id:
+            return {"summary": "", "settings": [], "failed_records": []}
+        failed = self._evidence_content(failed_id) or {}
+        records = failed.get("records") if isinstance(failed, dict) else []
+        if not isinstance(records, list):
+            records = []
+        config_id = self.bootstrap_evidence_ids.get("config")
+        config = self._evidence_content(config_id) if config_id else {}
+        if isinstance(config, dict):
+            config_data = config.get("data", config)
+        else:
+            config_data = {}
+        config_path = self._config_path(config_id) if config_id else None
+        scalars = self._flatten_scalars(config_data)
+        parts = []
+        settings = []
+        for record in records[:5]:
+            if not isinstance(record, dict):
+                continue
+            name = str(record.get("metric_name") or record.get("check") or "")
+            threshold = record.get("threshold")
+            tokens = [
+                token for token in re.split(r"[^a-z0-9]+", name.lower()) if len(token) >= 3
+            ]
+            matches = []
+            for path, value in scalars:
+                path_lower = path.lower()
+                numeric_match = False
+                if threshold is not None and isinstance(value, (int, float)):
+                    try:
+                        numeric_match = float(value) == float(threshold)
+                    except (TypeError, ValueError):
+                        numeric_match = False
+                token_match = any(token in path_lower for token in tokens)
+                if numeric_match or token_match:
+                    matches.append(f"{path}={value}")
+                    settings.append(
+                        {
+                            "metric_name": name,
+                            "threshold": threshold,
+                            "setting_path": path,
+                            "value": value,
+                            "config_path": config_path,
+                            "config_evidence_id": config_id,
+                            "failed_evidence_id": failed_id,
+                        }
+                    )
+            parts.append(
+                f"{name} threshold={threshold} config_matches={matches[:3]} [{config_id}]"
+            )
+        diff_id = self.bootstrap_evidence_ids.get("git_diff")
+        if diff_id:
+            diff_content = self._evidence_content(diff_id) or {}
+            diff_text = str(diff_content.get("diff") or "")
+            paths = diff_content.get("paths") or []
+            mentioned = []
+            for record in records[:5]:
+                if not isinstance(record, dict):
+                    continue
+                name = str(record.get("metric_name") or "")
+                threshold = str(record.get("threshold") or "")
+                if name and name in diff_text:
+                    mentioned.append(name)
+                if threshold and threshold in diff_text:
+                    mentioned.append(f"threshold:{threshold}")
+            parts.append(
+                f"git_diff paths={paths[:5]} mentions={sorted(set(mentioned))} [{diff_id}]"
+            )
+        history_id = self.bootstrap_evidence_ids.get("git_history")
+        if history_id:
+            history = self._evidence_content(history_id) or {}
+            history_records = history.get("records") if isinstance(history, dict) else []
+            matched_commits = []
+            for record in history_records or []:
+                if not isinstance(record, dict):
+                    continue
+                text = " ".join(
+                    str(record.get(key) or "") for key in ("subject", "hash")
+                )
+                if any(
+                    str(item.get("metric_name") or "") and str(item.get("metric_name")) in text
+                    for item in records
+                    if isinstance(item, dict)
+                ):
+                    matched_commits.append(record.get("hash"))
+            parts.append(f"git_history matches={matched_commits[:5]} [{history_id}]")
+        return {
+            "summary": "RULE_TRACE: " + "; ".join(parts),
+            "settings": settings,
+            "failed_records": records,
+            "config_path": config_path,
+            "failed_evidence_id": failed_id,
+            "config_evidence_id": config_id,
+        }
+
+    def _rule_trace_summary(self):
+        return self._rule_trace_data().get("summary", "")
+
+    def _git_repo_check(self):
+        repo = Path(self.connector_context.runtime_repo).resolve()
+        expected = (
+            Path(self.settings.runtime_repo).resolve()
+            if self.settings.runtime_repo
+            else repo
+        )
+        reasons = []
+        verified = True
+        if not repo.exists() or not (repo / ".git").exists():
+            verified = False
+            reasons.append("runtime repository or .git directory not found")
+        if repo != expected:
+            verified = False
+            reasons.append(f"connector repo {repo} differs from configured repo {expected}")
+        for tool_name in ("git_history", "git_diff"):
+            if tool_name not in self.connector_registry:
+                verified = False
+                reasons.append(f"{tool_name} connector missing")
+                continue
+            try:
+                connector = self._resolve_connector(tool_name)
+                connector_context = getattr(connector, "context", None)
+                connector_repo = (
+                    Path(connector_context.runtime_repo).resolve()
+                    if connector_context is not None
+                    and getattr(connector_context, "runtime_repo", None)
+                    else None
+                )
+            except Exception as exc:
+                verified = False
+                reasons.append(f"{tool_name} connector unavailable: {type(exc).__name__}")
+                continue
+            if connector_repo != repo:
+                verified = False
+                reasons.append(f"{tool_name} points to {connector_repo}, expected {repo}")
+        return {
+            "repo": str(repo),
+            "expected_repo": str(expected),
+            "verified": verified,
+            "reason": "; ".join(reasons) if reasons else "ok",
+        }
+
+    def _emit_setting_evidence(self, purpose, tool_name, arguments, evidence, latency_ms, setting):
+        self._emit(
+            "GATHER",
+            state="GATHER",
+            status="ok",
+            decision_summary=f"Setting history evidence: {purpose}",
+            tool_call={
+                "tool": tool_name,
+                "arguments": arguments,
+                "status": "ok",
+                "evidence_id": evidence.get("id"),
+                "latency_ms": latency_ms,
+            },
+            evidence_id=evidence.get("id"),
+            evidence_ids=[evidence.get("id")],
+            evidence=evidence,
+            tokens=TokenUsage(),
+            latency_ms=latency_ms,
+            model=None,
+            attributes={
+                "bootstrap": True,
+                "purpose": purpose,
+                "setting": setting,
+            },
+        )
+
+    def _find_setting_introductions(self, rule_data):
+        results = []
+        self.git_repo_check = self._git_repo_check()
+        settings = rule_data.get("settings") or []
+        failed_records = rule_data.get("failed_records") or []
+        if not settings:
+            if not failed_records:
+                return results
+            names = [
+                str(item.get("metric_name") or "").strip()
+                for item in failed_records
+                if isinstance(item, dict) and item.get("metric_name")
+            ]
+            thresholds = [
+                str(item.get("threshold"))
+                for item in failed_records
+                if isinstance(item, dict) and item.get("threshold") is not None
+            ]
+            needles = [item for item in names + thresholds if item]
+            if "git_history" not in self.connector_registry or "git_diff" not in self.connector_registry:
+                return [
+                    {
+                        "status": "could_not_check",
+                        "reason": "git_history or git_diff connector missing",
+                        "repo": self.git_repo_check.get("repo"),
+                        "evidence_ids": [],
+                    }
+                ]
+            try:
+                hist_evidence, hist_latency = self._call_tool(
+                    "git_history", {"limit": 20}
+                )
+            except Exception as exc:
+                return [
+                    {
+                        "status": "could_not_check",
+                        "reason": f"git_history failed: {type(exc).__name__}",
+                        "repo": self.git_repo_check.get("repo"),
+                        "evidence_ids": [],
+                    }
+                ]
+            self._emit_setting_evidence(
+                "setting_history_commits",
+                "git_history",
+                {"limit": 20},
+                hist_evidence,
+                hist_latency,
+                None,
+            )
+            history = self._evidence_content(hist_evidence.get("id")) or {}
+            commits = history.get("records") if isinstance(history, dict) else []
+            evidence_ids = [hist_evidence.get("id")]
+            searched = 0
+            for record in commits or []:
+                commit = record.get("hash") if isinstance(record, dict) else None
+                if not commit:
+                    continue
+                try:
+                    diff_evidence, diff_latency = self._call_tool(
+                        "git_diff", {"commit": commit}
+                    )
+                except ToolCallLimitExceeded:
+                    break
+                except Exception:
+                    continue
+                self._emit_setting_evidence(
+                    "setting_history_diff",
+                    "git_diff",
+                    {"commit": commit},
+                    diff_evidence,
+                    diff_latency,
+                    None,
+                )
+                searched += 1
+                evidence_ids.append(diff_evidence.get("id"))
+                diff_content = self._evidence_content(diff_evidence.get("id")) or {}
+                diff_text = str(diff_content.get("diff") or "")
+                if any(needle in diff_text for needle in needles):
+                    return [
+                        {
+                            "status": "found_code_reference",
+                            "setting": ", ".join(needles),
+                            "introduced_by": commit,
+                            "commit_date": record.get("date"),
+                            "previous_value": None,
+                            "searched_commits": searched,
+                            "recent_commits_listed": len(commits or []),
+                            "reason": "matched failed-check name/threshold in commit diff; previous value not parsed",
+                            "repo": self.git_repo_check.get("repo"),
+                            "evidence_ids": evidence_ids,
+                        }
+                    ]
+            return [
+                {
+                    "status": "not_found",
+                    "setting": ", ".join(needles),
+                    "introduced_by": None,
+                    "previous_value": None,
+                    "searched_commits": searched,
+                    "recent_commits_listed": len(commits or []),
+                    "reason": "no matching setting or code reference found in recent commits",
+                    "repo": self.git_repo_check.get("repo"),
+                    "evidence_ids": evidence_ids,
+                }
+            ]
+
+        seen = set()
+        for setting in settings:
+            key = setting.get("setting_path")
+            config_path = setting.get("config_path")
+            current_value = setting.get("value")
+            identity = (config_path, key, str(current_value))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            base = {
+                "setting": key,
+                "current_value": str(current_value),
+                "config_path": config_path,
+                "metric_name": setting.get("metric_name"),
+                "threshold": setting.get("threshold"),
+                "repo": self.git_repo_check.get("repo"),
+                "repo_verified": self.git_repo_check.get("verified"),
+            }
+            if not key or not config_path:
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": "config path or setting path unavailable",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            if not self.git_repo_check.get("verified"):
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": f"git repository check failed: {self.git_repo_check.get('reason')}",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            if "git_history" not in self.connector_registry or "git_diff" not in self.connector_registry:
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": "git_history or git_diff connector missing",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            try:
+                hist_evidence, hist_latency = self._call_tool(
+                    "git_history", {"path": config_path, "limit": 20}
+                )
+            except ToolCallLimitExceeded:
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": "tool call limit reached before setting history search",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            except Exception as exc:
+                results.append(
+                    {
+                        **base,
+                        "status": "could_not_check",
+                        "reason": f"git_history failed: {type(exc).__name__}",
+                        "evidence_ids": [],
+                    }
+                )
+                continue
+            self._emit_setting_evidence(
+                "setting_history_commits",
+                "git_history",
+                {"path": config_path, "limit": 20},
+                hist_evidence,
+                hist_latency,
+                key,
+            )
+            history = self._evidence_content(hist_evidence.get("id")) or {}
+            commits = history.get("records") if isinstance(history, dict) else []
+            evidence_ids = [hist_evidence.get("id")]
+            searched = 0
+            found = None
+            errors = []
+            for record in commits or []:
+                if not isinstance(record, dict):
+                    continue
+                commit = record.get("hash")
+                if not commit:
+                    continue
+                try:
+                    diff_evidence, diff_latency = self._call_tool(
+                        "git_diff", {"commit": commit, "path": config_path}
+                    )
+                except ToolCallLimitExceeded:
+                    errors.append("tool call limit reached before checking all commits")
+                    break
+                except Exception as exc:
+                    errors.append(f"git_diff {commit} failed: {type(exc).__name__}")
+                    continue
+                self._emit_setting_evidence(
+                    "setting_history_diff",
+                    "git_diff",
+                    {"commit": commit, "path": config_path},
+                    diff_evidence,
+                    diff_latency,
+                    key,
+                )
+                searched += 1
+                evidence_ids.append(diff_evidence.get("id"))
+                diff_content = self._evidence_content(diff_evidence.get("id")) or {}
+                diff_text = str(diff_content.get("diff") or "")
+                parsed = parse_setting_from_diff(diff_text, key, current_value)
+                if parsed.get("introduced"):
+                    found = {
+                        "introduced_by": commit,
+                        "commit_date": record.get("date"),
+                        "commit_subject": record.get("subject"),
+                        "previous_value": parsed.get("previous_value"),
+                        "diff_evidence_id": diff_evidence.get("id"),
+                    }
+                    break
+            if found:
+                results.append(
+                    {
+                        **base,
+                        "status": "found",
+                        "searched_commits": searched,
+                        "recent_commits_listed": len(commits or []),
+                        "evidence_ids": evidence_ids,
+                        **found,
+                    }
+                )
+            else:
+                status = "could_not_check" if errors and searched == 0 else "not_found"
+                results.append(
+                    {
+                        **base,
+                        "status": status,
+                        "introduced_by": None,
+                        "previous_value": None,
+                        "searched_commits": searched,
+                        "recent_commits_listed": len(commits or []),
+                        "reason": "; ".join(errors)
+                        if errors
+                        else f"current value not introduced in {searched} recent commits touching {config_path}",
+                        "evidence_ids": evidence_ids,
+                    }
+                )
+        return results
+
+    def _setting_history_line(self, item):
+        setting = item.get("setting") or "unknown-setting"
+        status = item.get("status")
+        evidence_ids = item.get("evidence_ids") or []
+        if status == "found":
+            return (
+                f"SETTING_HISTORY: {setting}={item.get('current_value')} in {item.get('config_path')} "
+                f"introduced in commit {item.get('introduced_by')} ({item.get('commit_date')}) "
+                f"previous_value={item.get('previous_value')} "
+                f"searched_commits={item.get('searched_commits')} "
+                f"repo={item.get('repo')} {evidence_ids}"
+            )
+        if status == "found_code_reference":
+            return (
+                f"SETTING_HISTORY: {setting} matched in commit {item.get('introduced_by')} "
+                f"({item.get('commit_date')}) previous_value=unknown "
+                f"reason={item.get('reason')} repo={item.get('repo')} {evidence_ids}"
+            )
+        return (
+            f"SETTING_HISTORY: {setting} could not be checked "
+            f"status={status} reason={item.get('reason')} "
+            f"searched_commits={item.get('searched_commits', 0)} "
+            f"repo={item.get('repo')} {evidence_ids}"
+        )
+
+    def _bootstrap_standard_evidence(self):
+        run_id = self._extract_run_id()
+        self.bootstrap_evidence_ids = {}
+        bootstrap_map = {}
+        failed_sql = (
+            "SELECT id, run_id, metric_name, metric_value, threshold, passed, details, recorded_at "
+            "FROM ops.data_quality_metrics WHERE passed = false"
+        )
+        failed_params = []
+        if run_id:
+            failed_sql += " AND run_id = %s"
+            failed_params.append(run_id)
+        failed_sql += " ORDER BY recorded_at DESC"
+        run_args = {"source": "auto", "limit": 10}
+        if run_id:
+            run_args["run_id"] = run_id
+        logs_args = {"source": "auto", "level": "ERROR", "limit": 50}
+        if run_id:
+            logs_args["run_id"] = run_id
+        steps = [
+            ("run_history", "run_history", run_args),
+            (
+                "failed_checks",
+                "sql_select",
+                {"sql": failed_sql, "params": failed_params, "limit": 50},
+            ),
+            ("error_logs", "logs", logs_args),
+            ("git_history", "git_history", {"limit": 5}),
+            ("git_diff", "git_diff", {"commit": "HEAD"}),
+            ("config", "config", {"name": "pipeline.yaml"}),
+            (
+                "source_date_range",
+                "sql_select",
+                {
+                    "sql": (
+                        "SELECT MIN(shipped_at)::date AS source_start_date, "
+                        "MAX(shipped_at)::date AS source_end_date, "
+                        "COUNT(*) AS source_rows FROM raw.shipments"
+                    ),
+                    "limit": 1,
+                },
+            ),
+        ]
+        for purpose, tool_name, arguments in steps:
+            if tool_name not in self.connector_registry:
+                continue
+            try:
+                evidence, latency_ms = self._call_tool(tool_name, arguments)
+            except ToolCallLimitExceeded:
+                break
+            except Exception as exc:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary=f"Bootstrap evidence failed: {purpose}",
+                    tool_call={
+                        "tool": tool_name,
+                        "arguments": arguments,
+                        "status": "error",
+                    },
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                    attributes={"bootstrap": True, "purpose": purpose},
+                )
+                continue
+            evidence_id = evidence.get("id")
+            self.bootstrap_evidence_ids[purpose] = evidence_id
+            if purpose == "source_date_range":
+                parsed = self._parse_source_range(evidence)
+                if parsed:
+                    self.source_data_range = parsed
+                    bootstrap_map[purpose] = (
+                        f"SOURCE_DATA_RANGE [{evidence_id}]: {parsed.get('start')}..{parsed.get('end')} "
+                        f"rows={parsed.get('rows')}"
+                    )
+            compact = self._compact_content(
+                evidence.get("masked_content", evidence.get("content")), max_chars=150
+            )
+            bootstrap_map.setdefault(purpose, f"{purpose} [{evidence_id}]: {compact}")
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="ok",
+                decision_summary=f"Bootstrap evidence: {purpose}",
+                tool_call={
+                    "tool": tool_name,
+                    "arguments": arguments,
+                    "status": "ok",
+                    "evidence_id": evidence.get("id"),
+                    "latency_ms": latency_ms,
+                },
+                evidence_id=evidence.get("id"),
+                evidence_ids=[evidence.get("id")],
+                evidence=evidence,
+                tokens=TokenUsage(),
+                latency_ms=latency_ms,
+                model=None,
+                attributes={"bootstrap": True, "purpose": purpose},
+            )
+            if purpose == "source_date_range" and not self.source_data_range:
+                fallback_args = {
+                    "sql": (
+                        "SELECT MIN(summary_date)::date AS source_start_date, "
+                        "MAX(summary_date)::date AS source_end_date, "
+                        "COUNT(*) AS source_rows FROM marts.daily_delivery_summary"
+                    ),
+                    "limit": 1,
+                }
+                try:
+                    fallback_evidence, fallback_latency = self._call_tool(
+                        "sql_select", fallback_args
+                    )
+                except ToolCallLimitExceeded:
+                    break
+                except Exception:
+                    continue
+                parsed = self._parse_source_range(fallback_evidence)
+                if parsed:
+                    self.source_data_range = parsed
+                    bootstrap_map["source_date_range"] = (
+                        f"SOURCE_DATA_RANGE [{fallback_evidence.get('id')}]: {parsed.get('start')}..{parsed.get('end')} "
+                        f"rows={parsed.get('rows')}"
+                    )
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="ok",
+                    decision_summary="Bootstrap evidence: source_date_range fallback",
+                    tool_call={
+                        "tool": "sql_select",
+                        "arguments": fallback_args,
+                        "status": "ok",
+                        "evidence_id": fallback_evidence.get("id"),
+                        "latency_ms": fallback_latency,
+                    },
+                    evidence_id=fallback_evidence.get("id"),
+                    evidence_ids=[fallback_evidence.get("id")],
+                    evidence=fallback_evidence,
+                    tokens=TokenUsage(),
+                    latency_ms=fallback_latency,
+                    model=None,
+                    attributes={"bootstrap": True, "purpose": "source_date_range"},
+                )
+        rule_data = self._rule_trace_data()
+        self.rule_trace = rule_data
+        rule_trace = rule_data.get("summary")
+        self.setting_history = self._find_setting_introductions(rule_data)
+        git_check = self.git_repo_check or self._git_repo_check()
+        ordered = []
+        if rule_trace:
+            ordered.append(rule_trace)
+        for item in self.setting_history:
+            ordered.append(self._setting_history_line(item))
+        ordered.append(
+            f"GIT_REPO: {git_check.get('repo')} verified={git_check.get('verified')} "
+            f"{git_check.get('reason')}"
+        )
+        for key in (
+            "source_date_range",
+            "failed_checks",
+            "error_logs",
+            "config",
+            "git_diff",
+            "git_history",
+            "run_history",
+        ):
+            if key in bootstrap_map:
+                ordered.append(bootstrap_map[key])
+        self.bootstrap_summary = "\n".join(ordered)[:1600]
 
     def _emit(self, *args, **kwargs):
         return self.trace.emit(*args, **kwargs)
@@ -261,12 +1177,58 @@ class IncidentAgent:
     def _on_attempt(self, state, log_item):
         return None
 
-    def _call_model(self, state, prompt_name, variables, schema, extra_validator=None):
-        if self.tokens_used >= self.settings.token_budget:
-            raise TokenBudgetExceeded(
-                f"token budget {self.settings.token_budget} exhausted"
-            )
+    def _gather_budget_limit(self):
+        reserve = max(0, int(self.settings.diagnosis_reserve_tokens))
+        return max(0, int(self.settings.token_budget) - reserve)
+
+    def _call_model(
+        self,
+        state,
+        prompt_name,
+        variables,
+        schema,
+        extra_validator=None,
+        is_diagnosis=False,
+    ):
+        if is_diagnosis:
+            if self.tokens_used >= self.settings.token_budget:
+                raise TokenBudgetExceeded(
+                    f"token budget {self.settings.token_budget} exhausted"
+                )
+        else:
+            limit = self._gather_budget_limit()
+            if self.tokens_used >= limit:
+                raise TokenBudgetReserveReached(
+                    f"gathering stopped at {self.tokens_used} tokens to reserve "
+                    f"{self.settings.diagnosis_reserve_tokens} for final diagnosis"
+                )
         messages = self.prompts.messages(prompt_name, **variables)
+        call_max_tokens = None
+        if is_diagnosis:
+            remaining = int(self.settings.token_budget) - self.tokens_used
+            prompt_estimate = estimate_tokens(
+                json.dumps(messages, sort_keys=True, default=str)
+            )
+            if remaining - prompt_estimate < 256:
+                raise TokenBudgetExceeded(
+                    f"insufficient reserved budget for final diagnosis "
+                    f"(remaining={remaining}, prompt_estimate={prompt_estimate})"
+                )
+            call_max_tokens = min(
+                int(self.settings.diagnosis_max_tokens),
+                max(256, remaining - prompt_estimate - 128),
+            )
+        else:
+            state_caps = {
+                "TRIAGE": self.settings.triage_max_tokens,
+                "HYPOTHESISE": self.settings.hypothesise_max_tokens,
+                "PLAN_TESTS": self.settings.plan_max_tokens,
+                "EVALUATE": self.settings.evaluate_max_tokens,
+            }
+            call_max_tokens = min(
+                int(self.settings.max_tokens),
+                int(state_caps.get(state, self.settings.max_tokens)),
+            )
         call_index = self.model_call_index
         self.model_call_index += 1
         try:
@@ -276,11 +1238,16 @@ class IncidentAgent:
                 schema,
                 extra_validator=extra_validator,
                 call_index=call_index,
+                max_tokens=call_max_tokens,
             )
         except LLMValidationError as exc:
             self.tokens_used += int(exc.usage.total_tokens)
+            if exc.model:
+                self.last_actual_model = exc.model
             raise ModelCallFailed(state, str(exc), cause=exc) from exc
         self.tokens_used += int(result.usage.total_tokens)
+        if result.model:
+            self.last_actual_model = result.model
         return result
 
     def _call_tool(self, name, arguments):
@@ -290,10 +1257,23 @@ class IncidentAgent:
             raise ToolCallLimitExceeded(
                 f"tool call limit {self.settings.max_tool_calls} reached"
             )
+        try:
+            validated = self._validate_tool_arguments(name, arguments)
+        except Exception as exc:
+            self.tool_call_history.append(
+                {
+                    "tool": name,
+                    "arguments": _shrink(arguments or {}, max_string=300),
+                    "status": "error",
+                    "error": type(exc).__name__,
+                }
+            )
+            raise AgentToolError(
+                f"{name} failed validation: {type(exc).__name__}: {redact_text(str(exc))[:300]}"
+            ) from exc
         self.tool_calls += 1
         started = time.perf_counter()
         try:
-            validated = self._validate_tool_arguments(name, arguments)
             connector = self._resolve_connector(name)
             if hasattr(connector, "run"):
                 result = connector.run(validated)
@@ -390,9 +1370,9 @@ class IncidentAgent:
             window=DiagnosisWindow(
                 start=self.incident.window_start, end=self.incident.window_end
             ),
-            verdict=Verdict.insufficient_evidence,
+            verdict=Verdict.inconclusive,
             failure_domain=FailureDomain.unknown,
-            severity=Severity.info,
+            severity=self.incident.severity or Severity.info,
             root_cause=root_cause,
             causal_chain=[],
             timeline=timeline,
@@ -402,7 +1382,11 @@ class IncidentAgent:
             missing_evidence=missing,
             evidence=[self.evidence_store[item] for item in evidence_ids],
             metadata=DiagnosisMetadata(
-                generator=(self.settings.model if self.model_call_index else "none"),
+                generator=(
+                    self.last_actual_model
+                    if self.last_actual_model
+                    else (self.settings.model if self.model_call_index else "none")
+                ),
                 llm_used=bool(self.model_call_index),
                 signal_count=len(evidence_ids),
                 duration_ms=round((now - self.started_at).total_seconds() * 1000.0, 3)
@@ -411,11 +1395,17 @@ class IncidentAgent:
                 stop_reason=stop_reason or "fail_safe",
                 tool_calls=self.tool_calls,
                 tokens_used=self.tokens_used,
-                model=self.settings.model,
+                model=self.last_actual_model or self.settings.model,
                 prompt_version=self.settings.prompt_version,
                 seed=self.settings.seed,
                 replay=self.replay,
                 hypotheses_count=len(self.hypotheses),
+                tokens_by_step=self._tokens_by_step(),
+                source_data_range=self.source_data_range,
+                rounds=self.rounds,
+                git_repo=(self.git_repo_check or {}).get("repo"),
+                git_repo_verified=(self.git_repo_check or {}).get("verified"),
+                setting_history=list(self.setting_history or []),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -433,7 +1423,7 @@ class IncidentAgent:
             model=None,
             attributes={
                 "failed_state": failed_state,
-                "verdict": Verdict.insufficient_evidence.value,
+                "verdict": Verdict.inconclusive.value,
                 "stop_reason": stop_reason or "fail_safe",
             },
             error=error_payload,
@@ -451,6 +1441,7 @@ class IncidentAgent:
             else None,
             tool_calls=self.tool_calls,
             tokens_used=self.tokens_used,
+            tokens_by_step=self._tokens_by_step(),
             stopped_reason=stop_reason or "fail_safe",
             replay=self.replay,
         )
@@ -478,12 +1469,26 @@ class IncidentAgent:
             raise ValueError(f"unknown tool: {tool_call.tool}")
         self._validate_tool_arguments(tool_call.tool, tool_call.arguments)
         hypothesis_ids = {item.id for item in self.hypotheses}
-        for key in tool_call.discriminates:
-            if key not in hypothesis_ids:
-                raise ValueError(f"discriminates references unknown hypothesis: {key}")
-        for key in tool_call.targets:
-            if key not in hypothesis_ids:
-                raise ValueError(f"targets references unknown hypothesis: {key}")
+        tool_call.discriminates = {
+            key: value
+            for key, value in tool_call.discriminates.items()
+            if key in hypothesis_ids
+        }
+        tool_call.targets = [key for key in tool_call.targets if key in hypothesis_ids]
+
+    def _failed_check_records(self):
+        failed_id = self.bootstrap_evidence_ids.get("failed_checks")
+        if failed_id:
+            records = extract_failed_checks(self._evidence_content(failed_id))
+            if records:
+                return records
+        for evidence in self.evidence_store.values():
+            records = extract_failed_checks(
+                evidence.get("masked_content", evidence.get("content"))
+            )
+            if records:
+                return records
+        return []
 
     def _validate_diagnose_output(self, value):
         known = set(self.evidence_store.keys())
@@ -518,13 +1523,20 @@ class IncidentAgent:
                 raise ValueError("confirmed/probable requires root_cause evidence ids")
             if not value.affected_assets:
                 raise ValueError("confirmed/probable requires affected assets")
-        if value.verdict == Verdict.insufficient_evidence:
+        if value.verdict == Verdict.inconclusive:
             if not value.missing_evidence:
-                raise ValueError("insufficient_evidence requires missing_evidence")
+                raise ValueError("inconclusive requires missing_evidence")
             if value.confidence.level not in (ConfidenceLevel.low, ConfidenceLevel.medium):
-                raise ValueError("insufficient_evidence requires low or medium confidence")
+                raise ValueError("inconclusive requires low or medium confidence")
         if not value.confidence.reasons:
             raise ValueError("confidence reasons must not be empty")
+        verify_root_cause_numbers(
+            value.root_cause,
+            self.evidence_store,
+            value.root_cause.evidence_ids,
+            failed_checks=self._failed_check_records(),
+            settings=(self.rule_trace or {}).get("settings") or [],
+        )
 
     def _build_diagnosis(self, output, model_name, latency_ms, attempts):
         now = self._now()
@@ -589,6 +1601,12 @@ class IncidentAgent:
                 seed=self.settings.seed,
                 replay=self.replay,
                 hypotheses_count=len(self.hypotheses),
+                tokens_by_step=self._tokens_by_step(),
+                source_data_range=self.source_data_range,
+                rounds=self.rounds,
+                git_repo=(self.git_repo_check or {}).get("repo"),
+                git_repo_verified=(self.git_repo_check or {}).get("verified"),
+                setting_history=list(self.setting_history or []),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -608,6 +1626,7 @@ class IncidentAgent:
             else None,
             tool_calls=self.tool_calls,
             tokens_used=self.tokens_used,
+            tokens_by_step=self._tokens_by_step(),
             stopped_reason=self.stopped_reason,
             replay=self.replay,
         )
@@ -640,6 +1659,20 @@ class IncidentAgent:
         self.model_call_index = 0
         self.stopped_reason = ""
         self.planned_tool = None
+        self.running_summary = []
+        self.last_actual_model = None
+        self.evidence_sent = set()
+        self.rounds = 0
+        self.source_data_range = None
+        self.bootstrap_summary = ""
+        self.bootstrap_evidence_ids = {}
+        self.rule_trace = None
+        self.setting_history = []
+        self.git_repo_check = None
+        try:
+            self._bootstrap_standard_evidence()
+        except ToolCallLimitExceeded:
+            pass
 
         while self.state != AgentState.DIAGNOSE:
             try:
@@ -677,6 +1710,25 @@ class IncidentAgent:
                     error=exc,
                     stop_reason="model_validation_failed",
                 )
+            except TokenBudgetReserveReached as exc:
+                state_value = self.state.value if isinstance(self.state, AgentState) else str(self.state)
+                self.stopped_reason = "token_budget_reserved"
+                self._emit(
+                    state_value,
+                    state=state_value,
+                    status="skipped",
+                    decision_summary=(
+                        "Token budget reserve reached; stopping gathering to reserve "
+                        "budget for final diagnosis."
+                    ),
+                    error={"type": "TokenBudgetReserveReached", "message": str(exc)},
+                    attributes={
+                        "tokens_used": self.tokens_used,
+                        "token_budget": self.settings.token_budget,
+                        "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
+                    },
+                )
+                self.state = AgentState.DIAGNOSE
             except TokenBudgetExceeded as exc:
                 state_value = self.state.value if isinstance(self.state, AgentState) else str(self.state)
                 self._emit(
@@ -709,8 +1761,12 @@ class IncidentAgent:
     def _step_triage(self):
         context = wrap_untrusted(
             {
-                "incident": self.incident.model_dump(mode="json"),
+                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
                 "connectors": self._connector_descriptors(),
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+                "running_summary": self._running_summary_text(),
+                "known_evidence_ids": self._known_evidence_ids(),
             }
         )
         result = self._call_model(
@@ -720,6 +1776,7 @@ class IncidentAgent:
             TriageOutput,
         )
         self.triage = result.value
+        self._add_summary(f"TRIAGE: {result.value.incident_summary}")
         self._emit(
             "TRIAGE",
             state="TRIAGE",
@@ -740,10 +1797,16 @@ class IncidentAgent:
     def _step_hypothesise(self):
         context = wrap_untrusted(
             {
-                "incident": self.incident.model_dump(mode="json"),
-                "triage": self.triage.model_dump(mode="json") if self.triage else None,
+                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "triage": self._triage_digest(),
                 "connectors": self._connector_descriptors(),
-                "evidence": self._evidence_digest(),
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+                "running_summary": self._running_summary_text(),
+                "known_evidence_ids": self._known_evidence_ids(),
+                "evidence": self._evidence_excerpts(
+                    max_chars=280, only_new=True, mark_sent=True
+                ),
             }
         )
         result = self._call_model(
@@ -753,6 +1816,13 @@ class IncidentAgent:
             HypothesiseOutput,
         )
         self.hypotheses = result.value.hypotheses
+        self._add_summary(
+            "HYPOTHESISE: "
+            + ", ".join(
+                f"{item.id}{'(no-incident)' if item.is_no_incident else ''}"
+                for item in self.hypotheses
+            )
+        )
         self._emit(
             "HYPOTHESISE",
             state="HYPOTHESISE",
@@ -784,20 +1854,43 @@ class IncidentAgent:
             )
             self.state = AgentState.DIAGNOSE
             return
+        if self.rounds >= self.settings.max_rounds:
+            self.stopped_reason = "round_limit"
+            self._emit(
+                "PLAN_TESTS",
+                state="PLAN_TESTS",
+                status="skipped",
+                decision_summary="Round limit reached; moving to diagnosis.",
+                attributes={"rounds": self.rounds},
+            )
+            self.state = AgentState.DIAGNOSE
+            return
         context = wrap_untrusted(
             {
-                "incident": self.incident.model_dump(mode="json"),
-                "triage": self.triage.model_dump(mode="json") if self.triage else None,
+                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "triage": self._triage_digest(),
                 "hypotheses": self._hypotheses_digest(),
-                "evidence": self._evidence_digest(),
-                "lineage": self.lineage_walk,
-                "timeline": self._timeline(),
-                "previous_tool_calls": self.tool_call_history,
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+                "evidence": self._evidence_excerpts(
+                    max_chars=250, only_new=True, mark_sent=True
+                ),
+                "known_evidence_ids": self._known_evidence_ids(),
+                "lineage": self._lineage_digest(),
+                "timeline": self._timeline_digest(),
+                "running_summary": self._running_summary_text(),
+                "previous_tool_calls": self._tool_history_digest(),
                 "limits": {
                     "tool_calls_used": self.tool_calls,
                     "max_tool_calls": self.settings.max_tool_calls,
                     "tokens_used": self.tokens_used,
                     "token_budget": self.settings.token_budget,
+                    "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
+                    "gather_budget_remaining": max(
+                        0, self._gather_budget_limit() - self.tokens_used
+                    ),
+                    "rounds_used": self.rounds,
+                    "max_rounds": self.settings.max_rounds,
                 },
                 "connectors": self._connector_descriptors(),
             }
@@ -810,6 +1903,9 @@ class IncidentAgent:
             extra_validator=self._validate_plan,
         )
         self.planned_tool = result.value.tool_call
+        self._add_summary(
+            f"PLAN_TESTS: next={self.planned_tool.tool} rationale={self.planned_tool.rationale[:200]}"
+        )
         self._emit(
             "PLAN_TESTS",
             state="PLAN_TESTS",
@@ -855,6 +1951,11 @@ class IncidentAgent:
                         evidence_list=non_lineage_evidence,
                     )
                     self.lineage_walk = walk_lineage(lineage_data, terms)
+                    self._add_summary(
+                        "GATHER lineage: seeds="
+                        f"{self.lineage_walk.get('seeds', [])[:5]} upstream="
+                        f"{self.lineage_walk.get('upstream_order', [])[:8]}"
+                    )
                     self._emit(
                         "GATHER",
                         state="GATHER",
@@ -873,12 +1974,13 @@ class IncidentAgent:
                         },
                         evidence_id=evidence.get("id"),
                         evidence_ids=[evidence.get("id")],
+                        evidence=evidence,
                         tokens=TokenUsage(),
                         latency_ms=latency_ms,
                         model=None,
                         attributes={
                             "automatic": True,
-                            "lineage": self.lineage_walk,
+                            "lineage": self._lineage_digest(),
                         },
                     )
                 except ToolCallLimitExceeded:
@@ -911,6 +2013,10 @@ class IncidentAgent:
         arguments = self.planned_tool.arguments
         try:
             evidence, latency_ms = self._call_tool(tool_name, arguments)
+            compact = self._compact_content(
+                evidence.get("masked_content", evidence.get("content")), max_chars=300
+            )
+            self._add_summary(f"GATHER {tool_name}: {compact}")
             self._emit(
                 "GATHER",
                 state="GATHER",
@@ -930,6 +2036,7 @@ class IncidentAgent:
                 },
                 evidence_id=evidence.get("id"),
                 evidence_ids=[evidence.get("id")],
+                evidence=evidence,
                 tokens=TokenUsage(),
                 latency_ms=latency_ms,
                 model=None,
@@ -964,13 +2071,28 @@ class IncidentAgent:
     def _step_evaluate(self):
         context = wrap_untrusted(
             {
-                "incident": self.incident.model_dump(mode="json"),
-                "triage": self.triage.model_dump(mode="json") if self.triage else None,
+                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "triage": self._triage_digest(),
                 "hypotheses": self._hypotheses_digest(),
-                "evidence": self._evidence_digest(),
-                "lineage": self.lineage_walk,
-                "timeline": self._timeline(),
-                "previous_tool_calls": self.tool_call_history,
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+                "evidence": self._evidence_excerpts(
+                    max_chars=250, only_new=True, mark_sent=True
+                ),
+                "known_evidence_ids": self._known_evidence_ids(),
+                "lineage": self._lineage_digest(),
+                "timeline": self._timeline_digest(),
+                "running_summary": self._running_summary_text(),
+                "previous_tool_calls": self._tool_history_digest(),
+                "limits": {
+                    "tool_calls_used": self.tool_calls,
+                    "max_tool_calls": self.settings.max_tool_calls,
+                    "tokens_used": self.tokens_used,
+                    "token_budget": self.settings.token_budget,
+                    "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
+                    "rounds_used": self.rounds,
+                    "max_rounds": self.settings.max_rounds,
+                },
             }
         )
         result = self._call_model(
@@ -1007,6 +2129,11 @@ class IncidentAgent:
                 item.status in (HypothesisStatus.refuted, HypothesisStatus.rejected)
                 for item in rivals
             )
+        self.rounds += 1
+        statuses = {item.id: item.status.value for item in self.hypotheses}
+        self._add_summary(
+            f"EVALUATE round {self.rounds}: statuses={statuses} stop_condition={stop_condition}"
+        )
         self._emit(
             "EVALUATE",
             state="EVALUATE",
@@ -1019,20 +2146,28 @@ class IncidentAgent:
             evidence_ids=list(self.evidence_order),
             attributes={
                 "attempts": result.attempts,
-                "statuses": {item.id: item.status.value for item in self.hypotheses},
+                "statuses": statuses,
                 "model_requested_stop": result.value.stop,
                 "stop_condition_met": stop_condition,
                 "selected_hypothesis_id": result.value.selected_hypothesis_id,
+                "rounds": self.rounds,
+                "max_rounds": self.settings.max_rounds,
             },
         )
         if stop_condition:
             self.stopped_reason = "hypotheses_separated"
+            self.state = AgentState.DIAGNOSE
+        elif self.rounds >= self.settings.max_rounds:
+            self.stopped_reason = "round_limit"
             self.state = AgentState.DIAGNOSE
         elif self.tool_calls >= self.settings.max_tool_calls:
             self.stopped_reason = "tool_call_limit"
             self.state = AgentState.DIAGNOSE
         elif self.tokens_used >= self.settings.token_budget:
             self.stopped_reason = "token_budget_exceeded"
+            self.state = AgentState.DIAGNOSE
+        elif self.tokens_used >= self._gather_budget_limit():
+            self.stopped_reason = "token_budget_reserved"
             self.state = AgentState.DIAGNOSE
         else:
             self.state = AgentState.PLAN_TESTS
@@ -1048,19 +2183,28 @@ class IncidentAgent:
             self.stopped_reason = "forced_diagnosis"
         context = wrap_untrusted(
             {
-                "incident": self.incident.model_dump(mode="json"),
-                "triage": self.triage.model_dump(mode="json") if self.triage else None,
+                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "triage": self._triage_digest(),
                 "hypotheses": self._hypotheses_digest(),
-                "evidence": self._evidence_digest(),
-                "lineage": self.lineage_walk,
-                "timeline": self._timeline(),
-                "previous_tool_calls": self.tool_call_history,
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+                "evidence": self._evidence_excerpts(
+                    max_chars=250, only_new=True
+                ),
+                "known_evidence_ids": self._known_evidence_ids(),
+                "lineage": self._lineage_digest(),
+                "timeline": self._timeline_digest(),
+                "running_summary": self._running_summary_text(),
+                "previous_tool_calls": self._tool_history_digest(),
                 "stop_reason": self.stopped_reason,
                 "limits": {
                     "tool_calls_used": self.tool_calls,
                     "max_tool_calls": self.settings.max_tool_calls,
                     "tokens_used": self.tokens_used,
                     "token_budget": self.settings.token_budget,
+                    "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
+                    "rounds_used": self.rounds,
+                    "max_rounds": self.settings.max_rounds,
                 },
             }
         )
@@ -1071,6 +2215,25 @@ class IncidentAgent:
                 {"context_json": json.dumps(context, indent=2, sort_keys=True, default=str)},
                 DiagnoseOutput,
                 extra_validator=self._validate_diagnose_output,
+                is_diagnosis=True,
+            )
+        except TokenBudgetExceeded as exc:
+            self._emit(
+                "DIAGNOSE",
+                state="DIAGNOSE",
+                status="fallback",
+                decision_summary=f"Token budget exhausted during diagnosis; failing safely: {exc}",
+                error={"type": "TokenBudgetExceeded", "message": str(exc)},
+                attributes={
+                    "tokens_used": self.tokens_used,
+                    "token_budget": self.settings.token_budget,
+                },
+            )
+            return self._fail_safe_diagnosis(
+                "token budget exhausted during final diagnosis",
+                failed_state="DIAGNOSE",
+                error=exc,
+                stop_reason="token_budget_exceeded",
             )
         except ModelCallFailed as exc:
             cause = exc.cause

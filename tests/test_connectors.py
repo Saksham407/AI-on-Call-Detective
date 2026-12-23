@@ -224,6 +224,66 @@ class FileConnectorTests(unittest.TestCase):
             LogsConnector().run(path="../tests/test_connectors.py")
 
 
+class LogsConnectorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "platform" / "artifacts").mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute("ATTACH DATABASE ':memory:' AS ops")
+        self.conn.execute(
+            "CREATE TABLE ops.pipeline_logs ("
+            "id INTEGER, run_id TEXT, ts TEXT, level TEXT, service TEXT, "
+            "event TEXT, message TEXT, context TEXT)"
+        )
+        self.conn.executemany(
+            "INSERT INTO ops.pipeline_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (1, "run-1", "2026-01-01T00:00:01Z", "INFO", "ingestion", "started", "starting", "{}"),
+                (2, "run-1", "2026-01-01T00:00:02Z", "ERROR", "ingestion", "failed", "failed: gate", "{}"),
+                (3, "run-1", "2026-01-01T02:00:00Z", "INFO", "ingestion", "late", "outside window", "{}"),
+                (4, "run-2", "2026-01-01T00:00:03Z", "INFO", "monitor", "other", "other run", "{}"),
+            ],
+        )
+        self.conn.commit()
+        self.context = make_context(self.root, db=self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def test_logs_relaxes_service_filter_when_exact_service_has_no_rows(self):
+        connector = LogsConnector(context=self.context)
+        evidence = connector.run(
+            run_id="run-1",
+            service="logistics-pipeline",
+            since="2026-01-01T00:00:00Z",
+            until="2026-01-01T00:01:00Z",
+            limit=10,
+        )
+        data = evidence.masked_content
+        self.assertEqual(data["row_count"], 2)
+        self.assertTrue(data["service_filter_relaxed"])
+        self.assertEqual(data["requested_service"], "logistics-pipeline")
+        self.assertEqual(data["services_returned"], ["ingestion"])
+        self.assertEqual(
+            {item["event"] for item in data["records"]}, {"started", "failed"}
+        )
+
+    def test_logs_keeps_exact_service_filter_when_it_matches(self):
+        connector = LogsConnector(context=self.context)
+        evidence = connector.run(
+            run_id="run-1",
+            service="ingestion",
+            since="2026-01-01T00:00:00Z",
+            until="2026-01-01T00:01:00Z",
+            limit=10,
+        )
+        data = evidence.masked_content
+        self.assertEqual(data["row_count"], 2)
+        self.assertFalse(data["service_filter_relaxed"])
+
+
 class SqlSelectTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

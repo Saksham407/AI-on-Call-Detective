@@ -109,6 +109,8 @@ class OpenAICompatibleClient:
             "stream": False,
             "response_format": response_format or {"type": "json_object"},
         }
+        if self.settings.reasoning_effort:
+            payload["reasoning_effort"] = self.settings.reasoning_effort
         headers = {
             "Authorization": f"Bearer {self.settings.api_key}",
             "Content-Type": "application/json",
@@ -125,6 +127,28 @@ class OpenAICompatibleClient:
             raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
         except Exception as exc:
             raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
+        if getattr(response, "status_code", 200) >= 400 and "reasoning_effort" in payload:
+            body = ""
+            try:
+                body = response.text[:500]
+            except Exception:
+                pass
+            lowered = body.lower()
+            if getattr(response, "status_code", 200) == 400 and (
+                "reasoning_effort" in lowered
+                or "unknown field" in lowered
+                or "unrecognized" in lowered
+            ):
+                payload.pop("reasoning_effort", None)
+                try:
+                    response = self.post(
+                        url,
+                        headers=headers,
+                        json=payload,
+                        timeout=self.settings.request_timeout_seconds,
+                    )
+                except Exception as exc:
+                    raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
         latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if getattr(response, "status_code", 200) >= 400:
             body = ""
@@ -286,8 +310,19 @@ class ValidatingLLM:
         self.recorder = recorder
         self.on_attempt = on_attempt
 
-    def generate(self, state, messages, schema, extra_validator=None, call_index=0):
+    def generate(
+        self,
+        state,
+        messages,
+        schema,
+        extra_validator=None,
+        call_index=0,
+        max_tokens=None,
+    ):
         max_attempts = 1 + max(0, int(self.settings.max_retries))
+        call_max_tokens = (
+            self.settings.max_tokens if max_tokens is None else int(max_tokens)
+        )
         total_usage = TokenUsage()
         total_latency = 0.0
         attempt_log = []
@@ -303,7 +338,7 @@ class ValidatingLLM:
                     "model": self.settings.model,
                     "temperature": self.settings.temperature,
                     "seed": self.settings.seed,
-                    "max_tokens": self.settings.max_tokens,
+                    "max_tokens": call_max_tokens,
                 }
                 if hasattr(self.client, "chat"):
                     response = self.client.chat(current_messages, **kwargs)

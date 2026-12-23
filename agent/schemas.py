@@ -51,7 +51,7 @@ class Verdict(str, Enum):
     confirmed = "confirmed"
     probable = "probable"
     no_incident = "no_incident"
-    insufficient_evidence = "insufficient_evidence"
+    inconclusive = "inconclusive"
 
 
 class FailureDomain(str, Enum):
@@ -108,6 +108,7 @@ class IncidentContext(BaseModel):
     services: list[str] = Field(default_factory=list)
     assets: list[str] = Field(default_factory=list)
     symptom: str
+    severity: Severity | None = None
     window_start: datetime | None = None
     window_end: datetime | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -128,6 +129,19 @@ class IncidentContext(BaseModel):
             value["assets"] = [value["assets"]]
         if "affected_assets" in value and "assets" not in value:
             value["assets"] = value["affected_assets"]
+        if value.get("severity") is None:
+            metadata = value.get("metadata") or {}
+            candidate = None
+            if isinstance(metadata, dict):
+                candidate = metadata.get("severity") or metadata.get("signal_severity")
+                if candidate is None and isinstance(metadata.get("signal"), dict):
+                    candidate = metadata["signal"].get("severity")
+            if candidate is None:
+                candidate = value.get("signal_severity")
+            if candidate is not None:
+                candidate_text = str(candidate).strip().lower()
+                valid = {item.value for item in Severity}
+                value["severity"] = candidate_text if candidate_text in valid else None
         return value
 
     @field_validator("window_start", "window_end", mode="before")
@@ -301,6 +315,19 @@ class PlannedToolCall(BaseModel):
                 value["arguments"] = json.loads(value["arguments"])
             except Exception:
                 pass
+        if isinstance(value.get("arguments"), dict):
+            arguments = dict(value["arguments"])
+            for meta_key in (
+                "rationale",
+                "why",
+                "discriminates",
+                "separates",
+                "separation_score",
+                "targets",
+            ):
+                if meta_key in arguments and meta_key not in value:
+                    value[meta_key] = arguments.pop(meta_key)
+            value["arguments"] = arguments
         discriminates = value.get("discriminates")
         if isinstance(discriminates, list):
             mapped = {}
@@ -311,6 +338,10 @@ class PlannedToolCall(BaseModel):
                     if hypothesis_id:
                         mapped[str(hypothesis_id)] = str(outcome or "")
             value["discriminates"] = mapped
+        if isinstance(value.get("discriminates"), dict):
+            value["discriminates"] = {
+                str(key): str(item) for key, item in value["discriminates"].items()
+            }
         if isinstance(value.get("targets"), str):
             value["targets"] = [value["targets"]]
         return value
@@ -542,6 +573,8 @@ class DiagnoseOutput(BaseModel):
                 "score": 0.5,
                 "reasons": [value["confidence"]],
             }
+        if value.get("verdict") == "insufficient_evidence":
+            value["verdict"] = "inconclusive"
         return value
 
 
@@ -569,6 +602,12 @@ class DiagnosisMetadata(BaseModel):
     seed: int | None = None
     replay: bool = False
     hypotheses_count: int = 0
+    tokens_by_step: dict[str, int] = Field(default_factory=dict)
+    source_data_range: dict[str, Any] | None = None
+    rounds: int = 0
+    git_repo: str | None = None
+    git_repo_verified: bool | None = None
+    setting_history: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Diagnosis(BaseModel):
@@ -609,6 +648,7 @@ class TraceEvent(BaseModel):
     tool_call: dict[str, Any] | None = None
     evidence_id: str | None = None
     evidence_ids: list[str] = Field(default_factory=list)
+    evidence: dict[str, Any] | None = None
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     latency_ms: float | None = None
     model: str | None = None
@@ -634,6 +674,7 @@ class AgentRunResult(BaseModel):
     model_responses_path: str | None = None
     tool_calls: int = 0
     tokens_used: int = 0
+    tokens_by_step: dict[str, int] = Field(default_factory=dict)
     stopped_reason: str = ""
     replay: bool = False
 
@@ -676,11 +717,11 @@ def validate_diagnosis(diagnosis, evidence_ids=None):
             errors.append("confirmed/probable diagnosis requires root_cause evidence ids")
         if not diagnosis.affected_assets:
             errors.append("confirmed/probable diagnosis requires affected assets")
-    if diagnosis.verdict == Verdict.insufficient_evidence:
+    if diagnosis.verdict == Verdict.inconclusive:
         if not diagnosis.missing_evidence:
-            errors.append("insufficient_evidence requires missing_evidence")
+            errors.append("inconclusive requires missing_evidence")
         if diagnosis.confidence.level not in (ConfidenceLevel.low, ConfidenceLevel.medium):
-            errors.append("insufficient_evidence requires low or medium confidence")
+            errors.append("inconclusive requires low or medium confidence")
     if not diagnosis.confidence.reasons:
         errors.append("confidence reasons must not be empty")
     if not (0.0 <= diagnosis.confidence.score <= 1.0):

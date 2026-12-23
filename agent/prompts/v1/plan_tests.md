@@ -9,6 +9,8 @@ Requirements:
 - Explain which hypotheses the call discriminates and what outcome would support or refute each.
 - Prefer the call with the highest expected separation between surviving hypotheses.
 - Do not repeat a tool call whose result is already available unless new arguments materially change the test.
+- If a failed check is involved, include the test that traces where its rule or threshold is defined and whether it changed recently.
+- Keep decision_summary to at most two sentences, rationale to one sentence, and each expected outcome to one short sentence; output is token-capped.
 
 Return JSON with this shape:
 {
