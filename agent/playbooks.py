@@ -129,9 +129,9 @@ class PlaybookLibrary:
             items.append(
                 {
                     "id": playbook.id,
-                    "title": playbook.title,
+                    "title": playbook.title[:60],
                     "failure_domain": playbook.failure_domain.value,
-                    "symptom_features": playbook.symptom_features[:5],
+                    "symptom_features": [item[:80] for item in playbook.symptom_features[:2]],
                 }
             )
         return sorted(items, key=lambda item: item["id"])
@@ -170,50 +170,54 @@ class PlaybookLibrary:
             selected.append(scored[1][1])
         return [playbooks[item] for item in selected[:limit]]
 
-    def compact(self, playbook):
+    def compact(self, playbook, detail="full"):
+        if detail == "brief":
+            return {
+                "id": playbook.id,
+                "version": playbook.version,
+                "failure_domain": playbook.failure_domain.value,
+                "hypothesis_ids": [item.id for item in playbook.competing_hypotheses[:3]],
+                "look_alike_causes": [item[:70] for item in playbook.look_alike_causes[:2]],
+                "symptom_vs_cause": playbook.symptom_vs_cause[:110],
+                "severity_hints": [item[:80] for item in playbook.severity_hints[:2]],
+                "missing_to_report": [item[:80] for item in playbook.missing_to_report[:2]],
+            }
         return {
             "id": playbook.id,
             "version": playbook.version,
-            "title": playbook.title,
             "failure_domain": playbook.failure_domain.value,
-            "symptom_features": playbook.symptom_features[:5],
+            "symptom_features": [item[:80] for item in playbook.symptom_features[:3]],
             "competing_hypotheses": [
                 {
                     "id": item.id,
-                    "statement": item.statement[:180],
+                    "statement": item.statement[:100],
                     "failure_domain": item.failure_domain.value,
-                    "component_hint": item.component_hint[:100],
-                    "mechanism": item.mechanism[:140],
-                    "trigger_hint": item.trigger_hint[:80],
+                    "component_hint": item.component_hint[:50],
                     "prior": item.prior,
-                    "confirming_test": {
-                        "connector": item.confirming_test.connector,
-                        "description": item.confirming_test.description[:160],
-                        "expected": item.confirming_test.expected[:160],
-                    },
-                    "disproving_test": {
-                        "connector": item.disproving_test.connector,
-                        "description": item.disproving_test.description[:160],
-                        "expected": item.disproving_test.expected[:160],
-                    },
+                    "confirm": [
+                        item.confirming_test.connector,
+                        item.confirming_test.description[:70],
+                    ],
+                    "disprove": [
+                        item.disproving_test.connector,
+                        item.disproving_test.description[:70],
+                    ],
                 }
-                for item in playbook.competing_hypotheses[:4]
+                for item in playbook.competing_hypotheses[:3]
             ],
             "evidence_to_collect": [
                 {
                     "order": item.order,
                     "connector": item.connector,
-                    "purpose": item.purpose[:140],
-                    "arguments_hint": item.arguments_hint,
-                    "expected_observations": item.expected_observations[:3],
-                    "discriminates": item.discriminates[:6],
+                    "purpose": item.purpose[:70],
+                    "discriminates": item.discriminates[:4],
                 }
-                for item in sorted(playbook.evidence_to_collect, key=lambda step: step.order)[:6]
+                for item in sorted(playbook.evidence_to_collect, key=lambda step: step.order)[:4]
             ],
-            "look_alike_causes": playbook.look_alike_causes[:4],
-            "symptom_vs_cause": playbook.symptom_vs_cause[:220],
-            "severity_hints": playbook.severity_hints[:3],
-            "missing_to_report": playbook.missing_to_report[:4],
+            "look_alike_causes": [item[:90] for item in playbook.look_alike_causes[:2]],
+            "symptom_vs_cause": playbook.symptom_vs_cause[:130],
+            "severity_hints": [item[:90] for item in playbook.severity_hints[:2]],
+            "missing_to_report": [item[:90] for item in playbook.missing_to_report[:2]],
         }
 
 
@@ -257,14 +261,13 @@ def select_playbooks(requested_ids=None, symptom="", hypothesis_areas=None, libr
     )
 
 
-def playbook_context(playbooks, library=None):
+def playbook_context(playbooks, library=None, detail="full"):
     lib = library or PlaybookLibrary()
-    items = [lib.compact(item) for item in (playbooks or [])]
+    items = [lib.compact(item, detail=detail) for item in (playbooks or [])]
     return {
         "selected_playbooks": items,
         "playbook_guidance": (
-            "Playbooks are generic guidance, not proof. Use their evidence order and tests as "
-            "hints, keep competing hypotheses, and use any connector when evidence requires it. "
-            "Past incidents are hints, not proof."
+            "Generic guidance, not proof. Use as hints; keep competing hypotheses; any "
+            "connector is allowed. Past incidents are hints, not proof."
         ),
     }

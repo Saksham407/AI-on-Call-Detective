@@ -190,6 +190,10 @@ class PlaybookLibraryTests(unittest.TestCase):
         self.assertEqual(len(context["selected_playbooks"]), 2)
         rendered = json.dumps(context)
         self.assertNotIn("sql_transformation", rendered)
+        self.assertLess(len(rendered), 6000)
+        brief = playbook_context(selected, library=library, detail="brief")
+        self.assertLess(len(json.dumps(brief)), 2500)
+        self.assertLess(len(json.dumps(library.catalog())), 2200)
 
 
 class FakeTriageClient:

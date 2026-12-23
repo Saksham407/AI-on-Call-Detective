@@ -23,7 +23,7 @@ from agent.config_roles import (
     extract_role_candidates,
     indicates_permission_failure,
 )
-from agent.grouping import group_evidence_records
+from agent.grouping import group_evidence_records, group_signals
 from agent.impact import assess_impact, compute_severity
 from agent.llm import (
     LLMValidationError,
@@ -69,7 +69,11 @@ from agent.schemas import (
     TokenUsage,
     validate_diagnosis,
 )
-from agent.timeline import build_timeline, parse_timestamp
+from agent.timeline import (
+    build_timeline,
+    normalize_timestamp_utc,
+    parse_timestamp,
+)
 from agent.trace import TraceWriter, utc_now
 from agent.verifier import (
     apply_verified_quotes,
@@ -476,16 +480,16 @@ class IncidentAgent:
             return None
         return {
             "available": self.lineage_walk.get("available"),
-            "seeds": self.lineage_walk.get("seeds"),
+            "seeds": (self.lineage_walk.get("seeds") or [])[:8],
             "fallback": self.lineage_walk.get("fallback"),
-            "upstream_order": (self.lineage_walk.get("upstream_order") or [])[:10],
+            "upstream_order": (self.lineage_walk.get("upstream_order") or [])[:8],
             "edges": (self.lineage_walk.get("edges") or [])[:5],
             "nodes": [
                 {
                     "name": item.get("name"),
                     "depth": item.get("depth"),
                     "layer": item.get("layer"),
-                    "upstream": item.get("upstream"),
+                    "upstream": (item.get("upstream") or [])[:3],
                 }
                 for item in (self.lineage_walk.get("nodes") or [])[:5]
             ],
@@ -535,9 +539,9 @@ class IncidentAgent:
                     if label not in entry["columns"]:
                         entry["columns"].append(label)
         table_list = [
-            {"table": key, "columns": value["columns"][:25]}
+            {"table": key, "columns": value["columns"][:12]}
             for key, value in sorted(tables.items())
-        ][:40]
+        ][:20]
         return {
             "available": bool(data.get("available", True)),
             "source": data.get("source"),
@@ -616,17 +620,215 @@ class IncidentAgent:
             "playbook_ids": self.triage.playbook_ids[:2],
         }
 
-    def _playbook_digest(self):
+    def _incident_digest(self):
+        data = {
+            "incident_id": self.incident.incident_id,
+            "services": list(self.incident.services or [])[:10],
+            "assets": list(self.incident.assets or [])[:10],
+            "symptom": str(self.incident.symptom or "")[:240],
+            "severity": getattr(self.incident.severity, "value", self.incident.severity),
+            "window": {
+                "start": self.incident.window_start.isoformat()
+                if self.incident.window_start
+                else None,
+                "end": self.incident.window_end.isoformat()
+                if self.incident.window_end
+                else None,
+            },
+        }
+        metadata = self.incident.metadata if isinstance(self.incident.metadata, dict) else {}
+        compact_meta = {}
+        for key in (
+            "source",
+            "run_id",
+            "signal_id",
+            "signal_name",
+            "signal_timestamp",
+            "severity",
+            "status",
+            "bundle_dir",
+        ):
+            value = metadata.get(key)
+            if value not in (None, ""):
+                compact_meta[key] = str(value)[:160] if isinstance(value, str) else value
+
+        def compact_signal(record):
+            if not isinstance(record, dict):
+                return None
+            item = {}
+            for key in ("id", "signal_id", "name", "kind", "timestamp", "emitted_at", "service", "asset", "severity"):
+                if record.get(key) is not None:
+                    item[key] = str(record[key])[:160]
+            labels = record.get("labels")
+            if isinstance(labels, dict):
+                item["labels"] = {
+                    str(key): str(value)[:80] for key, value in list(labels.items())[:8]
+                }
+            attributes = record.get("attributes")
+            if isinstance(attributes, dict):
+                for key in ("severity", "message", "status"):
+                    if attributes.get(key) is not None:
+                        item[key] = str(attributes[key])[:240]
+            return item
+
+        single = compact_signal(metadata.get("signal"))
+        if single:
+            compact_meta["signal"] = single
+        for key in ("signals", "alerts"):
+            value = metadata.get(key)
+            if isinstance(value, list):
+                items = [compact_signal(item) for item in value[:10]]
+                compact_meta[key] = [item for item in items if item]
+            elif isinstance(value, dict):
+                item = compact_signal(value)
+                if item:
+                    compact_meta[key] = item
+        if compact_meta:
+            data["metadata"] = compact_meta
+        return data
+
+    def _playbook_digest(self, detail="full"):
         if not self.selected_playbooks:
             return None
-        return playbook_context(self.selected_playbooks, library=self.playbook_library)
+        return playbook_context(
+            self.selected_playbooks, library=self.playbook_library, detail=detail
+        )
+
+    def _metadata_signal_records(self, metadata):
+        records = []
+        if not isinstance(metadata, dict):
+            return records
+        for key in ("signal", "signals", "alerts"):
+            value = metadata.get(key)
+            if isinstance(value, dict):
+                records.append(value)
+            elif isinstance(value, list):
+                records.extend(item for item in value if isinstance(item, dict))
+        return records
+
+    def _signal_records_from_evidence(self, evidence_list):
+        records = []
+        for evidence in evidence_list or []:
+            source = str(evidence.get("source") or "")
+            if source not in {"metrics", "alerts"}:
+                continue
+            content = self._evidence_content(evidence.get("id"))
+            if isinstance(content, dict) and isinstance(content.get("records"), list):
+                records.extend(
+                    item for item in content["records"] if isinstance(item, dict)
+                )
+        return records
+
+    def _filter_signals_for_incident(self, records):
+        if not records:
+            return []
+        run_id = self._extract_run_id()
+        if run_id:
+            matching = []
+            for record in records:
+                labels = record.get("labels") if isinstance(record.get("labels"), dict) else {}
+                value = record.get("run_id") or labels.get("run_id") or record.get("pipeline_run_id")
+                if value is not None and str(value) == str(run_id):
+                    matching.append(record)
+            if matching:
+                return matching
+        window_start = self.incident.window_start if self.incident else None
+        window_end = self.incident.window_end if self.incident else None
+        if window_start is None and window_end is None:
+            return records
+        filtered = []
+        for record in records:
+            stamp = None
+            for key in ("timestamp", "ts", "emitted_at", "recorded_at", "checked_at"):
+                stamp = parse_timestamp(record.get(key))
+                if stamp is not None:
+                    break
+            if stamp is None:
+                continue
+            if window_start is not None and stamp < window_start:
+                continue
+            if window_end is not None and stamp > window_end:
+                continue
+            filtered.append(record)
+        return filtered or records
 
     def _group_signals_into_incident(self):
-        self.signal_groups = group_evidence_records(self._evidence_list())
         metadata = self.incident.metadata if self.incident else {}
+        signal_records = self._metadata_signal_records(metadata)
+        if "metrics" in self.connector_registry:
+            try:
+                metric_evidence, latency_ms = self._call_tool(
+                    "metrics", {"limit": 50}
+                )
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="ok",
+                    decision_summary="Collected monitoring signals for incident grouping.",
+                    tool_call={
+                        "tool": "metrics",
+                        "arguments": {"limit": 50},
+                        "status": "ok",
+                        "evidence_id": metric_evidence.get("id"),
+                        "latency_ms": latency_ms,
+                    },
+                    evidence_id=metric_evidence.get("id"),
+                    evidence_ids=[metric_evidence.get("id")],
+                    evidence=metric_evidence,
+                    tokens=TokenUsage(),
+                    latency_ms=latency_ms,
+                    model=None,
+                    attributes={"automatic": True, "grouping_signals": True},
+                )
+                signal_records.extend(
+                    self._signal_records_from_evidence([metric_evidence])
+                )
+            except ToolCallLimitExceeded:
+                pass
+            except Exception as exc:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary="Signal collection for incident grouping failed; continuing.",
+                    tool_call={"tool": "metrics", "arguments": {"limit": 50}, "status": "error"},
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:200]},
+                    attributes={"automatic": True, "grouping_signals": True},
+                )
+        signal_records.extend(
+            self._signal_records_from_evidence(self._evidence_list())
+        )
+        selected = self._filter_signals_for_incident(signal_records)
+        if selected:
+            deduped = []
+            seen = set()
+            for record in selected:
+                labels = record.get("labels") if isinstance(record.get("labels"), dict) else {}
+                key = (
+                    record.get("id")
+                    or record.get("signal_id")
+                    or record.get("alert_id")
+                    or (
+                        record.get("name"),
+                        record.get("run_id") or labels.get("run_id"),
+                        record.get("timestamp") or record.get("emitted_at"),
+                    )
+                )
+                marker = json.dumps(key, sort_keys=True, default=str)
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                deduped.append(record)
+            self.signal_groups = group_signals(deduped)
+        else:
+            self.signal_groups = group_evidence_records(self._evidence_list())
         if isinstance(metadata, dict) and isinstance(metadata.get("signal_groups"), list):
+            known = {group.get("group_id") for group in self.signal_groups}
             for group in metadata["signal_groups"]:
-                if isinstance(group, dict) and group not in self.signal_groups:
+                if isinstance(group, dict) and group.get("group_id") not in known:
                     self.signal_groups.append(group)
         if not self.signal_groups:
             return
@@ -646,6 +848,9 @@ class IncidentAgent:
                     {
                         "group_id": group.get("group_id"),
                         "signal_count": group.get("signal_count"),
+                        "signal_ids": group.get("signal_ids"),
+                        "names": group.get("names"),
+                        "run_ids": group.get("run_ids"),
                         "services": group.get("services"),
                         "assets": group.get("assets"),
                         "severity": group.get("severity"),
@@ -657,19 +862,23 @@ class IncidentAgent:
             },
         )
 
-    def _signal_groups_digest(self, limit=5):
+    def _signal_groups_digest(self, limit=3):
+        multi = [
+            group for group in self.signal_groups if int(group.get("signal_count") or 0) >= 2
+        ]
+        selected = (multi or self.signal_groups)[:limit]
         return [
             {
                 "group_id": group.get("group_id"),
                 "signal_count": group.get("signal_count"),
-                "services": group.get("services"),
-                "assets": group.get("assets"),
+                "names": (group.get("names") or [])[:4],
+                "run_ids": (group.get("run_ids") or [])[:2],
+                "services": (group.get("services") or [])[:3],
+                "assets": (group.get("assets") or [])[:2],
                 "severity": group.get("severity"),
                 "first_seen": group.get("first_seen"),
-                "last_seen": group.get("last_seen"),
-                "reason": group.get("reason"),
             }
-            for group in self.signal_groups[:limit]
+            for group in selected
         ]
 
     def _tokens_by_step(self):
@@ -925,7 +1134,9 @@ class IncidentAgent:
                     "current_value": item.get("current_value"),
                     "previous_value": item.get("previous_value"),
                     "introduced_by": item.get("introduced_by"),
-                    "commit_date": item.get("commit_date"),
+                    "commit_date": normalize_timestamp_utc(item.get("commit_date"))
+                    if item.get("commit_date")
+                    else None,
                     "commit_subject": item.get("commit_subject"),
                     "config_path": item.get("config_path"),
                     "metric_name": item.get("metric_name"),
@@ -1564,10 +1775,15 @@ class IncidentAgent:
         setting = item.get("setting") or "unknown-setting"
         status = item.get("status")
         evidence_ids = item.get("evidence_ids") or []
+        commit_date = (
+            normalize_timestamp_utc(item.get("commit_date"))
+            if item.get("commit_date")
+            else item.get("commit_date")
+        )
         if status == "found":
             return (
                 f"SETTING_HISTORY: {setting}={item.get('current_value')} in {item.get('config_path')} "
-                f"introduced in commit {item.get('introduced_by')} ({item.get('commit_date')}) "
+                f"introduced in commit {item.get('introduced_by')} ({commit_date}) "
                 f"previous_value={item.get('previous_value')} "
                 f"searched_commits={item.get('searched_commits')} "
                 f"repo={item.get('repo')} {evidence_ids}"
@@ -1575,7 +1791,7 @@ class IncidentAgent:
         if status == "found_code_reference":
             return (
                 f"SETTING_HISTORY: {setting} matched in commit {item.get('introduced_by')} "
-                f"({item.get('commit_date')}) previous_value=unknown "
+                f"({commit_date}) previous_value=unknown "
                 f"reason={item.get('reason')} repo={item.get('repo')} {evidence_ids}"
             )
         return (
@@ -2185,7 +2401,8 @@ class IncidentAgent:
         extra_validator=None,
         is_diagnosis=False,
     ):
-        if is_diagnosis:
+        finalization_state = state in ("EVALUATE",)
+        if is_diagnosis or finalization_state:
             if self.tokens_used >= self.settings.token_budget:
                 raise TokenBudgetExceeded(
                     f"token budget {self.settings.token_budget} exhausted"
@@ -2201,6 +2418,7 @@ class IncidentAgent:
         call_max_tokens = None
         if is_diagnosis:
             remaining = int(self.settings.token_budget) - self.tokens_used
+
             prompt_estimate = estimate_tokens(
                 json.dumps(messages, sort_keys=True, default=str)
             )
@@ -2211,6 +2429,20 @@ class IncidentAgent:
                 )
             call_max_tokens = min(
                 int(self.settings.diagnosis_max_tokens),
+                max(256, remaining - prompt_estimate - 128),
+            )
+        elif finalization_state:
+            remaining = int(self.settings.token_budget) - self.tokens_used
+            prompt_estimate = estimate_tokens(
+                json.dumps(messages, sort_keys=True, default=str)
+            )
+            if remaining - prompt_estimate < 256:
+                raise TokenBudgetExceeded(
+                    f"insufficient reserved budget for final evaluation "
+                    f"(remaining={remaining}, prompt_estimate={prompt_estimate})"
+                )
+            call_max_tokens = min(
+                int(self.settings.evaluate_max_tokens),
                 max(256, remaining - prompt_estimate - 128),
             )
         else:
@@ -3178,13 +3410,11 @@ class IncidentAgent:
     def _skeptic_context(self, output, report):
         return wrap_untrusted(
             {
-                "incident": _shrink(
-                    self.incident.model_dump(mode="json"), max_string=240
-                ),
+                "incident": self._incident_digest(),
                 "proposed_diagnosis": output.model_dump(mode="json"),
                 "verification_report": report.to_dict(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=250, only_new=False, mark_sent=False
+                    max_chars=180, only_new=False, mark_sent=False
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "database_role_confirmation": self._database_role_digest(),
@@ -3461,7 +3691,14 @@ class IncidentAgent:
                         "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
                     },
                 )
-                self.state = AgentState.DIAGNOSE
+                if (
+                    self.state in (AgentState.PLAN_TESTS, AgentState.GATHER)
+                    and self.rounds >= 1
+                ):
+                    self.planned_tool = None
+                    self.state = AgentState.EVALUATE
+                else:
+                    self.state = AgentState.DIAGNOSE
             except TokenBudgetExceeded as exc:
                 state_value = self.state.value if isinstance(self.state, AgentState) else str(self.state)
                 self._emit(
@@ -3494,7 +3731,7 @@ class IncidentAgent:
     def _step_triage(self):
         context = wrap_untrusted(
             {
-                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "incident": self._incident_digest(),
                 "connectors": self._connector_descriptors(),
                 "playbooks": self.playbook_library.catalog(),
                 "signal_groups": self._signal_groups_digest(),
@@ -3554,11 +3791,10 @@ class IncidentAgent:
     def _step_hypothesise(self):
         context = wrap_untrusted(
             {
-                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "incident": self._incident_digest(),
                 "triage": self._triage_digest(),
-                "playbooks": self._playbook_digest(),
+                "playbooks": self._playbook_digest(detail="full"),
                 "signal_groups": self._signal_groups_digest(),
-                "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
                 "rule_trace": self._rule_trace_digest(),
@@ -3567,7 +3803,7 @@ class IncidentAgent:
                 "running_summary": self._running_summary_text(),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=280, only_new=True, mark_sent=True
+                    max_chars=200, only_new=True, mark_sent=True
                 ),
             }
         )
@@ -3633,9 +3869,9 @@ class IncidentAgent:
             return
         context = wrap_untrusted(
             {
-                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "incident": self._incident_digest(),
                 "triage": self._triage_digest(),
-                "playbooks": self._playbook_digest(),
+                "playbooks": self._playbook_digest(detail="full"),
                 "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
@@ -3644,7 +3880,7 @@ class IncidentAgent:
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=250, only_new=True, mark_sent=True
+                    max_chars=220, only_new=True, mark_sent=True
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "lineage": self._lineage_digest(),
@@ -3851,9 +4087,9 @@ class IncidentAgent:
             pass
         context = wrap_untrusted(
             {
-                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+                "incident": self._incident_digest(),
                 "triage": self._triage_digest(),
-                "playbooks": self._playbook_digest(),
+                "playbooks": self._playbook_digest(detail="brief"),
                 "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
@@ -3862,15 +4098,13 @@ class IncidentAgent:
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=250, only_new=True, mark_sent=True
+                    max_chars=180, only_new=True, mark_sent=True
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "lineage": self._lineage_digest(),
                 "timeline": self._timeline_digest(),
                 "running_summary": self._running_summary_text(),
                 "previous_tool_calls": self._tool_history_digest(),
-                "schema_catalog": self._schema_digest(),
-                "sql_select_contract": self._sql_select_contract(),
                 "limits": {
                     "tool_calls_used": self.tool_calls,
                     "max_tool_calls": self.settings.max_tool_calls,
@@ -3999,8 +4233,10 @@ class IncidentAgent:
         if not self.stopped_reason:
             self.stopped_reason = "forced_diagnosis"
         base_context = {
-            "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+            "incident": self._incident_digest(),
             "triage": self._triage_digest(),
+            "playbooks": self._playbook_digest(detail="brief"),
+            "signal_groups": self._signal_groups_digest(),
             "hypotheses": self._hypotheses_digest(),
             "source_data_range": self.source_data_range,
             "bootstrap_summary": self.bootstrap_summary,
@@ -4008,7 +4244,7 @@ class IncidentAgent:
             "setting_history": self._setting_history_digest(),
             "database_role_confirmation": self._database_role_digest(),
             "evidence": self._evidence_excerpts(
-                max_chars=250, only_new=False
+                max_chars=200, only_new=False
             ),
             "known_evidence_ids": self._known_evidence_ids(),
             "lineage": self._lineage_digest(),

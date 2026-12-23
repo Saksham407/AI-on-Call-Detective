@@ -13,6 +13,7 @@ Requirements:
 - For permission failures, verify the configured database role used by the failed job against its privileges instead of attributing the failure to an unrelated role.
 - Respect source_data_range: dates outside it are not missing data.
 - Keep decision_summary to at most two sentences and each rationale to one sentence; output is token-capped.
+- Keep internal reasoning brief and return only the compact JSON object.
 
 Return JSON with this shape:
 {

@@ -1,5 +1,17 @@
+from datetime import datetime, timezone
+
 from connectors.base import Connector, ConnectorUnavailable
 from connectors.git_common import resolve_repo, run_git, validate_git_path
+
+
+def _normalize_utc(value):
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return value
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 class GitHistoryConnector(Connector):
@@ -76,7 +88,8 @@ class GitHistoryConnector(Connector):
                     "hash": parts[0],
                     "author": parts[1],
                     "email": parts[2],
-                    "date": parts[3],
+                    "date": _normalize_utc(parts[3]),
+                    "date_original": parts[3],
                     "subject": parts[4],
                 }
             )

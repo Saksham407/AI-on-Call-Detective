@@ -51,6 +51,13 @@ def parse_timestamp(value):
     return result.astimezone(timezone.utc)
 
 
+def normalize_timestamp_utc(value):
+    parsed = parse_timestamp(value)
+    if parsed is None:
+        return value
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def _phase_for(key, description):
     text = f"{key} {description}".lower()
     if any(token in text for token in ("onset", "start", "begin", "first", "created", "shipped")):

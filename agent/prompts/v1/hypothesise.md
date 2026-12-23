@@ -11,6 +11,7 @@ Requirements:
 - Use the supplied selected playbooks as generic guidance for competing hypotheses and tests; they never limit which connectors may be used. Past incidents are hints, not proof.
 - Give every hypothesis a unique short id.
 - Keep statements, predictions, and disproof concise; output is token-capped.
+- Keep internal reasoning brief and return only the compact JSON object.
 - Do not reference evidence that has not been collected.
 - If a permission failure is involved, include hypotheses that distinguish the configured database role used by the failed job from wrong-role configuration and from unrelated inspection roles.
 

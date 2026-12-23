@@ -76,6 +76,34 @@ class GitConnectorTests(unittest.TestCase):
         with self.assertRaises(PathAccessError):
             connector.run(repo=str(ROOT))
 
+    def test_git_history_normalizes_commit_dates_to_utc(self):
+        (self.repo / "config" / "tz.txt").write_text("offset\n", encoding="utf-8")
+        git(self.repo, "add", ".")
+        env = {
+            **__import__("os").environ,
+            "GIT_AUTHOR_DATE": "2026-12-23T10:56:00+05:30",
+            "GIT_COMMITTER_DATE": "2026-12-23T10:56:00+05:30",
+        }
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.repo),
+                "commit",
+                "-m",
+                "Offset commit",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        history = GitHistoryConnector(context=self.context).run(limit=1)
+        record = history.masked_content["records"][0]
+        self.assertEqual(record["date"], "2026-12-23T05:26:00Z")
+        diff = GitDiffConnector(context=self.context).run(commit="HEAD")
+        self.assertEqual(diff.masked_content["commit_date_utc"], "2026-12-23T05:26:00Z")
+
     def test_git_diff_filters_forbidden_test_files_and_masks_secrets(self):
         connector = GitDiffConnector(context=self.context)
         evidence = connector.run(commit="HEAD")

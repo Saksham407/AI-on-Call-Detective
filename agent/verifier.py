@@ -383,7 +383,7 @@ def evaluate_timing(output, incident):
                 symptom_time,
             )
     note = (
-        f"Timing fit: cause onset {cause_time.isoformat()} is not after symptom time "
+        f"Timing fit: cause onset {cause_time.isoformat()} precedes symptom time "
         f"{symptom_time.isoformat()}."
         if symptom_time is not None
         else f"Timing fit: cause onset {cause_time.isoformat()} is recorded."

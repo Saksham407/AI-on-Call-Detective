@@ -16,6 +16,7 @@ Requirements:
 - If a permission failure is involved, confirm the database role used by the failed job from configuration (database_role_confirmation) and inspect privileges for that role, not for unrelated roles.
 - Check rule_trace, failed_records, setting_history, and bootstrap evidence before repeating queries; only query values that are still missing.
 - Keep decision_summary to at most two sentences, rationale to one sentence, and each expected outcome to one short sentence; output is token-capped.
+- Keep internal reasoning brief and return only the compact JSON object.
 
 Return JSON with this shape:
 {

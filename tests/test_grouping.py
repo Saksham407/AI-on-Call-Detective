@@ -65,6 +65,37 @@ class SignalGroupingTests(unittest.TestCase):
         self.assertEqual(sum(group["signal_count"] for group in groups), 2)
         self.assertEqual(group_signals([]), [])
 
+    def test_job_failure_and_data_quality_signals_of_one_run_group_together(self):
+        signals = [
+            {
+                "id": "sig-job",
+                "emitted_at": "2026-12-23T05:26:19Z",
+                "service": "logistics-pipeline",
+                "asset": "ops.pipeline_runs",
+                "name": "pipeline.job_failure",
+                "severity": "critical",
+                "labels": {"run_id": "ing-run-1", "metric": "job_failure"},
+            },
+            {
+                "id": "sig-dq",
+                "emitted_at": "2026-12-23T05:26:19Z",
+                "service": "logistics-pipeline",
+                "asset": "ops.data_quality_metrics",
+                "name": "pipeline.data_quality_failures",
+                "severity": "critical",
+                "labels": {"run_id": "ing-run-1", "metric": "data_quality_failures"},
+            },
+        ]
+        groups = group_signals(signals)
+        self.assertEqual(len(groups), 1)
+        group = groups[0]
+        self.assertEqual(group["signal_count"], 2)
+        self.assertEqual(group["run_ids"], ["ing-run-1"])
+        self.assertEqual(
+            set(group["names"]),
+            {"pipeline.job_failure", "pipeline.data_quality_failures"},
+        )
+
     def test_bundle_incident_groups_related_signals(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -179,6 +210,116 @@ class AgentSignalGroupingTests(unittest.TestCase):
             self.assertEqual(len(events), 1)
             self.assertGreaterEqual(events[0].attributes["group_count"], 1)
             self.assertTrue(result.diagnosis.metadata.signal_groups)
+
+    def test_agent_groups_job_failure_and_data_quality_signals_of_one_run(self):
+        class FakeClient:
+            def __init__(self):
+                self.calls = 0
+
+            def chat(self, messages, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    content = json.dumps(
+                        {
+                            "incident_summary": "pipeline failure",
+                            "primary_symptom": "job failed",
+                            "affected_components": ["logistics-pipeline"],
+                            "initial_hypothesis_areas": ["data"],
+                            "recommended_connectors": ["metrics"],
+                            "playbook_ids": ["data_pipeline"],
+                        }
+                    )
+                else:
+                    content = "not json"
+                return LLMResponse(
+                    content=content,
+                    usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10),
+                    latency_ms=1.0,
+                    model="fake-model",
+                    raw={},
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            signal = {
+                "id": "sig-job",
+                "timestamp": "2026-12-23T05:26:19Z",
+                "service": "logistics-pipeline",
+                "asset": "ops.pipeline_runs",
+                "name": "pipeline.job_failure",
+                "severity": "critical",
+                "labels": {"run_id": "ing-run-1", "metric": "job_failure"},
+            }
+            (root / "incident.json").write_text(
+                json.dumps(
+                    {
+                        "incident_id": "INC-GROUP-RUN",
+                        "services": ["logistics-pipeline"],
+                        "assets": ["ops.pipeline_runs", "ops.data_quality_metrics"],
+                        "symptom": "ingestion job failed",
+                        "window": {
+                            "start": "2026-12-23T05:16:00Z",
+                            "end": "2026-12-23T05:36:00Z",
+                        },
+                        "metadata": {"signal": signal, "run_id": "ing-run-1"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "metrics.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps(signal),
+                        json.dumps(
+                            {
+                                "id": "sig-dq",
+                                "timestamp": "2026-12-23T05:26:19Z",
+                                "service": "logistics-pipeline",
+                                "asset": "ops.data_quality_metrics",
+                                "name": "pipeline.data_quality_failures",
+                                "severity": "critical",
+                                "labels": {
+                                    "run_id": "ing-run-1",
+                                    "metric": "data_quality_failures",
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            settings = AgentSettings(
+                model="fake-model",
+                workspace_root=root,
+                platform_root=root,
+                runtime_repo=root / "runtime",
+                artifacts_dir=root / "artifacts",
+                token_budget=200000,
+                diagnosis_reserve_tokens=1000,
+                max_tokens=512,
+            )
+            agent = IncidentAgent(
+                settings=settings,
+                llm=FakeClient(),
+                trace_path=root / "trace.jsonl",
+                bundle_dir=root,
+            )
+            result = agent.run(load_bundle_incident(root))
+            event = next(
+                item for item in result.trace_events if item.step == "GROUP_SIGNALS"
+            )
+            groups = event.attributes["groups"]
+            self.assertEqual(len(groups), 1)
+            self.assertEqual(groups[0]["signal_count"], 2)
+            self.assertEqual(
+                set(groups[0]["names"]),
+                {"pipeline.job_failure", "pipeline.data_quality_failures"},
+            )
+            self.assertEqual(groups[0]["run_ids"], ["ing-run-1"])
+            self.assertEqual(
+                result.diagnosis.metadata.signal_groups[0]["signal_count"], 2
+            )
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ Requirements:
 - For verdict no_incident, explain why the observed signals are benign.
 - Report the first affected component, upstream and downstream impact, business impact, whether an SLA was breached, and how many downstream components were affected. Severity is computed in code from business impact, SLA breach, and downstream spread.
 - Do not include credentials or secrets in any field.
+- Keep internal reasoning brief and return only the compact JSON object.
 
 Return JSON with this shape:
 {

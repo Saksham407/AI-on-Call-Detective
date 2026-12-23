@@ -150,6 +150,43 @@ def evaluate_active():
     }
 
 
+def evaluate_separated():
+    return {
+        "decision_summary": "Ingestion failure is supported; rivals are refuted.",
+        "evaluations": [
+            {
+                "hypothesis_id": "hyp-1",
+                "status": "supported",
+                "score": 0.9,
+                "supporting_evidence_ids": ["ev:logs:empty"],
+                "contradicting_evidence_ids": [],
+                "missing_evidence": [],
+                "rationale": "logs support failure",
+            },
+            {
+                "hypothesis_id": "hyp-2",
+                "status": "refuted",
+                "score": 0.1,
+                "supporting_evidence_ids": [],
+                "contradicting_evidence_ids": ["ev:logs:empty"],
+                "missing_evidence": [],
+                "rationale": "logs refute config hypothesis",
+            },
+            {
+                "hypothesis_id": "hyp-no",
+                "status": "refuted",
+                "score": 0.1,
+                "supporting_evidence_ids": [],
+                "contradicting_evidence_ids": ["ev:logs:empty"],
+                "missing_evidence": [],
+                "rationale": "logs refute no-incident hypothesis",
+            },
+        ],
+        "stop": True,
+        "selected_hypothesis_id": "hyp-1",
+    }
+
+
 def diagnose_inconclusive():
     return {
         "verdict": "inconclusive",
@@ -296,6 +333,111 @@ class WallClockAndLoopBackTests(unittest.TestCase):
         default = AgentSettings()
         self.assertEqual(default.max_wall_clock_seconds, 900)
         self.assertEqual(default.max_wall_clock_seconds, 15 * 60)
+        self.assertLessEqual(default.token_budget, 70000)
+
+    def test_evaluate_uses_reserve_so_rivals_are_evaluated_before_budget_stop(self):
+        responses = [
+            triage(),
+            hypotheses(),
+            plan(),
+            evaluate_active(),
+            plan(),
+            evaluate_separated(),
+            diagnose_inconclusive(),
+            skeptic(),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(responses)
+            agent = IncidentAgent(
+                settings=make_settings(tmp, max_rounds=3),
+                llm=client,
+                connector_registry=make_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            agent.settings = AgentSettings(
+                **{
+                    **agent.settings.__dict__,
+                    "token_budget": 100000,
+                    "diagnosis_reserve_tokens": 99955,
+                }
+            )
+            result = agent.run(
+                {
+                    "incident_id": "INC-RIVALS-1",
+                    "services": ["orders"],
+                    "symptom": "orders load failed",
+                    "window": {
+                        "start": "2026-01-01T00:00:00Z",
+                        "end": "2026-01-01T00:10:00Z",
+                    },
+                }
+            )
+            evaluate_events = [
+                event for event in result.trace_events if event.step == "EVALUATE"
+            ]
+            self.assertEqual(len(evaluate_events), 2)
+            self.assertEqual(evaluate_events[1].status, "ok")
+            self.assertTrue(evaluate_events[1].attributes["stop_condition_met"])
+            self.assertEqual(
+                evaluate_events[1].attributes["statuses"],
+                {"hyp-1": "supported", "hyp-2": "refuted", "hyp-no": "refuted"},
+            )
+            self.assertEqual(result.stopped_reason, "hypotheses_separated")
+            self.assertEqual(client.calls, 8)
+
+    def test_prompt_context_is_compact_and_omits_heavy_fields(self):
+        responses = [
+            triage(),
+            hypotheses(),
+            plan(),
+            evaluate_separated(),
+            diagnose_inconclusive(),
+            skeptic(),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(responses)
+            agent = IncidentAgent(
+                settings=make_settings(tmp, max_rounds=1),
+                llm=client,
+                connector_registry=make_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(
+                {
+                    "incident_id": "INC-COMPACT-1",
+                    "services": ["orders"],
+                    "symptom": "orders load failed",
+                    "window": {
+                        "start": "2026-01-01T00:00:00Z",
+                        "end": "2026-01-01T00:10:00Z",
+                    },
+                    "metadata": {
+                        "signal": {
+                            "id": "sig-1",
+                            "name": "pipeline.job_failure",
+                            "timestamp": "2026-01-01T00:05:00Z",
+                            "labels": {"run_id": "ing-1"},
+                            "attributes": {
+                                "severity": "critical",
+                                "message": "job failed",
+                                "baseline": {"baseline_weeks": 99, "values": [1, 2, 3]},
+                            },
+                        }
+                    },
+                }
+            )
+            self.assertEqual(result.stopped_reason, "hypotheses_separated")
+            triage_prompt = client.message_log[0][-1]["content"]
+            hypothesise_prompt = client.message_log[1][-1]["content"]
+            evaluate_prompt = client.message_log[3][-1]["content"]
+            for prompt in (triage_prompt, hypothesise_prompt, evaluate_prompt):
+                self.assertNotIn("baseline_weeks", prompt)
+            self.assertIn("selected_playbooks", hypothesise_prompt)
+            self.assertIn("selected_playbooks", evaluate_prompt)
+            self.assertNotIn("schema_catalog", hypothesise_prompt)
+            self.assertNotIn("schema_catalog", evaluate_prompt)
+            self.assertNotIn("sql_select_contract", evaluate_prompt)
+            self.assertLess(len(hypothesise_prompt), 30000)
 
 
 if __name__ == "__main__":

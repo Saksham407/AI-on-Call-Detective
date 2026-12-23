@@ -1,3 +1,6 @@
+import re
+from datetime import datetime, timezone
+
 from connectors.base import Connector, ConnectorUnavailable
 from connectors.git_common import (
     changed_paths,
@@ -6,6 +9,17 @@ from connectors.git_common import (
     validate_commit,
     validate_git_path,
 )
+
+
+def _author_date_utc(diff_text):
+    match = re.search(r"AuthorDate:\s*(.+)", str(diff_text or ""))
+    if not match:
+        return None
+    try:
+        parsed = datetime.strptime(match.group(1).strip(), "%a %b %d %H:%M:%S %Y %z")
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 class GitDiffConnector(Connector):
@@ -87,6 +101,7 @@ class GitDiffConnector(Connector):
             "available": True,
             "repo": repo.name,
             "commit": commit,
+            "commit_date_utc": _author_date_utc(output),
             "paths": paths[:200],
             "diff": output,
             "truncated": truncated or len(paths) > 200,

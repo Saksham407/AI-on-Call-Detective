@@ -174,6 +174,40 @@ class VerifierTests(unittest.TestCase):
         self.assertFalse(timeline_fail.timing_ok)
         self.assertIn("after symptom", timeline_fail.timing_message)
 
+    def test_timing_compares_commit_offsets_in_utc(self):
+        output = make_output()
+        offset = "2026-01-01T05:30:00+05:30"
+        output = output.model_copy(
+            update={
+                "root_cause": output.root_cause.model_copy(
+                    update={"onset_at": offset}
+                ),
+                "causal_chain": [
+                    output.causal_chain[0].model_copy(update={"at": offset})
+                ],
+            }
+        )
+        incident = make_incident("2026-01-01T00:00:10Z")
+        report = verify_diagnosis_output(output, self.store, incident)
+        self.assertTrue(report.timing_ok)
+        self.assertIn("precedes", report.timing_message)
+        self.assertNotIn("after symptom", report.timing_message)
+
+        late_offset = "2026-01-01T05:30:11+05:30"
+        late = output.model_copy(
+            update={
+                "root_cause": output.root_cause.model_copy(
+                    update={"onset_at": late_offset}
+                ),
+                "causal_chain": [
+                    output.causal_chain[0].model_copy(update={"at": late_offset})
+                ],
+            }
+        )
+        late_report = verify_diagnosis_output(late, self.store, incident)
+        self.assertFalse(late_report.timing_ok)
+        self.assertIn("after symptom", late_report.timing_message)
+
     def test_accepts_quotes_from_evidence_arguments_and_metadata(self):
         run_id = "ing-20261223T035409Z-bcd5ae4e"
         self.store["ev:run:args"] = {
