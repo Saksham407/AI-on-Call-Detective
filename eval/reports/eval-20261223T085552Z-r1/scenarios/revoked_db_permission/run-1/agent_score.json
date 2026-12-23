@@ -1,0 +1,55 @@
+{
+  "actual_failure_domain": "auth_permissions_connectivity",
+  "actual_severity": "critical",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 18,
+  "citation_validity": 1.0,
+  "claim_count": 8,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "4 independent source type(s) cited: config, logs, permissions, run_history (evidence: ev:config:aefa6e847c1313d5, ev:permissions:95a64aba71885aef, ev:run_history:4991df00d31334be, ev:logs:eafcf331039c2955, ev:config:cdebcea5aaa6d9ba).",
+      "Evidence gap: Cause time 2026-12-23T09:03:13.824000+00:00 is after symptom time 2026-12-23T09:03:11.396636+00:00.",
+      "Direct confirming query evidence is present (ev:config:aefa6e847c1313d5, ev:permissions:95a64aba71885aef, ev:run_history:4991df00d31334be, ev:logs:eafcf331039c2955, ev:config:cdebcea5aaa6d9ba).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:config:aefa6e847c1313d5, ev:config:cdebcea5aaa6d9ba, ev:logs:eafcf331039c2955, ev:permissions:95a64aba71885aef).",
+      "Unresolved root-cause contradictions: 1: Cause time 2026-12-23T09:03:13.824000+00:00 is after symptom time 2026-12-23T09:03:11.396636+00:00..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\revoked_db_permission\\run-1\\agent_diagnosis.json",
+  "duration_ms": 112397.681,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.8333,
+  "root_cause_text": "The ingestion job failed because database role ingestion_app lacks required privileges, including INSERT on raw.shipments, causing permission denied for table shipments. Other tables also show missing REFERENCES/TRIGGER privileges. | ingestion pipeline / database role ingestion_app | Insufficient database privileges for ingestion_app prevent the ingestion job from writing to raw.shipments. | Ingestion run ing-20261223T090309Z-c7b8c5dd attempted to access raw.shipments without INSERT privilege.",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 113.845,
+  "tokens": 57200,
+  "tool_calls": 16,
+  "trace_path": "scenarios\\revoked_db_permission\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 18
+}

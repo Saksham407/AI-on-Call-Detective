@@ -15,19 +15,26 @@ from agent.state_machine import IncidentAgent
 
 
 class FakeClient:
-    def __init__(self, responses):
+    def __init__(self, responses, total_tokens=10):
         self.responses = list(responses)
         self.calls = 0
         self.message_log = []
+        self.kwargs_log = []
+        self.total_tokens = total_tokens
 
     def chat(self, messages, **kwargs):
         self.calls += 1
         self.message_log.append(messages)
+        self.kwargs_log.append(dict(kwargs))
         item = self.responses.pop(0)
         content = item if isinstance(item, str) else json.dumps(item)
         return LLMResponse(
             content=content,
-            usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10),
+            usage=TokenUsage(
+                prompt_tokens=self.total_tokens // 2,
+                completion_tokens=self.total_tokens - self.total_tokens // 2,
+                total_tokens=self.total_tokens,
+            ),
             latency_ms=1.0,
             model="fake-model",
             raw={},
@@ -333,21 +340,22 @@ class WallClockAndLoopBackTests(unittest.TestCase):
         default = AgentSettings()
         self.assertEqual(default.max_wall_clock_seconds, 900)
         self.assertEqual(default.max_wall_clock_seconds, 15 * 60)
-        self.assertLessEqual(default.token_budget, 70000)
+        self.assertEqual(default.token_budget, 120000)
+        self.assertGreaterEqual(
+            default.diagnosis_reserve_tokens, default.diagnosis_max_tokens
+        )
 
-    def test_evaluate_uses_reserve_so_rivals_are_evaluated_before_budget_stop(self):
+    def test_evaluate_cannot_consume_diagnosis_reserve(self):
         responses = [
             triage(),
             hypotheses(),
             plan(),
             evaluate_active(),
-            plan(),
-            evaluate_separated(),
             diagnose_inconclusive(),
             skeptic(),
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            client = FakeClient(responses)
+            client = FakeClient(responses, total_tokens=20000)
             agent = IncidentAgent(
                 settings=make_settings(tmp, max_rounds=3),
                 llm=client,
@@ -357,8 +365,8 @@ class WallClockAndLoopBackTests(unittest.TestCase):
             agent.settings = AgentSettings(
                 **{
                     **agent.settings.__dict__,
-                    "token_budget": 100000,
-                    "diagnosis_reserve_tokens": 99955,
+                    "token_budget": 120000,
+                    "diagnosis_reserve_tokens": 40000,
                 }
             )
             result = agent.run(
@@ -375,15 +383,31 @@ class WallClockAndLoopBackTests(unittest.TestCase):
             evaluate_events = [
                 event for event in result.trace_events if event.step == "EVALUATE"
             ]
-            self.assertEqual(len(evaluate_events), 2)
-            self.assertEqual(evaluate_events[1].status, "ok")
-            self.assertTrue(evaluate_events[1].attributes["stop_condition_met"])
-            self.assertEqual(
-                evaluate_events[1].attributes["statuses"],
-                {"hyp-1": "supported", "hyp-2": "refuted", "hyp-no": "refuted"},
+            self.assertEqual(len(evaluate_events), 1)
+            self.assertEqual(evaluate_events[0].status, "ok")
+            self.assertEqual(result.stopped_reason, "token_budget_reserved")
+            gather_steps = ("TRIAGE", "HYPOTHESISE", "PLAN_TESTS", "EVALUATE")
+            gather_tokens = sum(
+                result.tokens_by_step.get(step, 0) for step in gather_steps
             )
-            self.assertEqual(result.stopped_reason, "hypotheses_separated")
-            self.assertEqual(client.calls, 8)
+            self.assertEqual(gather_tokens, 80000)
+            self.assertLessEqual(
+                gather_tokens, 120000 - 40000
+            )
+            self.assertEqual(result.tokens_by_step.get("DIAGNOSE", 0), 20000)
+            self.assertIn(
+                ("DIAGNOSE", "ok"), [(e.step, e.status) for e in result.trace_events]
+            )
+            diagnosis_index = next(
+                index
+                for index, entry in enumerate(client.message_log)
+                if "Synthesize the final diagnosis" in entry[-1]["content"]
+            )
+            self.assertEqual(
+                client.kwargs_log[diagnosis_index]["max_tokens"],
+                AgentSettings().diagnosis_max_tokens,
+            )
+            self.assertEqual(result.diagnosis.verdict.value, "inconclusive")
 
     def test_prompt_context_is_compact_and_omits_heavy_fields(self):
         responses = [

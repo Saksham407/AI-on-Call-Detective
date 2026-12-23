@@ -1,0 +1,56 @@
+{
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_severity": "medium",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 10,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "6 independent source type(s) cited: git_diff, git_history, lineage, logs, run_history, sql_select (evidence: ev:sql_select:6621f2cb34027c24, ev:run_history:64714ccee38d53bd, ev:lineage:e70cad435863ef9e, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "Timing fit: cause onset 2026-12-23T09:06:11+00:00 precedes symptom time 2026-12-23T09:06:18.299175+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:6621f2cb34027c24, ev:run_history:64714ccee38d53bd).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:sql_select:6621f2cb34027c24, ev:git_diff:b4ba8e18b06c0be6, ev:git_history:0c7698d62381b79c).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_diagnosis.json",
+  "duration_ms": 104839.973,
+  "error": null,
+  "expected_failure_domain": "api_rate_limit_dependency",
+  "expected_root_cause": "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.4706,
+  "root_cause_text": "Carrier API returned HTTP 429 throttling responses during ingestion run ing-20261223T090611Z-79fba718, triggering retry backoff warnings. The retry policy absorbed the responses and the run ultimately succeeded; no failed checks or ERROR logs were recorded. | carrier_api | HTTP 429 rate limiting forced client retry backoff during ingestion; retries were absorbed and the run completed successfully. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 107.105,
+  "tokens": 60840,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

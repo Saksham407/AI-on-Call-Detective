@@ -1,0 +1,42 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: KeyError: 'service_tier'",
+      "source": "ops.pipeline_logs event ingestion_failed, run_id ing-20261223T091915Z-76196c96"
+    },
+    {
+      "quote": "\"error_type\": \"KeyError\"",
+      "source": "ops.pipeline_logs event ingestion_failed context, run_id ing-20261223T091915Z-76196c96"
+    },
+    {
+      "quote": "\"error\": \"'service_tier'\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"service_level\": \"standard\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "intentional fake raw logs written for masking tests",
+      "source": "ops.pipeline_logs event raw_logs_written, run_id ing-20261223T091915Z-76196c96"
+    }
+  ],
+  "failure_domain": "application_code",
+  "root_cause": {
+    "component": "ingestion (logistics-pipeline)",
+    "mechanism": "Python KeyError raised when accessing a required key 'service_tier' from each carrier shipment record after raw file write and before loading into the raw schema, aborting the run before transforms and summary population.",
+    "summary": "Ingestion job ing-20261223T091915Z-76196c96 failed during raw loading with KeyError: 'service_tier' because the ingestion code referenced a field name 'service_tier' that is not present in the carrier shipment records, which instead use 'service_level'.",
+    "trigger": "A carrier shipment payload was parsed that lacks the 'service_tier' key; the carrier_shipments_raw.jsonl records carry 'service_level' instead. The prior run ing-20261223T091853Z-1642c703 succeeded on the same dataset shape, indicating the failure is triggered when this code path/field access is reached in the failing run."
+  },
+  "severity": "critical",
+  "tokens": 8632,
+  "verdict": "confirmed"
+}

@@ -1,0 +1,46 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_shipment_reconciliation",
+      "source": "ops.pipeline_logs run_id=ing-20261223T090101Z-9eec72ef event=ingestion_failed"
+    },
+    {
+      "quote": "\"failed_count\": 1",
+      "source": "ops.pipeline_logs run_id=ing-20261223T090101Z-9eec72ef event=quality_metrics_recorded"
+    },
+    {
+      "quote": "\"summary_shipment_reconciliation\"",
+      "source": "ops.pipeline_logs run_id=ing-20261223T090101Z-9eec72ef context.failed_critical"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"error\": \"critical data quality failures: summary_shipment_reconciliation\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs run_id=ing-20261223T090037Z-4299ab63 event=quality_metrics_recorded"
+    },
+    {
+      "quote": "raw -> staging -> marts transforms completed",
+      "source": "ops.pipeline_logs run_id=ing-20261223T090101Z-9eec72ef event=transforms_completed"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "ingestion pipeline critical data quality check summary_shipment_reconciliation (ops.data_quality_metrics, marts.daily_delivery_summary)",
+    "mechanism": "After raw load and raw->staging->marts transforms completed (summary_rows 252), the quality_metrics_recorded step reported failed_count 1 with failed_critical [summary_shipment_reconciliation], and the pipeline aborted with RuntimeError; pipeline_status confirms checks.summary_populated=false and status=failed.",
+    "summary": "Ingestion run ing-20261223T090101Z-9eec72ef failed at the post-transform data quality gate because the critical check summary_shipment_reconciliation did not reconcile, causing the job to raise a RuntimeError and abort without populating the daily delivery summary.",
+    "trigger": "Reconciliation mismatch between the marts daily delivery summary and underlying shipment data on the 09:01:01Z run; the immediately preceding 09:00:37Z run passed with failed_count 0 and identical data volumes, indicating a data content/quality defect rather than infrastructure or connectivity failure."
+  },
+  "severity": "critical",
+  "tokens": 10012,
+  "verdict": "confirmed"
+}

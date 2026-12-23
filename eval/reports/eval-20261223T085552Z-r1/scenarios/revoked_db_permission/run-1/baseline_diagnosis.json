@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: InsufficientPrivilege: permission denied for table shipments",
+      "source": "ops.pipeline_logs event=ingestion_failed run_id=ing-20261223T090309Z-c7b8c5dd"
+    },
+    {
+      "quote": "\"error_type\": \"InsufficientPrivilege\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"error\": \"permission denied for table shipments\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "ingestion job ing-20261223T090309Z-c7b8c5dd finished with status failed.",
+      "source": "signal sig:monitor:bd363782f5daa219"
+    }
+  ],
+  "failure_domain": "auth_permissions_connectivity",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion service (postgres raw schema load / shipments table)",
+    "mechanism": "The ingestion job could not access the shipments table due to missing database privileges (InsufficientPrivilege), aborting the run before transforms completed and before the marts summary was populated.",
+    "summary": "The ingestion run failed with an InsufficientPrivilege error: permission denied for table shipments, preventing the raw load step from completing and leaving summary_populated false.",
+    "trigger": "Run ing-20261223T090309Z-c7b8c5dd attempted to load masked records into the raw schema and was denied access to the shipments table."
+  },
+  "severity": "critical",
+  "tokens": 8437,
+  "verdict": "confirmed"
+}

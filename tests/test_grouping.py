@@ -373,7 +373,13 @@ class AgentSignalGroupingTests(unittest.TestCase):
                 }
             )
             self.assertIsNotNone(result.diagnosis)
-            self.assertEqual(result.diagnosis.verdict.value, "inconclusive")
+            self.assertEqual(result.diagnosis.verdict.value, "confirmed")
+            self.assertEqual(
+                result.diagnosis.metadata.incident_status.value, "real_incident"
+            )
+            self.assertEqual(
+                result.diagnosis.metadata.root_cause_certainty.value, "unknown"
+            )
             self.assertEqual(result.diagnosis.confidence.level.value, "low")
             self.assertTrue(
                 any(

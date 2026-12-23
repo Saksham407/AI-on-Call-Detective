@@ -672,7 +672,14 @@ class FalseAlarmGuardTests(unittest.TestCase):
                 calendar_explains=True,
                 latest_ingestion_status="failed",
             )
-            self.assertEqual(failed_run.diagnosis.verdict, Verdict.inconclusive)
+            self.assertEqual(failed_run.diagnosis.verdict, Verdict.confirmed)
+            self.assertNotEqual(failed_run.diagnosis.verdict, Verdict.false_alarm)
+            self.assertEqual(
+                failed_run.diagnosis.metadata.incident_status.value, "real_incident"
+            )
+            self.assertEqual(
+                failed_run.diagnosis.metadata.root_cause_certainty.value, "unknown"
+            )
             self.assertFalse(
                 failed_run.diagnosis.metadata.false_alarm_assessment["runs_healthy"]
             )
@@ -684,6 +691,10 @@ class FalseAlarmGuardTests(unittest.TestCase):
                 quality_passed=False,
             )
             self.assertEqual(failed_check.diagnosis.verdict, Verdict.inconclusive)
+            self.assertNotEqual(failed_check.diagnosis.verdict, Verdict.false_alarm)
+            self.assertEqual(
+                failed_check.diagnosis.metadata.incident_status.value, "unsure"
+            )
             self.assertFalse(
                 failed_check.diagnosis.metadata.false_alarm_assessment["checks_healthy"]
             )

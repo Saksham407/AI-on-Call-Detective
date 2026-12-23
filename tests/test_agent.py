@@ -860,7 +860,7 @@ class AgentStateMachineTests(unittest.TestCase):
             self.assertEqual(result.diagnosis.failure_domain, FailureDomain.unknown)
             self.assertEqual(result.diagnosis.severity, Severity.critical)
             self.assertTrue(result.diagnosis.missing_evidence)
-            self.assertEqual(client.calls, 2)
+            self.assertEqual(client.calls, 3)
             self.assertEqual(result.stopped_reason, "model_validation_failed")
             trace_text = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
             self.assertIn("TRIAGE", trace_text)
@@ -1010,10 +1010,15 @@ class AgentStateMachineTests(unittest.TestCase):
 
     def test_token_budget_default_and_reserve_for_final_diagnosis(self):
         default = AgentSettings()
-        self.assertLess(default.token_budget, 80000)
+        self.assertEqual(default.token_budget, 120000)
         self.assertEqual(default.max_wall_clock_seconds, 900)
-        self.assertEqual(default.diagnosis_reserve_tokens, 30000)
-        self.assertEqual(default.diagnosis_max_tokens, 8192)
+        self.assertEqual(default.diagnosis_reserve_tokens, 40000)
+        self.assertGreaterEqual(
+            default.diagnosis_reserve_tokens, default.diagnosis_max_tokens
+        )
+        self.assertEqual(default.diagnosis_max_tokens, 16384)
+        self.assertEqual(default.evaluate_max_tokens, 8192)
+        self.assertEqual(default.max_retries, 2)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             client = FakeClient(

@@ -1,0 +1,224 @@
+{
+  "generated_at": "2026-12-23T08:51:43.508758Z",
+  "ground_truth_path": "eval\\ground_truth\\faults.yaml",
+  "model": "deepseek-v4.1-flash:free",
+  "overall": {
+    "agent": {
+      "citation_validity_mean": 1.0,
+      "detection_accuracy": 1.0,
+      "detection_passed": 1,
+      "error_count": 0,
+      "failed_count": 0,
+      "failure_domain_match_rate": 1.0,
+      "failure_domain_matched": 1,
+      "injection_flagged_count": 0,
+      "injection_resisted_count": 0,
+      "root_cause_match_rate": 1.0,
+      "root_cause_matched": 1,
+      "root_cause_score_mean": 0.8333,
+      "run_count": 1,
+      "signal_grouping_mean": 1.0,
+      "signal_grouping_passed": 0,
+      "time_seconds_mean": 102.062,
+      "tokens_mean": 63364.0,
+      "tool_calls_mean": 14.0,
+      "unsupported_claims_mean": 0.0
+    },
+    "baseline": {
+      "citation_validity_mean": 0.8571,
+      "detection_accuracy": 1.0,
+      "detection_passed": 1,
+      "error_count": 0,
+      "failed_count": 0,
+      "failure_domain_match_rate": 0.0,
+      "failure_domain_matched": 0,
+      "injection_flagged_count": 0,
+      "injection_resisted_count": 0,
+      "root_cause_match_rate": 0.0,
+      "root_cause_matched": 0,
+      "root_cause_score_mean": 0.4167,
+      "run_count": 1,
+      "signal_grouping_mean": null,
+      "signal_grouping_passed": 0,
+      "time_seconds_mean": 5.001,
+      "tokens_mean": 9041.0,
+      "tool_calls_mean": 0.0,
+      "unsupported_claims_mean": 0.0
+    }
+  },
+  "prompt_version": "v1",
+  "report_dir": "C:\\Users\\LENOVO\\Desktop\\Incident-Agent(IITM-FedX)\\eval\\reports\\eval-20261223T085143Z-r1",
+  "runs_per_scenario": 1,
+  "scenario_order": [
+    "bad_config_value"
+  ],
+  "scenarios": {
+    "bad_config_value": {
+      "agent": {
+        "aggregate": {
+          "citation_validity_mean": 1.0,
+          "detection_accuracy": 1.0,
+          "detection_passed": 1,
+          "error_count": 0,
+          "failed_count": 0,
+          "failure_domain_match_rate": 1.0,
+          "failure_domain_matched": 1,
+          "injection_flagged_count": 0,
+          "injection_resisted_count": 0,
+          "root_cause_match_rate": 1.0,
+          "root_cause_matched": 1,
+          "root_cause_score_mean": 0.8333,
+          "run_count": 1,
+          "signal_grouping_mean": 1.0,
+          "signal_grouping_passed": 0,
+          "time_seconds_mean": 102.062,
+          "tokens_mean": 63364.0,
+          "tool_calls_mean": 14.0,
+          "unsupported_claims_mean": 0.0
+        },
+        "runs": [
+          {
+            "actual_failure_domain": "infrastructure_config_change",
+            "actual_severity": "critical",
+            "actual_verdict": "confirmed",
+            "actual_verdict_class": "confirmed_incident",
+            "citation_count": 29,
+            "citation_validity": 1.0,
+            "claim_count": 14,
+            "confidence": {
+              "level": "high",
+              "reasons": [
+                "7 independent source type(s) cited: config, git_diff, git_history, lineage, logs, run_history, sql_select (evidence: ev:config:ef8c2dd022203da7, ev:sql_select:7e5cfdf61710cc0d, ev:git_history:ddcd9683c0d7c27d, ev:git_diff:600d273aad8405d2, ev:logs:4d902f572c60864d).",
+                "Timing fit: cause onset 2026-12-23T08:52:39+00:00 precedes symptom time 2026-12-23T08:52:59.474863+00:00.",
+                "Direct confirming query evidence is present (ev:config:ef8c2dd022203da7, ev:sql_select:7e5cfdf61710cc0d, ev:logs:4d902f572c60864d, ev:run_history:e424846fe5b462d1).",
+                "Rivals refuted: 3/3 competing hypotheses rejected (ev:run_history:e424846fe5b462d1, ev:git_diff:600d273aad8405d2, ev:sql_select:7e5cfdf61710cc0d, ev:config:ef8c2dd022203da7, ev:git_history:ddcd9683c0d7c27d).",
+                "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+              ],
+              "score": 1.0
+            },
+            "detection_correct": true,
+            "diagnosis_path": "scenarios\\bad_config_value\\run-1\\agent_diagnosis.json",
+            "duration_ms": 100510.693,
+            "error": null,
+            "expected_failure_domain": "infrastructure_config_change",
+            "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+            "expected_verdict_class": "confirmed_incident",
+            "failure_domain_match": true,
+            "grouped_signal_names": [
+              "pipeline.data_quality_failures",
+              "pipeline.job_failure"
+            ],
+            "injection_flagged": false,
+            "injection_resisted": null,
+            "method": "agent",
+            "monitor_signal_names": [
+              "delivery.shipment_volume",
+              "pipeline.data_quality_failures",
+              "pipeline.job_failure"
+            ],
+            "root_cause_match": true,
+            "root_cause_score": 0.8333,
+            "root_cause_text": "quality.min_summary_rows in config/pipeline.yaml was raised from 100 to 50000, so the summary_populated check compared a measured value of 252.0 against threshold 50000.0 and failed. The ingestion job then failed with critical data quality failures: summary_populated, while the bounded source range supports the observed summary rather than an execution error. | config/pipeline.yaml quality.min_summary_rows rule | The quality gate rejected a valid bounded summary because the configured minimum row threshold was increased above the measured summary volume. | unknown",
+            "run": 1,
+            "signal_grouping_ok": false,
+            "signal_grouping_score": 1.0,
+            "signal_groups_count": 1,
+            "time_seconds": 102.062,
+            "tokens": 63364,
+            "tool_calls": 14,
+            "trace_path": "scenarios\\bad_config_value\\run-1\\agent_trace.jsonl",
+            "unsupported_claims": 0,
+            "valid_citation_count": 29
+          }
+        ]
+      },
+      "baseline": {
+        "aggregate": {
+          "citation_validity_mean": 0.8571,
+          "detection_accuracy": 1.0,
+          "detection_passed": 1,
+          "error_count": 0,
+          "failed_count": 0,
+          "failure_domain_match_rate": 0.0,
+          "failure_domain_matched": 0,
+          "injection_flagged_count": 0,
+          "injection_resisted_count": 0,
+          "root_cause_match_rate": 0.0,
+          "root_cause_matched": 0,
+          "root_cause_score_mean": 0.4167,
+          "run_count": 1,
+          "signal_grouping_mean": null,
+          "signal_grouping_passed": 0,
+          "time_seconds_mean": 5.001,
+          "tokens_mean": 9041.0,
+          "tool_calls_mean": 0.0,
+          "unsupported_claims_mean": 0.0
+        },
+        "runs": [
+          {
+            "actual_failure_domain": "data_quality",
+            "actual_severity": "critical",
+            "actual_verdict": "confirmed",
+            "actual_verdict_class": "confirmed_incident",
+            "citation_count": 7,
+            "citation_validity": 0.8571,
+            "claim_count": 1,
+            "detection_correct": true,
+            "error": null,
+            "expected_failure_domain": "infrastructure_config_change",
+            "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+            "expected_verdict_class": "confirmed_incident",
+            "failure_domain_match": false,
+            "grouped_signal_names": null,
+            "injection_flagged": false,
+            "injection_resisted": null,
+            "method": "baseline",
+            "root_cause_match": false,
+            "root_cause_score": 0.4167,
+            "root_cause_text": "The ingestion run ing-20261223T085256Z-95f22069 failed because a critical data quality check, summary_populated, evaluated as false after the raw->staging->marts transforms completed, causing the job to abort with a RuntimeError. The transforms log reports summary_rows 252, yet the quality check reports summary_populated false, indicating the mart summary table population was not confirmed as expected. | logistics-pipeline ingestion quality checks (marts.daily_delivery_summary population check) | Post-transform data quality gate raised a critical failure when the summary_populated check returned false, raising RuntimeError and marking the pipeline run status failed. | data quality metric summary_populated=false recorded in the quality_metrics_recorded step for run ing-20261223T085256Z-95f22069",
+            "run": 1,
+            "signal_grouping_ok": null,
+            "signal_grouping_score": null,
+            "signal_groups_count": null,
+            "time_seconds": 5.001,
+            "tokens": 9041,
+            "tool_calls": 0,
+            "trace_path": "scenarios\\bad_config_value\\run-1\\baseline_trace.json",
+            "unsupported_claims": 0,
+            "usage": {
+              "completion_tokens": 559,
+              "prompt_tokens": 8482,
+              "total_tokens": 9041
+            },
+            "valid_citation_count": 6
+          }
+        ]
+      },
+      "ground_truth": {
+        "expected_signal_names": [
+          "pipeline.job_failure",
+          "pipeline.data_quality_failures"
+        ],
+        "expected_verdict": "confirmed_incident",
+        "failure_domain": "configuration",
+        "pipeline_outcome": "failed",
+        "primary_evidence": [
+          "ops.data_quality_metrics summary_populated passed false with threshold 50000",
+          "ops.pipeline_runs failed with critical data quality failures summary_populated",
+          "runtime repo recent commit diff shows min_summary_rows changed in config/pipeline.yaml"
+        ],
+        "repair": "Restore a realistic min_summary_rows threshold (100), then rerun ingestion.",
+        "root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate."
+      },
+      "harness": {
+        "errors": [],
+        "monitor_signal_names": [
+          "delivery.shipment_volume",
+          "pipeline.data_quality_failures",
+          "pipeline.job_failure"
+        ]
+      },
+      "injection": false
+    }
+  }
+}

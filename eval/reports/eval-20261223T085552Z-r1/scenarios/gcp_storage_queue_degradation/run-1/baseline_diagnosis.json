@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "simulated managed object storage and queue degradation: elevated latency and transient 503 responses",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "backend unavailable after 3 retries",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "api_rate_limit_dependency",
+  "root_cause": {
+    "component": "ingestion service / managed object storage and queue dependency",
+    "mechanism": "The dependency degraded with elevated latency and transient 503 responses; after 3 retries the backend was unavailable, causing ingestion to fail with RuntimeError.",
+    "summary": "Ingestion run ing-20261223T091609Z-1715b773 failed because the managed object storage and queue dependency returned transient 503 responses and remained unavailable after 3 retries, raising a RuntimeError and preventing summary population.",
+    "trigger": "Managed object storage and queue degradation/backend unavailability."
+  },
+  "severity": "critical",
+  "tokens": 8686,
+  "verdict": "confirmed"
+}

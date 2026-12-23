@@ -1,0 +1,762 @@
+[
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "expected_status": "succeeded",
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "observed_status": "failed",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "message": "ingestion job ing-20261223T090101Z-9eec72ef finished with status failed.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:475ee9ef96cd8b69",
+    "incident_id": "mon-ing_20261223t090101z_9eec72ef-job_failure",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "job_failure",
+      "run_id": "ing-20261223T090101Z-9eec72ef",
+      "status": "failed"
+    },
+    "name": "pipeline.job_failure",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261223T090101Z-9eec72ef"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-23T09:01:03.955324Z",
+    "unit": "count",
+    "value": 1.0
+  },
+  {
+    "asset": "ops.data_quality_metrics",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "failed_metrics": [
+        "summary_shipment_reconciliation"
+      ],
+      "message": "1 data quality metrics failed for run ing-20261223T090101Z-9eec72ef: summary_shipment_reconciliation.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:4dac1d2a1c5b2c21",
+    "incident_id": "mon-ing_20261223t090101z_9eec72ef-data_quality_failures",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "data_quality_failures",
+      "run_id": "ing-20261223T090101Z-9eec72ef",
+      "status": "failed"
+    },
+    "name": "pipeline.data_quality_failures",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "ops.data_quality_metrics?run_id=ing-20261223T090101Z-9eec72ef&passed=false"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-23T09:01:03.955324Z",
+    "unit": "metrics",
+    "value": 1.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 1.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 0.06,
+        "values": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "weekday": "Sunday"
+      },
+      "deviation": {
+        "absolute_delta": -0.6667,
+        "direction": "lower_is_bad",
+        "threshold_abs": 0.3,
+        "threshold_z": 3.0,
+        "z_score": -11.1117
+      },
+      "message": "delivery.on_time_rate for NOVA_POST/express on 2026-12-20 (Sunday) was 0.3333, compared with same-weekday baseline median 1.0 (delta -0.6667, z -11.11).",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:093f82e5549f4232",
+    "incident_id": "mon-2026-12-20-nova_post-express-on_time_rate",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "on_time_rate",
+      "service_level": "express",
+      "summary_date": "2026-12-20",
+      "weekday": "Sunday"
+    },
+    "name": "delivery.on_time_rate",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-20&carrier=NOVA_POST&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-20T00:00:00Z",
+    "unit": "ratio",
+    "value": 0.3333
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 1.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 0.06,
+        "values": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "weekday": "Tuesday"
+      },
+      "deviation": {
+        "absolute_delta": -0.3548,
+        "direction": "lower_is_bad",
+        "threshold_abs": 0.3,
+        "threshold_z": 3.0,
+        "z_score": -5.9133
+      },
+      "message": "delivery.on_time_rate for NOVA_POST/freight on 2026-12-15 (Tuesday) was 0.6452, compared with same-weekday baseline median 1.0 (delta -0.3548, z -5.91).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:e4be0fd93b7300de",
+    "incident_id": "mon-2026-12-15-nova_post-freight-on_time_rate",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "on_time_rate",
+      "service_level": "freight",
+      "summary_date": "2026-12-15",
+      "weekday": "Tuesday"
+    },
+    "name": "delivery.on_time_rate",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-15&carrier=NOVA_POST&service_level=freight"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-15T00:00:00Z",
+    "unit": "ratio",
+    "value": 0.6452
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 1.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 0.06,
+        "values": [
+          0.8333,
+          1.0,
+          1.0
+        ],
+        "weekday": "Sunday"
+      },
+      "deviation": {
+        "absolute_delta": -0.3548,
+        "direction": "lower_is_bad",
+        "threshold_abs": 0.3,
+        "threshold_z": 3.0,
+        "z_score": -5.9133
+      },
+      "message": "delivery.on_time_rate for ORBIT_FREIGHT/standard on 2026-12-20 (Sunday) was 0.6452, compared with same-weekday baseline median 1.0 (delta -0.3548, z -5.91).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:f501430961b114ee",
+    "incident_id": "mon-2026-12-20-orbit_freight-standard-on_time_rate",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "ORBIT_FREIGHT",
+      "metric": "on_time_rate",
+      "service_level": "standard",
+      "summary_date": "2026-12-20",
+      "weekday": "Sunday"
+    },
+    "name": "delivery.on_time_rate",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-20&carrier=ORBIT_FREIGHT&service_level=standard"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-20T00:00:00Z",
+    "unit": "ratio",
+    "value": 0.6452
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.31,
+        "median": 19.12,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 1.5296,
+        "values": [
+          19.43,
+          18.31,
+          19.12
+        ],
+        "weekday": "Sunday"
+      },
+      "deviation": {
+        "absolute_delta": 9.46,
+        "direction": "higher_is_bad",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.0,
+        "z_score": 6.1846
+      },
+      "message": "delivery.avg_delivery_hours for NOVA_POST/express on 2026-12-20 (Sunday) was 28.58, compared with same-weekday baseline median 19.12 (delta 9.46, z 6.18).",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:bcfd8ff584202335",
+    "incident_id": "mon-2026-12-20-nova_post-express-avg_delivery_hours",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "avg_delivery_hours",
+      "service_level": "express",
+      "summary_date": "2026-12-20",
+      "weekday": "Sunday"
+    },
+    "name": "delivery.avg_delivery_hours",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-20&carrier=NOVA_POST&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-20T00:00:00Z",
+    "unit": "hours",
+    "value": 28.58
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 45.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 9.0,
+        "values": [
+          45.0,
+          41.0,
+          45.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -40.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.4444
+      },
+      "message": "delivery.shipment_volume for NOVA_POST/express on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 45.0 (delta -40.0, z -4.44).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:0026445dcdebf13f",
+    "incident_id": "mon-2026-12-18-nova_post-express-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "shipment_volume",
+      "service_level": "express",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=NOVA_POST&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 30.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 6.0,
+        "values": [
+          30.0,
+          30.0,
+          35.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -25.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.1667
+      },
+      "message": "delivery.shipment_volume for CREST_COURIER/freight on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 30.0 (delta -25.0, z -4.17).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:2ded862d32f3a4d7",
+    "incident_id": "mon-2026-12-18-crest_courier-freight-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "CREST_COURIER",
+      "metric": "shipment_volume",
+      "service_level": "freight",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=CREST_COURIER&service_level=freight"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 5.0,
+        "median": 81.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 16.2,
+        "values": [
+          87.0,
+          76.0,
+          81.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -71.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.3827
+      },
+      "message": "delivery.shipment_volume for CREST_COURIER/standard on 2026-12-18 (Friday) was 10.0, compared with same-weekday baseline median 81.0 (delta -71.0, z -4.38).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:385bc4a0e3258d3e",
+    "incident_id": "mon-2026-12-18-crest_courier-standard-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "CREST_COURIER",
+      "metric": "shipment_volume",
+      "service_level": "standard",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=CREST_COURIER&service_level=standard"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 10.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 30.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 6.0,
+        "values": [
+          30.0,
+          30.0,
+          35.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -25.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.1667
+      },
+      "message": "delivery.shipment_volume for ORBIT_FREIGHT/freight on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 30.0 (delta -25.0, z -4.17).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:3c9ccbacbac0d8fc",
+    "incident_id": "mon-2026-12-18-orbit_freight-freight-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "ORBIT_FREIGHT",
+      "metric": "shipment_volume",
+      "service_level": "freight",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=ORBIT_FREIGHT&service_level=freight"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 1.0,
+        "median": 75.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 15.0,
+        "values": [
+          65.0,
+          76.0,
+          75.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -65.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.3333
+      },
+      "message": "delivery.shipment_volume for ORBIT_FREIGHT/standard on 2026-12-18 (Friday) was 10.0, compared with same-weekday baseline median 75.0 (delta -65.0, z -4.33).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:5e8a46149d0964e8",
+    "incident_id": "mon-2026-12-18-orbit_freight-standard-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "ORBIT_FREIGHT",
+      "metric": "shipment_volume",
+      "service_level": "standard",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=ORBIT_FREIGHT&service_level=standard"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 10.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 2.0,
+        "median": 62.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 12.4,
+        "values": [
+          62.0,
+          60.0,
+          72.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -57.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.5968
+      },
+      "message": "delivery.shipment_volume for NOVA_POST/standard on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 62.0 (delta -57.0, z -4.6).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:bbb4375c6a04b319",
+    "incident_id": "mon-2026-12-18-nova_post-standard-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "shipment_volume",
+      "service_level": "standard",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=NOVA_POST&service_level=standard"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 5.0,
+        "median": 50.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 10.0,
+        "values": [
+          45.0,
+          55.0,
+          50.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -45.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.5
+      },
+      "message": "delivery.shipment_volume for CREST_COURIER/express on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 50.0 (delta -45.0, z -4.5).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:c02732fda5848314",
+    "incident_id": "mon-2026-12-18-crest_courier-express-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "CREST_COURIER",
+      "metric": "shipment_volume",
+      "service_level": "express",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=CREST_COURIER&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 45.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 9.0,
+        "values": [
+          45.0,
+          51.0,
+          45.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -40.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.4444
+      },
+      "message": "delivery.shipment_volume for ORBIT_FREIGHT/express on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 45.0 (delta -40.0, z -4.44).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:c3e07c018b563c20",
+    "incident_id": "mon-2026-12-18-orbit_freight-express-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "ORBIT_FREIGHT",
+      "metric": "shipment_volume",
+      "service_level": "express",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=ORBIT_FREIGHT&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 25.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 5.0,
+        "values": [
+          25.0,
+          30.0,
+          25.0
+        ],
+        "weekday": "Friday"
+      },
+      "deviation": {
+        "absolute_delta": -20.0,
+        "direction": "both",
+        "threshold_abs": 8.0,
+        "threshold_z": 3.5,
+        "z_score": -4.0
+      },
+      "message": "delivery.shipment_volume for NOVA_POST/freight on 2026-12-18 (Friday) was 5.0, compared with same-weekday baseline median 25.0 (delta -20.0, z -4.0).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:f1f21bc2352bb890",
+    "incident_id": "mon-2026-12-18-nova_post-freight-shipment_volume",
+    "ingested_at": "2026-12-23T09:01:03.994714Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "shipment_volume",
+      "service_level": "freight",
+      "summary_date": "2026-12-18",
+      "weekday": "Friday"
+    },
+    "name": "delivery.shipment_volume",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T09:01:03.994714Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=NOVA_POST&service_level=freight"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-18T00:00:00Z",
+    "unit": "count",
+    "value": 5.0
+  }
+]

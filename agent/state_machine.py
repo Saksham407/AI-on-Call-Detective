@@ -30,6 +30,12 @@ from agent.grouping import (
     signal_timestamp,
 )
 from agent.impact import assess_impact, compute_severity
+from agent.incident_status import (
+    classify_incident_status,
+    detect_failed_runs,
+    infer_failure_domain_from_text,
+    select_primary_detail,
+)
 from agent.llm import (
     LLMValidationError,
     OpenAICompatibleClient,
@@ -45,6 +51,7 @@ from agent.metric_signals import (
     assessment_summary,
     build_assessment,
     build_volume_counts_sql,
+    explanation_matches,
     extract_metric_targets,
     guard_false_alarm,
     query_dates_for_targets,
@@ -60,6 +67,7 @@ from agent.schemas import (
     AffectedAsset,
     AgentRunResult,
     AgentState,
+    CausalStep,
     Confidence,
     ConfidenceLevel,
     DiagnoseOutput,
@@ -73,12 +81,16 @@ from agent.schemas import (
     HypothesiseOutput,
     ImpactAssessment,
     IncidentContext,
+    IncidentStatus,
     MissingEvidence,
     PlanTestsOutput,
     RejectedHypothesis,
     RootCause,
+    RootCauseCertainty,
     Severity,
     SkepticOutput,
+    TimelineEntry,
+    TimelinePhase,
     TriageOutput,
     Verdict,
     TokenUsage,
@@ -264,6 +276,8 @@ class IncidentAgent:
         self.metric_targets = []
         self.volume_assessment = {}
         self.false_alarm_assessment = {}
+        self.incident_status = None
+        self.root_cause_certainty = None
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
         self._wall_started_monotonic = None
@@ -349,6 +363,22 @@ class IncidentAgent:
             return
         self.running_summary.append(cleaned[:180])
         self.running_summary = self.running_summary[-5:]
+
+    def _prompt_bootstrap_summary(self):
+        lines = []
+        for line in str(self.bootstrap_summary or "").splitlines():
+            lowered = line.strip().lower()
+            if lowered.startswith(
+                (
+                    "rule_trace:",
+                    "setting_history:",
+                    "database_role_config",
+                    "git_repo:",
+                )
+            ):
+                continue
+            lines.append(line)
+        return "\n".join(lines)[:2000]
 
     def _running_summary_text(self):
         return "\n".join(self.running_summary)[-600:]
@@ -2540,8 +2570,12 @@ class IncidentAgent:
         return None
 
     def _gather_budget_limit(self):
+        budget = max(0, int(self.settings.token_budget))
         reserve = max(0, int(self.settings.diagnosis_reserve_tokens))
-        return max(0, int(self.settings.token_budget) - reserve)
+        diagnosis_need = max(0, int(self.settings.diagnosis_max_tokens))
+        if budget >= diagnosis_need:
+            reserve = max(reserve, diagnosis_need)
+        return max(0, budget - reserve)
 
     def _call_model(
         self,
@@ -2552,24 +2586,14 @@ class IncidentAgent:
         extra_validator=None,
         is_diagnosis=False,
     ):
-        finalization_state = state in ("EVALUATE",)
-        if is_diagnosis or finalization_state:
+        messages = self.prompts.messages(prompt_name, **variables)
+        call_max_tokens = None
+        if is_diagnosis:
             if self.tokens_used >= self.settings.token_budget:
                 raise TokenBudgetExceeded(
                     f"token budget {self.settings.token_budget} exhausted"
                 )
-        else:
-            limit = self._gather_budget_limit()
-            if self.tokens_used >= limit:
-                raise TokenBudgetReserveReached(
-                    f"gathering stopped at {self.tokens_used} tokens to reserve "
-                    f"{self.settings.diagnosis_reserve_tokens} for final diagnosis"
-                )
-        messages = self.prompts.messages(prompt_name, **variables)
-        call_max_tokens = None
-        if is_diagnosis:
             remaining = int(self.settings.token_budget) - self.tokens_used
-
             prompt_estimate = estimate_tokens(
                 json.dumps(messages, sort_keys=True, default=str)
             )
@@ -2582,31 +2606,43 @@ class IncidentAgent:
                 int(self.settings.diagnosis_max_tokens),
                 max(256, remaining - prompt_estimate - 128),
             )
-        elif finalization_state:
-            remaining = int(self.settings.token_budget) - self.tokens_used
-            prompt_estimate = estimate_tokens(
-                json.dumps(messages, sort_keys=True, default=str)
-            )
-            if remaining - prompt_estimate < 256:
-                raise TokenBudgetExceeded(
-                    f"insufficient reserved budget for final evaluation "
-                    f"(remaining={remaining}, prompt_estimate={prompt_estimate})"
-                )
-            call_max_tokens = min(
-                int(self.settings.evaluate_max_tokens),
-                max(256, remaining - prompt_estimate - 128),
-            )
         else:
+            limit = self._gather_budget_limit()
+            if self.tokens_used >= limit:
+                raise TokenBudgetReserveReached(
+                    f"gathering stopped at {self.tokens_used} tokens to reserve "
+                    f"{self.settings.diagnosis_reserve_tokens} for final diagnosis"
+                )
+            remaining_gather = max(0, limit - self.tokens_used)
             state_caps = {
                 "TRIAGE": self.settings.triage_max_tokens,
                 "HYPOTHESISE": self.settings.hypothesise_max_tokens,
                 "PLAN_TESTS": self.settings.plan_max_tokens,
                 "EVALUATE": self.settings.evaluate_max_tokens,
             }
-            call_max_tokens = min(
-                int(self.settings.max_tokens),
-                int(state_caps.get(state, self.settings.max_tokens)),
+            if state == "EVALUATE":
+                state_cap = int(self.settings.evaluate_max_tokens)
+            else:
+                state_cap = min(
+                    int(self.settings.max_tokens),
+                    int(state_caps.get(state, self.settings.max_tokens)),
+                )
+            prompt_estimate = estimate_tokens(
+                json.dumps(messages, sort_keys=True, default=str)
             )
+            if prompt_estimate <= limit:
+                available_completion = limit - self.tokens_used - prompt_estimate - 64
+                if available_completion < 128:
+                    raise TokenBudgetReserveReached(
+                        f"gathering stopped at {self.tokens_used} tokens to reserve "
+                        f"{self.settings.diagnosis_reserve_tokens} for final diagnosis"
+                    )
+                call_max_tokens = min(state_cap, available_completion)
+            else:
+                call_max_tokens = min(
+                    state_cap,
+                    max(128, remaining_gather - 64),
+                )
         call_index = self.model_call_index
         self.model_call_index += 1
         try:
@@ -2823,11 +2859,484 @@ class IncidentAgent:
             stop_reason="wall_clock_limit",
         )
 
+    def _failed_run_details(self):
+        return detect_failed_runs(
+            self.evidence_store,
+            self.evidence_order,
+            incident=self.incident,
+            signal_records=self.signal_records,
+            flagged_ids=self.flagged_evidence_ids,
+        )
+
+    def _symptom_time_hint(self):
+        metadata = self.incident.metadata if self.incident else {}
+        if isinstance(metadata, dict):
+            for key in (
+                "signal_timestamp",
+                "symptom_timestamp",
+                "symptom_at",
+                "observed_at",
+                "timestamp",
+            ):
+                parsed = parse_timestamp(metadata.get(key))
+                if parsed is not None:
+                    return parsed
+            signal = metadata.get("signal")
+            if isinstance(signal, dict):
+                for key in ("timestamp", "ts", "time"):
+                    parsed = parse_timestamp(signal.get(key))
+                    if parsed is not None:
+                        return parsed
+        if self.incident is not None:
+            return parse_timestamp(self.incident.window_end)
+        return None
+
+    def _fallback_false_alarm_assessment(self):
+        assessment = dict(self.volume_assessment or {})
+        if not assessment.get("applicable"):
+            return assessment
+        explanation_ids = []
+        target = assessment.get("targets") or []
+        for evidence_id in self.evidence_order:
+            evidence = self.evidence_store.get(evidence_id) or {}
+            if explanation_matches(evidence, target):
+                explanation_ids.append(evidence_id)
+        return guard_false_alarm(
+            assessment,
+            list(self.evidence_order) or explanation_ids,
+            self.evidence_store,
+        )
+
+    def _attempted_sources(self):
+        sources = {
+            str(item.get("tool"))
+            for item in self.tool_call_history
+            if item.get("tool")
+        }
+        for evidence in self.evidence_store.values():
+            source = str(evidence.get("source") or "").strip()
+            if source:
+                sources.add(source)
+        return sorted(sources)
+
+    def _evidence_based_output(
+        self,
+        details=None,
+        reason="model diagnosis unavailable",
+        false_alarm_assessment=None,
+    ):
+        now = self._now()
+        details = list(details if details is not None else self._failed_run_details())
+        attempted_sources = self._attempted_sources()
+        related_hypotheses = [item.id for item in self.hypotheses]
+        rejected = []
+        for hypothesis in self.hypotheses:
+            if hypothesis.status in (HypothesisStatus.refuted, HypothesisStatus.rejected):
+                rejected.append(
+                    RejectedHypothesis(
+                        hypothesis_id=hypothesis.id,
+                        statement=hypothesis.statement,
+                        failure_domain=hypothesis.failure_domain,
+                        component=hypothesis.component,
+                        reason_rejected=hypothesis.rejection_reason
+                        or "refuted by evaluation",
+                        contradicting_evidence_ids=list(
+                            hypothesis.contradicting_evidence_ids
+                        ),
+                        score_at_rejection=hypothesis.score,
+                    )
+                )
+        if details:
+            primary = select_primary_detail(details)
+            evidence_ids = []
+            for item in [primary] + details:
+                evidence_id = item.get("evidence_id")
+                if (
+                    evidence_id
+                    and evidence_id in self.evidence_store
+                    and evidence_id not in evidence_ids
+                ):
+                    evidence_ids.append(evidence_id)
+            if not evidence_ids:
+                evidence_ids = list(self.evidence_order[:5])
+            if not evidence_ids:
+                return None
+            quote = str(primary.get("quote") or "").strip()
+            if not quote and evidence_ids:
+                fallback_evidence = self.evidence_store.get(evidence_ids[0]) or {}
+                quote = str(primary.get("text") or "failed")[:120]
+                if quote.lower() not in json.dumps(
+                    fallback_evidence.get("masked_content", fallback_evidence.get("content")),
+                    default=str,
+                ).lower():
+                    quote = str(primary.get("status") or "failed")
+            run_id = str(primary.get("run_id") or "").strip()
+            pipeline_name = str(
+                primary.get("pipeline_name") or self._failed_job_name() or "ingestion"
+            ).strip()
+            status = str(primary.get("status") or "failed").strip()
+            error_text = str(
+                primary.get("error_message")
+                or primary.get("message")
+                or primary.get("text")
+                or ""
+            ).strip()
+            if error_text and error_text.lower() not in {"failed", "error", status.lower()}:
+                summary = (
+                    f"Run {run_id + ' ' if run_id else ''}failed: {error_text}."
+                )
+            else:
+                summary = (
+                    f"Pipeline run {run_id + ' ' if run_id else ''}terminated with "
+                    f"status {status}."
+                )
+            onset = primary.get("onset") or next(
+                (item.get("onset") for item in details if item.get("onset")), None
+            )
+            onset = parse_timestamp(onset) if onset is not None else None
+            symptom_time = self._symptom_time_hint()
+            if onset is None:
+                onset = symptom_time or self.incident.window_start or now
+            elif symptom_time is not None and onset > symptom_time:
+                onset = symptom_time
+            domain_text = " ".join(
+                str(value or "")
+                for value in (
+                    error_text,
+                    primary.get("event"),
+                    primary.get("name"),
+                    self.incident.symptom if self.incident else "",
+                )
+            )
+            try:
+                failure_domain = FailureDomain(
+                    infer_failure_domain_from_text(domain_text)
+                )
+            except Exception:
+                failure_domain = FailureDomain.unknown
+            affected_asset = (
+                (self.incident.assets[0] if self.incident and self.incident.assets else "")
+                or "ops.pipeline_runs"
+            )
+            service = (
+                (self.incident.services[0] if self.incident and self.incident.services else "")
+                or pipeline_name
+                or "pipeline"
+            )
+            timeline = []
+            for item in details:
+                stamp = parse_timestamp(item.get("timestamp") or item.get("onset"))
+                if stamp is None:
+                    stamp = onset
+                if symptom_time is not None and stamp > symptom_time:
+                    stamp = symptom_time
+                item_quote = str(item.get("quote") or quote or "failed")
+                item_eid = item.get("evidence_id")
+                if not item_eid or item_eid not in self.evidence_store:
+                    item_eid = evidence_ids[0] if evidence_ids else None
+                timeline.append(
+                    TimelineEntry(
+                        timestamp=stamp,
+                        phase=(
+                            TimelinePhase.onset
+                            if item is primary
+                            else TimelinePhase.detection
+                        ),
+                        description=(
+                            f"{item.get('source') or 'evidence'} recorded: {item_quote}"
+                        )[:200],
+                        service=service,
+                        asset=affected_asset,
+                        evidence_ids=[item_eid] if item_eid else [],
+                        evidence_quote=item_quote,
+                    )
+                )
+            timeline.sort(key=lambda entry: entry.timestamp)
+            timeline = timeline[:6]
+            if not timeline:
+                timeline = [
+                    TimelineEntry(
+                        timestamp=onset,
+                        phase=TimelinePhase.onset,
+                        description=f"Pipeline run failed: {quote}",
+                        service=service,
+                        asset=affected_asset,
+                        evidence_ids=evidence_ids[:1],
+                        evidence_quote=quote,
+                    )
+                ]
+            primary_eids = [
+                eid
+                for eid in [primary.get("evidence_id")]
+                if eid and eid in self.evidence_store
+            ] or evidence_ids[:1]
+            root_cause = RootCause(
+                summary=summary,
+                component=pipeline_name,
+                mechanism=(error_text or f"run status {status}"),
+                trigger="unknown",
+                onset_at=onset,
+                evidence_ids=primary_eids,
+                evidence_quote=quote,
+            )
+            causal_chain = [
+                CausalStep(
+                    step=1,
+                    claim=summary,
+                    component=pipeline_name,
+                    mechanism=(error_text or f"run status {status}"),
+                    at=onset,
+                    evidence_ids=primary_eids,
+                    evidence_quote=quote,
+                )
+            ]
+            affected_assets = [
+                AffectedAsset(
+                    asset=affected_asset,
+                    service=service,
+                    impact=f"Pipeline run failed with status {status}: {quote}"[:240],
+                    first_seen=onset,
+                    evidence_ids=primary_eids,
+                    evidence_quote=quote,
+                )
+            ]
+            missing = [
+                MissingEvidence(
+                    description=(
+                        "Root cause of the failed run was not established from the "
+                        f"gathered evidence ({reason})."
+                    ),
+                    importance="high",
+                    would_change_verdict=True,
+                    attempted_sources=attempted_sources,
+                    related_hypothesis_ids=related_hypotheses,
+                    how_to_get=(
+                        "Inspect run_history and error logs for the failing stage, then "
+                        "check configuration and recent commits for that component and "
+                        "cite the exact exception or changed value."
+                    ),
+                )
+            ]
+            confidence = Confidence(
+                level=ConfidenceLevel.low,
+                score=0.25,
+                reasons=[
+                    (
+                        "Incident presence is confirmed by failed-run evidence "
+                        f"{', '.join(primary_eids)} (quote: {quote!r}); root-cause "
+                        f"certainty remains unknown ({reason})."
+                    )
+                ],
+            )
+            return DiagnoseOutput(
+                verdict=Verdict.confirmed,
+                failure_domain=failure_domain,
+                severity=self.incident.severity or Severity.high,
+                root_cause=root_cause,
+                causal_chain=causal_chain,
+                timeline=timeline,
+                affected_assets=affected_assets,
+                confidence=confidence,
+                rejected_hypotheses=rejected,
+                missing_evidence=missing,
+                incident_status=IncidentStatus.real_incident,
+                root_cause_certainty=RootCauseCertainty.unknown,
+                decision_summary=(
+                    f"Real incident confirmed: {summary} Root cause is not yet "
+                    "established from the gathered evidence."
+                ),
+            )
+        false_alarm_assessment = false_alarm_assessment or self._fallback_false_alarm_assessment()
+        if false_alarm_assessment.get("allowed"):
+            evidence_ids = []
+            for key in (
+                "volume_evidence_id",
+                "run_history_evidence_id",
+                "quality_checks_evidence_id",
+                "failed_checks_evidence_id",
+            ):
+                value = false_alarm_assessment.get(key)
+                if value and value in self.evidence_store and value not in evidence_ids:
+                    evidence_ids.append(value)
+            for value in false_alarm_assessment.get("explanation_evidence_ids") or []:
+                if value and value in self.evidence_store and value not in evidence_ids:
+                    evidence_ids.append(value)
+            if not evidence_ids:
+                evidence_ids = list(self.evidence_order[:5])
+            quote = ""
+            for evidence_id in evidence_ids:
+                evidence = self.evidence_store.get(evidence_id) or {}
+                content = evidence.get("masked_content", evidence.get("content"))
+                text = json.dumps(content, default=str, sort_keys=True)
+                for target in false_alarm_assessment.get("targets") or []:
+                    day = str(target.get("date") or "")
+                    if day and day in text:
+                        quote = day
+                        break
+                if quote:
+                    break
+            if not quote:
+                quote = "reconciles=true"
+            component = (
+                (self.incident.assets[0] if self.incident and self.incident.assets else "")
+                or "marts.daily_delivery_summary"
+            )
+            onset = (
+                self.incident.window_start
+                or parse_timestamp(self._symptom_time_hint())
+                or now
+            )
+            root_cause = RootCause(
+                summary=(
+                    "Observed volume change reconciles across source, staging, and "
+                    "mart layers; latest runs and quality checks are healthy and "
+                    "cited evidence explains the expected change."
+                ),
+                component=component,
+                mechanism="expected volume change explained by cited evidence",
+                trigger="expected volume change",
+                onset_at=onset,
+                evidence_ids=evidence_ids[:5],
+                evidence_quote=quote,
+            )
+            timeline = []
+            raw_timeline = self._timeline()
+            for item in raw_timeline[:5]:
+                stamp = parse_timestamp(item.get("timestamp"))
+                if stamp is None:
+                    continue
+                eids = [
+                    eid
+                    for eid in (item.get("evidence_ids") or [])
+                    if eid in self.evidence_store
+                ]
+                timeline.append(
+                    TimelineEntry(
+                        timestamp=stamp,
+                        phase=TimelinePhase.detection,
+                        description=str(item.get("description") or "event")[:200],
+                        evidence_ids=eids,
+                    )
+                )
+            timeline.sort(key=lambda entry: entry.timestamp)
+            return DiagnoseOutput(
+                verdict=Verdict.false_alarm,
+                failure_domain=FailureDomain.unknown,
+                severity=Severity.info,
+                root_cause=root_cause,
+                causal_chain=[],
+                timeline=timeline,
+                affected_assets=[],
+                confidence=Confidence(
+                    level=ConfidenceLevel.medium,
+                    score=0.65,
+                    reasons=[
+                        "False-alarm conditions are satisfied by reconciled layer counts, "
+                        "healthy runs and checks, and cited expected-change evidence "
+                        f"({', '.join(evidence_ids[:4])})."
+                    ],
+                ),
+                rejected_hypotheses=rejected,
+                missing_evidence=[],
+                incident_status=IncidentStatus.false_alarm,
+                root_cause_certainty=RootCauseCertainty.confirmed,
+                decision_summary=(
+                    "False alarm: the flagged volume change reconciles across layers "
+                    "and is explained by cited evidence."
+                ),
+            )
+        return None
+
     def _fail_safe_diagnosis(self, reason, failed_state=None, error=None, stop_reason=None):
         now = self._now()
         timeline = self._timeline()
         onset = timeline[0]["timestamp"] if timeline else now
         evidence_ids = list(self.evidence_order)
+        details = self._failed_run_details()
+        false_alarm_assessment = self._fallback_false_alarm_assessment()
+        self.false_alarm_assessment = false_alarm_assessment
+        deterministic_output = None
+        try:
+            deterministic_output = self._evidence_based_output(
+                details=details,
+                reason=reason,
+                false_alarm_assessment=false_alarm_assessment,
+            )
+        except Exception:
+            deterministic_output = None
+        if deterministic_output is not None:
+            actual_stop_reason = stop_reason or "fail_safe"
+            generator = (
+                self.last_actual_model
+                if self.last_actual_model
+                else (self.settings.model if self.model_call_index else "none")
+            )
+            try:
+                diagnosis = self._build_diagnosis(
+                    deterministic_output,
+                    self.last_actual_model or self.settings.model,
+                    0.0,
+                    self.model_call_index,
+                    llm_used=bool(self.model_call_index),
+                    stop_reason=actual_stop_reason,
+                    generator=generator,
+                )
+            except (ValueError, ValidationError):
+                diagnosis = None
+            if diagnosis is None:
+                deterministic_output = None
+            else:
+                self.incident_status = deterministic_output.incident_status
+                self.root_cause_certainty = deterministic_output.root_cause_certainty
+                error_payload = None
+                if error is not None:
+                    error_payload = {
+                        "type": type(error).__name__,
+                        "message": redact_text(str(error))[:500],
+                    }
+                self._emit(
+                    "DIAGNOSE",
+                    state="DIAGNOSE",
+                    status="fallback",
+                    decision_summary=(
+                        f"Evidence-based fallback diagnosis emitted: {deterministic_output.decision_summary}"
+                    ),
+                    evidence_ids=evidence_ids,
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    attributes={
+                        "failed_state": failed_state,
+                        "verdict": deterministic_output.verdict.value,
+                        "incident_status": deterministic_output.incident_status.value
+                        if deterministic_output.incident_status
+                        else None,
+                        "root_cause_certainty": deterministic_output.root_cause_certainty.value
+                        if deterministic_output.root_cause_certainty
+                        else None,
+                        "severity_tier": diagnosis.severity_tier,
+                        "stop_reason": actual_stop_reason,
+                        "evidence_based": True,
+                    },
+                    error=error_payload,
+                )
+                return AgentRunResult(
+                    trace_id=self.trace.trace_id,
+                    incident_id=self.incident.incident_id,
+                    diagnosis=diagnosis,
+                    hypotheses=self.hypotheses,
+                    evidence_ids=evidence_ids,
+                    trace_events=list(self.trace.events),
+                    trace_path=str(self.trace.path) if self.trace.path else None,
+                    model_responses_path=str(self.record_responses_path)
+                    if self.record_responses_path
+                    else None,
+                    tool_calls=self.tool_calls,
+                    tokens_used=self.tokens_used,
+                    tokens_by_step=self._tokens_by_step(),
+                    stopped_reason=actual_stop_reason,
+                    replay=self.replay,
+                )
         root_cause = RootCause(
             summary=f"Unable to produce a validated diagnosis: {reason}",
             component="unknown",
@@ -2892,6 +3401,8 @@ class IncidentAgent:
             severity_score=severity_decision["score"],
             severity_reasons=severity_decision["reasons"],
         )
+        self.incident_status = IncidentStatus.unsure
+        self.root_cause_certainty = RootCauseCertainty.unknown
         diagnosis = Diagnosis(
             incident_id=self.incident.incident_id,
             trace_id=self.trace.trace_id,
@@ -2903,6 +3414,8 @@ class IncidentAgent:
             failure_domain=FailureDomain.unknown,
             severity=impact.severity,
             severity_tier=impact.severity_tier,
+            incident_status=IncidentStatus.unsure,
+            root_cause_certainty=RootCauseCertainty.unknown,
             root_cause=root_cause,
             causal_chain=[],
             timeline=timeline,
@@ -2941,6 +3454,8 @@ class IncidentAgent:
                 rejected_write_attempts=list(self.rejected_write_attempts),
                 flagged_evidence_ids=sorted(self.flagged_evidence_ids),
                 false_alarm_assessment=dict(self.false_alarm_assessment or {}),
+                incident_status=IncidentStatus.unsure,
+                root_cause_certainty=RootCauseCertainty.unknown,
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -3302,19 +3817,73 @@ class IncidentAgent:
                     "how_to_get": "Collect direct evidence containing the root-cause value or quote, or re-run DIAGNOSE after resolving verification feedback.",
                 }
             )
-        if decision["inconclusive"] or output.verdict == Verdict.inconclusive:
+        failed_details = self._failed_run_details()
+        real_incident_evidence = bool(failed_details)
+        root_certainty = RootCauseCertainty.unknown
+        merge_decision = {
+            **decision,
+            "inconclusive": decision.get("inconclusive"),
+            "missing_reasons": list(decision.get("missing_reasons") or []),
+        }
+        if (
+            real_incident_evidence
+            and output.root_cause.evidence_ids
+            and output.affected_assets
+        ):
+            root_uncertain = bool(
+                decision["inconclusive"]
+                or output.verdict == Verdict.inconclusive
+                or decision["level"] == "low"
+                or output.failure_domain == FailureDomain.unknown
+            )
+            decision["inconclusive"] = False
+            final_verdict = (
+                output.verdict
+                if output.verdict in (Verdict.confirmed, Verdict.probable)
+                else Verdict.confirmed
+            )
+            incident_status = IncidentStatus.real_incident
+            if root_uncertain:
+                root_certainty = RootCauseCertainty.unknown
+                decision["reasons"].append(
+                    "Failed-run evidence confirms a real incident independently of "
+                    "root-cause certainty; root-cause certainty is tracked separately "
+                    "from incident presence."
+                )
+            else:
+                root_certainty = (
+                    RootCauseCertainty.confirmed
+                    if final_verdict == Verdict.confirmed
+                    else RootCauseCertainty.probable
+                )
+        elif decision["inconclusive"] or output.verdict == Verdict.inconclusive:
             final_verdict = Verdict.inconclusive
             report.open_contradictions = max(
                 report.open_contradictions, open_contradictions
             )
+            incident_status = IncidentStatus.unsure
         else:
             final_verdict = (
                 Verdict.false_alarm if force_false_alarm else output.verdict
             )
+            if final_verdict in (Verdict.false_alarm, Verdict.no_incident):
+                incident_status = IncidentStatus.false_alarm
+                root_certainty = RootCauseCertainty.confirmed
+            else:
+                incident_status = IncidentStatus.real_incident
+                root_certainty = (
+                    RootCauseCertainty.unknown
+                    if output.failure_domain == FailureDomain.unknown
+                    else (
+                        RootCauseCertainty.confirmed
+                        if final_verdict == Verdict.confirmed
+                        else RootCauseCertainty.probable
+                    )
+                )
         missing = self._merge_missing_evidence(
             output.missing_evidence,
             skeptic_output,
-            decision,
+            merge_decision,
             sorted(attempted_sources),
         )
         confidence = Confidence(
@@ -3322,11 +3891,17 @@ class IncidentAgent:
             score=float(decision["score"]),
             reasons=list(decision["reasons"]),
         )
+        self.incident_status = incident_status
+        self.root_cause_certainty = root_certainty
+        decision["incident_status"] = incident_status.value
+        decision["root_cause_certainty"] = root_certainty.value
         updated = output.model_copy(
             update={
                 "verdict": final_verdict,
                 "confidence": confidence,
                 "missing_evidence": missing,
+                "incident_status": incident_status,
+                "root_cause_certainty": root_certainty,
             }
         )
         return updated, decision
@@ -3630,12 +4205,12 @@ class IncidentAgent:
                 "proposed_diagnosis": output.model_dump(mode="json"),
                 "verification_report": report.to_dict(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=180, only_new=False, mark_sent=False
+                    max_chars=180, only_new=True, mark_sent=True
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "database_role_confirmation": self._database_role_digest(),
                 "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
+                "bootstrap_summary": self._prompt_bootstrap_summary(),
                 "rule_trace": self._rule_trace_digest(),
                 "setting_history": self._setting_history_digest(),
             }
@@ -3690,7 +4265,16 @@ class IncidentAgent:
         )
         return result.value
 
-    def _build_diagnosis(self, output, model_name, latency_ms, attempts):
+    def _build_diagnosis(
+        self,
+        output,
+        model_name,
+        latency_ms,
+        attempts,
+        llm_used=True,
+        stop_reason=None,
+        generator=None,
+    ):
         now = self._now()
         timeline = list(output.timeline)
         if timeline:
@@ -3748,6 +4332,9 @@ class IncidentAgent:
             failure_domain=output.failure_domain,
             severity=impact.severity,
             severity_tier=impact.severity_tier,
+            incident_status=output.incident_status or self.incident_status,
+            root_cause_certainty=output.root_cause_certainty
+            or self.root_cause_certainty,
             root_cause=root_cause,
             causal_chain=list(output.causal_chain),
             timeline=list(timeline),
@@ -3758,13 +4345,15 @@ class IncidentAgent:
             impact=impact,
             evidence=[self.evidence_store[item] for item in evidence_ids],
             metadata=DiagnosisMetadata(
-                generator=model_name or self.settings.model,
-                llm_used=True,
+                generator=generator or model_name or self.settings.model,
+                llm_used=bool(llm_used),
                 signal_count=len(evidence_ids),
                 duration_ms=round((now - self.started_at).total_seconds() * 1000.0, 3)
                 if self.started_at
                 else 0.0,
-                stop_reason=self.stopped_reason,
+                stop_reason=stop_reason
+                if stop_reason is not None
+                else self.stopped_reason,
                 tool_calls=self.tool_calls,
                 tokens_used=self.tokens_used,
                 model=model_name or self.settings.model,
@@ -3782,6 +4371,9 @@ class IncidentAgent:
                 rejected_write_attempts=list(self.rejected_write_attempts),
                 flagged_evidence_ids=sorted(self.flagged_evidence_ids),
                 false_alarm_assessment=dict(self.false_alarm_assessment or {}),
+                incident_status=output.incident_status or self.incident_status,
+                root_cause_certainty=output.root_cause_certainty
+                or self.root_cause_certainty,
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -3852,6 +4444,8 @@ class IncidentAgent:
         self.metric_targets = []
         self.volume_assessment = {}
         self.false_alarm_assessment = {}
+        self.incident_status = None
+        self.root_cause_certainty = None
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
         self._wall_started_monotonic = time.monotonic()
@@ -3975,7 +4569,7 @@ class IncidentAgent:
                 "playbooks": self.playbook_library.catalog(),
                 "signal_groups": self._signal_groups_digest(),
                 "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
+                "bootstrap_summary": self._prompt_bootstrap_summary(),
                 "rule_trace": self._rule_trace_digest(),
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
@@ -4035,7 +4629,7 @@ class IncidentAgent:
                 "playbooks": self._playbook_digest(detail="full"),
                 "signal_groups": self._signal_groups_digest(),
                 "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
+                "bootstrap_summary": self._prompt_bootstrap_summary(),
                 "rule_trace": self._rule_trace_digest(),
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
@@ -4114,7 +4708,7 @@ class IncidentAgent:
                 "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
+                "bootstrap_summary": self._prompt_bootstrap_summary(),
                 "rule_trace": self._rule_trace_digest(),
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
@@ -4332,7 +4926,7 @@ class IncidentAgent:
                 "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
+                "bootstrap_summary": self._prompt_bootstrap_summary(),
                 "rule_trace": self._rule_trace_digest(),
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
@@ -4478,12 +5072,12 @@ class IncidentAgent:
             "signal_groups": self._signal_groups_digest(),
             "hypotheses": self._hypotheses_digest(),
             "source_data_range": self.source_data_range,
-            "bootstrap_summary": self.bootstrap_summary,
+            "bootstrap_summary": self._prompt_bootstrap_summary(),
             "rule_trace": self._rule_trace_digest(),
             "setting_history": self._setting_history_digest(),
             "database_role_confirmation": self._database_role_digest(),
             "evidence": self._evidence_excerpts(
-                max_chars=200, only_new=False
+                max_chars=200, only_new=True, mark_sent=True
             ),
             "known_evidence_ids": self._known_evidence_ids(),
             "lineage": self._lineage_digest(),
@@ -4613,7 +5207,53 @@ class IncidentAgent:
         output = apply_verified_quotes(output, report)
         if any(claim.status == "unsupported" for claim in report.claims):
             output = prune_unsupported_claims(output, report)
-        if report.root_unsupported and output.verdict != Verdict.inconclusive:
+        failed_details = self._failed_run_details()
+        if failed_details:
+            needs_repair = bool(
+                output.verdict
+                in (Verdict.inconclusive, Verdict.no_incident, Verdict.false_alarm)
+                or report.root_unsupported
+                or not output.root_cause.evidence_ids
+                or not output.affected_assets
+            )
+            if needs_repair:
+                fallback = self._evidence_based_output(
+                    details=failed_details,
+                    reason=(
+                        "DIAGNOSE output did not establish a valid real-incident "
+                        "diagnosis from gathered evidence"
+                    ),
+                )
+                if fallback is not None:
+                    preserve_root = bool(
+                        output.verdict not in (Verdict.no_incident, Verdict.false_alarm)
+                        and not report.root_unsupported
+                        and output.root_cause.evidence_ids
+                    )
+                    if preserve_root:
+                        update = {
+                            "verdict": Verdict.confirmed,
+                            "incident_status": IncidentStatus.real_incident,
+                        }
+                        if not output.affected_assets:
+                            update["affected_assets"] = fallback.affected_assets
+                        if not output.causal_chain:
+                            update["causal_chain"] = fallback.causal_chain
+                        if not output.timeline:
+                            update["timeline"] = fallback.timeline
+                        if not output.missing_evidence:
+                            update["missing_evidence"] = fallback.missing_evidence
+                        if output.root_cause.onset_at is None:
+                            update["root_cause"] = output.root_cause.model_copy(
+                                update={"onset_at": fallback.root_cause.onset_at}
+                            )
+                        output = output.model_copy(update=update)
+                    else:
+                        output = fallback
+                    report = verify_diagnosis_output(
+                        output, self.evidence_store, incident=self.incident
+                    )
+        elif report.root_unsupported and output.verdict != Verdict.inconclusive:
             sanitized_root = RootCause(
                 summary="Root cause claim was not supported by verified evidence.",
                 component="unknown",

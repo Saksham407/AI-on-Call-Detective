@@ -1,0 +1,55 @@
+{
+  "actual_failure_domain": "application_code",
+  "actual_severity": "high",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 20,
+  "citation_validity": 1.0,
+  "claim_count": 13,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, logs, run_history, sql_select (evidence: ev:logs:9dbafb77c8af916b, ev:run_history:09c9df30370784e1, ev:git_diff:8a9d6bc5fb195f3d, ev:sql_select:20439675b781d02e, ev:config:aefa6e847c1313d5).",
+      "Evidence gap: Cause time 2026-12-23T09:19:17+00:00 is after symptom time 2026-12-23T09:19:15.978499+00:00.",
+      "Direct confirming query evidence is present (ev:logs:9dbafb77c8af916b, ev:run_history:09c9df30370784e1, ev:sql_select:20439675b781d02e).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 1: Cause time 2026-12-23T09:19:17+00:00 is after symptom time 2026-12-23T09:19:15.978499+00:00..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\ingestion_code_defect\\run-1\\agent_diagnosis.json",
+  "duration_ms": 154936.854,
+  "error": null,
+  "expected_failure_domain": "application_code",
+  "expected_root_cause": "The ingestion job mapping code referenced a nonexistent service_tier key instead of service_level, raising a KeyError while building shipment rows before raw load.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.4667,
+  "root_cause_text": "The ingestion service failed during run ing-20261223T091915Z-76196c96 because its code raised KeyError for the missing 'service_tier' key. The failure occurred immediately after a commit modifying ingestion/app/ingest.py, making that change the likely trigger. | ingestion/app/ingest.py | Unhandled missing dictionary key 'service_tier' in ingestion code path. | Commit 0010ef9b16ef50a0bd4433decdb199c363a85033 at 2026-12-23T09:19:00Z modifying ingestion/app/ingest.py.",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 156.172,
+  "tokens": 72865,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\ingestion_code_defect\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 20
+}

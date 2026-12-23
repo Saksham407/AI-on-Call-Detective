@@ -1,0 +1,56 @@
+{
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 36,
+  "citation_validity": 1.0,
+  "claim_count": 17,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "6 independent source type(s) cited: config, git_diff, git_history, logs, run_history, sql_select (evidence: ev:git_diff:cde8e5840555bdb5, ev:git_history:e8a97fd87176671a, ev:config:ef8c2dd022203da7, ev:sql_select:15531ac9d71a1625, ev:sql_select:6807bfb5338bbd3e).",
+      "Timing fit: cause onset 2026-12-23T09:09:10+00:00 precedes symptom time 2026-12-23T09:09:27.933796+00:00.",
+      "Direct confirming query evidence is present (ev:config:ef8c2dd022203da7, ev:sql_select:15531ac9d71a1625, ev:sql_select:6807bfb5338bbd3e, ev:sql_select:ffeed9bd710b3be1, ev:run_history:1955cf1d88f66139).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:sql_select:15531ac9d71a1625, ev:git_history:e8a97fd87176671a, ev:sql_select:ffeed9bd710b3be1, ev:sql_select:6807bfb5338bbd3e, ev:logs:0f8b32ba48524d40).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\bad_config_value\\run-1\\agent_diagnosis.json",
+  "duration_ms": 95506.25,
+  "error": null,
+  "expected_failure_domain": "infrastructure_config_change",
+  "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.8333,
+  "root_cause_text": "Commit 9b238f64ecc4174cd8f7b135ef740ceccacc89b8 in config/pipeline.yaml raised quality.min_summary_rows from 100 to 50000 immediately before run ing-20261223T090924Z-ac4b0280. The validator then compared summary_populated=252.0 against threshold=50000.0 and failed, causing the ingestion job failure. Source data covered 2026-11-23..2026-12-20 with 2111 rows, so the 252-row summary exceeded the prior 100-row minimum and was not a source shortfall. | config/pipeline.yaml quality.min_summary_rows | The quality.min_summary_rows threshold was raised 500x from 100 to 50000; the validator evaluated summary_populated=252.0 as below threshold=50000.0 and failed the run. | Commit 9b238f64ecc4174cd8f7b135ef740ceccacc89b8 at 2026-12-23T09:09:10Z changed quality.min_summary_rows from 100 to 50000.",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 96.918,
+  "tokens": 56001,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\bad_config_value\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 36
+}

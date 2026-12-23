@@ -1,0 +1,54 @@
+{
+  "actual_failure_domain": "data_pipeline",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 19,
+  "citation_validity": 1.0,
+  "claim_count": 11,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "6 independent source type(s) cited: git_diff, git_history, logs, run_history, schema, sql_select (evidence: ev:logs:e061dfdbb4644f5e, ev:run_history:3c152495c01dcd5e, ev:git_diff:df1e01ed1eba8fef, ev:sql_select:20439675b781d02e, ev:git_history:756772d8154e3d03).",
+      "Timing fit: cause onset 2026-12-23T09:25:48+00:00 precedes symptom time 2026-12-23T09:25:50.396757+00:00.",
+      "Direct confirming query evidence is present (ev:logs:e061dfdbb4644f5e, ev:run_history:3c152495c01dcd5e, ev:sql_select:20439675b781d02e).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\job_crash_mid_run\\run-1\\agent_diagnosis.json",
+  "duration_ms": 115516.428,
+  "error": null,
+  "expected_failure_domain": "data_pipeline",
+  "expected_root_cause": "The ingestion worker crashed mid-run after raw data was fetched, before transforms started, so the job terminated without loading or transforming data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.6923,
+  "root_cause_text": "The ingestion job run ing-20261223T092548Z-9481d01c crashed mid-run with 'simulated mid-run job crash: ingestion worker terminated before transforms' shortly after a HEAD commit that changed ingestion/app/ingest.py, so the run terminated before transforms and produced no data-quality metric rows. | ingestion/app/ingest.py (ingestion worker) | Worker process terminated mid-run before the transform stage executed, aborting the run before any data quality checks were recorded. | Commit 0f0ac3e at 2026-12-23T09:25:33Z modifying ingestion/app/ingest.py (exact diff content not available in excerpt).",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 116.682,
+  "tokens": 68563,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\job_crash_mid_run\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 19
+}

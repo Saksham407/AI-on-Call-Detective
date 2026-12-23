@@ -1,0 +1,34 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_populated",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"failed_count\": 1",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_rows\": 252",
+      "source": "ops.pipeline_logs"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion data quality gate for summary_populated (ops.data_quality_metrics / marts.daily_delivery_summary)",
+    "mechanism": "Post-transform quality metrics recorded one failed critical check, summary_populated, and the pipeline raised RuntimeError: critical data quality failures: summary_populated, causing the run status to be failed.",
+    "summary": "The ingestion run failed because the critical data quality check summary_populated evaluated to false after transforms completed.",
+    "trigger": "Run ing-20261223T090924Z-ac4b0280 completed transforms with summary_rows=252 but the summary_populated check was false."
+  },
+  "severity": "critical",
+  "tokens": 9681,
+  "verdict": "confirmed"
+}

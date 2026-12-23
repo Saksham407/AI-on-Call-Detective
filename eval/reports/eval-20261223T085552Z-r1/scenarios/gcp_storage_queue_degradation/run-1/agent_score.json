@@ -1,0 +1,55 @@
+{
+  "actual_failure_domain": "data_pipeline",
+  "actual_severity": "critical",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, logs, run_history, sql_select (evidence: ev:run_history:37dd8693d5ae71f0, ev:logs:5ae78cd483d6d25a, ev:sql_select:20439675b781d02e, ev:git_history:1d95291f1aa43c7b, ev:git_diff:718ffc798b6bb52d).",
+      "Evidence gap: Cause time 2026-12-23T09:16:11.614000+00:00 is after symptom time 2026-12-23T09:16:09.311352+00:00.",
+      "Direct confirming query evidence is present (ev:run_history:37dd8693d5ae71f0, ev:logs:5ae78cd483d6d25a, ev:sql_select:20439675b781d02e).",
+      "Rivals not fully refuted: 1/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 2: Cause time 2026-12-23T09:16:11.614000+00:00 is after symptom time 2026-12-23T09:16:09.311352+00:00.; hyp-1 has contradicting evidence ev:service_health:1d7cbcc28160d944.",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_diagnosis.json",
+  "duration_ms": 112508.744,
+  "error": null,
+  "expected_failure_domain": "gcp_service_config",
+  "expected_root_cause": "Simulated managed object storage and queue degradation caused elevated latency and transient 503 responses, so ingestion failed after retries before loading data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5,
+  "root_cause_text": "The ingestion run failed because the managed object storage and queue backend was unavailable after three retries. The explicit runtime error attributes the failure to backend degradation, not to an observed code path. | managed object storage and queue backend | backend unavailable after 3 retries | managed object storage and queue degradation",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 113.897,
+  "tokens": 69151,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

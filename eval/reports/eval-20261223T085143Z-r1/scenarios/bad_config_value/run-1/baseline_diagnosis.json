@@ -1,0 +1,42 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_populated",
+      "source": "ops.pipeline_logs ingestion_failed event, run_id ing-20261223T085256Z-95f22069"
+    },
+    {
+      "quote": "\"failed_critical\": [\"summary_populated\"]",
+      "source": "ops.pipeline_logs quality_metrics_recorded event, run_id ing-20261223T085256Z-95f22069"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"message\": \"critical data quality failures: summary_populated\"",
+      "source": "artifacts/pipeline_status.json ingestion_error"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "raw -> staging -> marts transforms completed",
+      "source": "ops.pipeline_logs transforms_completed event, run_id ing-20261223T085256Z-95f22069"
+    },
+    {
+      "quote": "\"summary_rows\": 252",
+      "source": "ops.pipeline_logs transforms_completed event, run_id ing-20261223T085256Z-95f22069"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion quality checks (marts.daily_delivery_summary population check)",
+    "mechanism": "Post-transform data quality gate raised a critical failure when the summary_populated check returned false, raising RuntimeError and marking the pipeline run status failed.",
+    "summary": "The ingestion run ing-20261223T085256Z-95f22069 failed because a critical data quality check, summary_populated, evaluated as false after the raw->staging->marts transforms completed, causing the job to abort with a RuntimeError. The transforms log reports summary_rows 252, yet the quality check reports summary_populated false, indicating the mart summary table population was not confirmed as expected.",
+    "trigger": "data quality metric summary_populated=false recorded in the quality_metrics_recorded step for run ing-20261223T085256Z-95f22069"
+  },
+  "severity": "critical",
+  "tokens": 9041,
+  "verdict": "confirmed"
+}

@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "UniqueViolation: duplicate key value violates unique constraint \"shipments_pkey\"\nDETAIL:  Key (shipment_id)=(shp-20261123-00001) already exists.",
+      "source": "ops.pipeline_logs / ingestion_failed event, run_id ing-20261223T091216Z-ee66396b, ts 2026-12-23T09:12:17.73082+00:00"
+    },
+    {
+      "quote": "\"shipment_id\": \"shp-20261123-00001\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl (duplicate record present twice)"
+    },
+    {
+      "quote": "\"error_type\": \"UniqueViolation\"",
+      "source": "artifacts/pipeline_status.json ingestion_error.type"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "ingestion job ing-20261223T091216Z-ee66396b finished with status failed.",
+      "source": "monitor signal pipeline.job_failure (sig:monitor:4f4722a93bbd0539)"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "ingestion / raw load stage (ops.pipeline_logs, shipments table)",
+    "mechanism": "Insert of duplicate primary key value without upsert/dedup handling; Raw shipment dataset contains repeated shipment_id values (shp-20261123-00001 appears twice in carrier_shipments_raw.jsonl).",
+    "summary": "The second ingestion run failed while loading raw shipments into Postgres because the source dataset contained a duplicate primary key. Two raw shipment records share shipment_id shp-20261123-00001, and the loader attempted to insert both without deduplication or upsert, triggering a UniqueViolation on shipments_pkey and aborting the pipeline before transforms completed.",
+    "trigger": "New ingestion run ing-20261223T091216Z-ee66396b fetched a carrier dataset (scans 10659, shipments 2113) that included a previously loaded or duplicated shipment_id, and the raw load step failed at 09:12:17.73082Z."
+  },
+  "severity": "critical",
+  "tokens": 8673,
+  "verdict": "confirmed"
+}

@@ -1,0 +1,54 @@
+{
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 18,
+  "citation_validity": 1.0,
+  "claim_count": 12,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "4 independent source type(s) cited: lineage, logs, run_history, service_health (evidence: ev:logs:b1aada1c9a08277e, ev:service_health:812e57dc82ae88ea, ev:run_history:78da525cd43c3b00, ev:lineage:e70cad435863ef9e).",
+      "Timing fit: cause onset 2026-12-23T09:23:01.638174+00:00 precedes symptom time 2026-12-23T09:23:01.638174+00:00.",
+      "Direct confirming query evidence is present (ev:logs:b1aada1c9a08277e, ev:service_health:812e57dc82ae88ea, ev:run_history:78da525cd43c3b00).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:service_health:812e57dc82ae88ea, ev:logs:b1aada1c9a08277e, ev:git_diff:2aa96baf8c247007).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\network_connectivity_failure\\run-1\\agent_diagnosis.json",
+  "duration_ms": 96889.472,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "Simulated network connectivity failure to the carrier API returned connection refused during the health check, so ingestion stopped before fetching data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.75,
+  "root_cause_text": "The external carrier-api dependency was unhealthy, so the ingestion job's carrier API health check failed and aborted run ing-20261223T092301Z-69b72219. The failure is not explained by a recent client/config change or a local network fault. | carrier-api external dependency | Ingestion calls the carrier API health endpoint before/while fetching data; carrier-api returned unhealthy, causing the health check to raise RuntimeError and the run to fail. | Carrier API outage or degradation around the ingestion run",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 98.296,
+  "tokens": 64670,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\network_connectivity_failure\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 18
+}

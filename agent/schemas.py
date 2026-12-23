@@ -55,6 +55,18 @@ class Verdict(str, Enum):
     inconclusive = "inconclusive"
 
 
+class IncidentStatus(str, Enum):
+    real_incident = "real_incident"
+    false_alarm = "false_alarm"
+    unsure = "unsure"
+
+
+class RootCauseCertainty(str, Enum):
+    confirmed = "confirmed"
+    probable = "probable"
+    unknown = "unknown"
+
+
 class FailureDomain(str, Enum):
     data_pipeline = "data_pipeline"
     schema_contract = "schema_contract"
@@ -741,6 +753,8 @@ class DiagnoseOutput(BaseModel):
     rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
     missing_evidence: list[MissingEvidence] = Field(default_factory=list)
     impact: ImpactAssessment | None = None
+    incident_status: IncidentStatus | None = None
+    root_cause_certainty: RootCauseCertainty | None = None
     decision_summary: str = ""
 
     @model_validator(mode="before")
@@ -994,6 +1008,8 @@ class DiagnosisMetadata(BaseModel):
     rejected_write_attempts: list[dict[str, Any]] = Field(default_factory=list)
     flagged_evidence_ids: list[str] = Field(default_factory=list)
     false_alarm_assessment: dict[str, Any] = Field(default_factory=dict)
+    incident_status: IncidentStatus | None = None
+    root_cause_certainty: RootCauseCertainty | None = None
 
 
 class Diagnosis(BaseModel):
@@ -1006,6 +1022,8 @@ class Diagnosis(BaseModel):
     failure_domain: FailureDomain
     severity: Severity
     severity_tier: str = "SEV4"
+    incident_status: IncidentStatus | None = None
+    root_cause_certainty: RootCauseCertainty | None = None
     root_cause: RootCause
     causal_chain: list[CausalStep] = Field(default_factory=list)
     timeline: list[TimelineEntry] = Field(default_factory=list)

@@ -6,19 +6,20 @@ from pathlib import Path
 DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
 DEFAULT_PROMPT_VERSION = "v1"
 DEFAULT_MAX_TOOL_CALLS = 25
-DEFAULT_TOKEN_BUDGET = 65000
-DEFAULT_DIAGNOSIS_RESERVE_TOKENS = 30000
+DEFAULT_TOKEN_BUDGET = 120000
+DEFAULT_DIAGNOSIS_RESERVE_TOKENS = 40000
 DEFAULT_MAX_WALL_CLOCK_SECONDS = 900
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_TRIAGE_MAX_TOKENS = 1536
 DEFAULT_HYPOTHESISE_MAX_TOKENS = 3072
 DEFAULT_PLAN_MAX_TOKENS = 3072
-DEFAULT_EVALUATE_MAX_TOKENS = 4096
-DEFAULT_DIAGNOSIS_MAX_TOKENS = 8192
+DEFAULT_EVALUATE_MAX_TOKENS = 8192
+DEFAULT_DIAGNOSIS_MAX_TOKENS = 16384
 DEFAULT_MAX_ROUNDS = 3
 DEFAULT_REASONING_EFFORT = "low"
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_SEED = 42
+DEFAULT_MAX_RETRIES = 2
 
 
 def _repo_root():
@@ -105,7 +106,7 @@ class AgentSettings:
     max_wall_clock_seconds: int = DEFAULT_MAX_WALL_CLOCK_SECONDS
     reasoning_effort: str | None = DEFAULT_REASONING_EFFORT
     request_timeout_seconds: float = 60.0
-    max_retries: int = 1
+    max_retries: int = DEFAULT_MAX_RETRIES
     workspace_root: Path = field(default_factory=_repo_root)
     platform_root: Path | None = None
     runtime_repo: Path | None = None
@@ -202,7 +203,7 @@ class AgentSettings:
             else _env_float("AGENT_REQUEST_TIMEOUT_SECONDS", 60.0),
             "max_retries": overrides.get("max_retries")
             if overrides.get("max_retries") is not None
-            else _env_int("AGENT_MAX_RETRIES", 1),
+            else _env_int("AGENT_MAX_RETRIES", DEFAULT_MAX_RETRIES),
             "workspace_root": workspace,
             "platform_root": Path(platform).resolve()
             if platform

@@ -1,0 +1,55 @@
+{
+  "actual_failure_domain": "schema_contract",
+  "actual_severity": "critical",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 17,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "7 independent source type(s) cited: config, git_diff, git_history, logs, run_history, schema, sql_select (evidence: ev:run_history:da621c59fb8e5243, ev:logs:12b28ba0ed991f63, ev:schema:2c09617a2486ba9d, ev:sql_select:20439675b781d02e, ev:sql_select:ffeed9bd710b3be1).",
+      "Evidence gap: Cause time 2026-12-23T08:57:05.437000+00:00 is after symptom time 2026-12-23T08:57:02.913709+00:00.",
+      "Direct confirming query evidence is present (ev:run_history:da621c59fb8e5243, ev:logs:12b28ba0ed991f63, ev:schema:2c09617a2486ba9d, ev:sql_select:20439675b781d02e, ev:config:aefa6e847c1313d5).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 1: Cause time 2026-12-23T08:57:05.437000+00:00 is after symptom time 2026-12-23T08:57:02.913709+00:00..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\upstream_field_renamed\\run-1\\agent_diagnosis.json",
+  "duration_ms": 162301.905,
+  "error": null,
+  "expected_failure_domain": "schema_contract",
+  "expected_root_cause": "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3478,
+  "root_cause_text": "The ingestion job failed because the insert into marts.daily_delivery_summary supplied a NULL service_level, violating the table's NOT NULL constraint. The provenance of the NULL value was not established from the available source or config evidence. | marts.daily_delivery_summary | INSERT into daily_delivery_summary produces NULL for service_level and is rejected by the NOT NULL constraint. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 163.774,
+  "tokens": 61430,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\upstream_field_renamed\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 17
+}
