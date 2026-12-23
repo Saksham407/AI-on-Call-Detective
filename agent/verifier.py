@@ -354,7 +354,7 @@ def _incident_symptom_time(incident, output):
 
 
 def evaluate_timing(output, incident):
-    if output.verdict == Verdict.no_incident:
+    if output.verdict in (Verdict.no_incident, Verdict.false_alarm):
         return True, "No incident: no causal timing assertion is required.", None, _incident_symptom_time(incident, output)
     symptom_time = _incident_symptom_time(incident, output)
     root_onset = parse_datetime_value(output.root_cause.onset_at) if output.root_cause.onset_at else None

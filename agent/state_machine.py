@@ -39,6 +39,16 @@ from agent.llm import (
     estimate_tokens,
 )
 from agent.lineage import extract_lineage_terms, walk_lineage
+from agent.metric_signals import (
+    CONFIG_NAME_HINTS,
+    QUALITY_CHECKS_SQL,
+    assessment_summary,
+    build_assessment,
+    build_volume_counts_sql,
+    extract_metric_targets,
+    guard_false_alarm,
+    query_dates_for_targets,
+)
 from agent.playbooks import (
     PlaybookLibrary,
     playbook_context,
@@ -250,6 +260,10 @@ class IncidentAgent:
         self.database_role_confirmation = None
         self.permission_role_checked = False
         self.signal_groups = []
+        self.signal_records = []
+        self.metric_targets = []
+        self.volume_assessment = {}
+        self.false_alarm_assessment = {}
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
         self._wall_started_monotonic = None
@@ -828,8 +842,10 @@ class IncidentAgent:
                     continue
                 seen.add(marker)
                 deduped.append(record)
+            self.signal_records = deduped
             self.signal_groups = group_signals(deduped)
         else:
+            self.signal_records = list(signal_records)
             self.signal_groups = group_evidence_records(self._evidence_list())
         if isinstance(metadata, dict) and isinstance(metadata.get("signal_groups"), list):
             known = {group.get("group_id") for group in self.signal_groups}
@@ -2388,6 +2404,135 @@ class IncidentAgent:
                 ordered.append(bootstrap_map[key])
         self.bootstrap_summary = "\n".join(ordered)[:1600]
 
+    def _bootstrap_metric_signal_evidence(self):
+        self.metric_targets = []
+        self.volume_assessment = {}
+        targets = extract_metric_targets(self.signal_records)
+        if not targets:
+            return
+        self.metric_targets = targets
+        flagged_dates, baseline_dates = query_dates_for_targets(targets)
+        query_dates = sorted(set(flagged_dates) | set(baseline_dates))
+        collected_ids = {}
+
+        def collect(purpose, tool_name, arguments):
+            if tool_name not in self.connector_registry:
+                return None
+            try:
+                evidence, latency_ms = self._call_tool(tool_name, arguments)
+            except ToolCallLimitExceeded:
+                raise
+            except Exception as exc:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary=f"Metric standard evidence failed: {purpose}",
+                    tool_call={
+                        "tool": tool_name,
+                        "arguments": arguments,
+                        "status": "error",
+                    },
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={
+                        "type": type(exc).__name__,
+                        "message": redact_text(str(exc))[:300],
+                    },
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": purpose,
+                        "metric_standard_evidence": True,
+                    },
+                )
+                return None
+            evidence_id = evidence.get("id")
+            collected_ids[purpose] = evidence_id
+            self.bootstrap_evidence_ids[purpose] = evidence_id
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="ok",
+                decision_summary=f"Bootstrap metric evidence: {purpose}",
+                tool_call={
+                    "tool": tool_name,
+                    "arguments": arguments,
+                    "status": "ok",
+                    "evidence_id": evidence_id,
+                    "latency_ms": latency_ms,
+                },
+                evidence_id=evidence_id,
+                evidence_ids=[evidence_id],
+                evidence=evidence,
+                tokens=TokenUsage(),
+                latency_ms=latency_ms,
+                model=None,
+                attributes={
+                    "bootstrap": True,
+                    "purpose": purpose,
+                    "metric_standard_evidence": True,
+                },
+            )
+            return evidence
+
+        volume_sql = build_volume_counts_sql(query_dates)
+        if volume_sql:
+            collect(
+                "metric_layer_counts",
+                "sql_select",
+                {"sql": volume_sql, "limit": 300},
+            )
+        collect(
+            "quality_checks",
+            "sql_select",
+            {"sql": QUALITY_CHECKS_SQL, "limit": 50},
+        )
+        if "config" in self.connector_registry:
+            listing = collect(
+                "metric_config_listing", "config", {"name": "."}
+            )
+            files = []
+            payload = self._evidence_content(listing.get("id")) if listing else None
+            if isinstance(payload, dict) and isinstance(payload.get("files"), list):
+                for item in payload["files"]:
+                    if isinstance(item, str):
+                        files.append(item)
+                    elif isinstance(item, dict) and item.get("name"):
+                        files.append(str(item["name"]))
+            candidates = []
+            for filename in files:
+                lowered = filename.lower()
+                if any(hint in lowered for hint in CONFIG_NAME_HINTS):
+                    if filename not in candidates:
+                        candidates.append(filename)
+            if candidates:
+                for filename in candidates[:3]:
+                    collect(
+                        f"metric_config:{filename}",
+                        "config",
+                        {"name": filename},
+                    )
+            elif not files:
+                collect(
+                    "metric_config_calendar",
+                    "config",
+                    {"name": "calendar.yaml"},
+                )
+        self.volume_assessment = build_assessment(
+            targets,
+            self.evidence_store,
+            collected_ids.get("metric_layer_counts"),
+            self.bootstrap_evidence_ids.get("run_history"),
+            self.bootstrap_evidence_ids.get("failed_checks"),
+            collected_ids.get("quality_checks"),
+        )
+        summary = assessment_summary(self.volume_assessment)
+        if summary:
+            self.bootstrap_summary = (
+                self.bootstrap_summary + "\n" + summary
+            )[:3200]
+
     def _emit(self, *args, **kwargs):
         return self.trace.emit(*args, **kwargs)
 
@@ -2795,6 +2940,7 @@ class IncidentAgent:
                 signal_groups=self._signal_groups_digest(),
                 rejected_write_attempts=list(self.rejected_write_attempts),
                 flagged_evidence_ids=sorted(self.flagged_evidence_ids),
+                false_alarm_assessment=dict(self.false_alarm_assessment or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -2913,6 +3059,9 @@ class IncidentAgent:
                 raise ValueError("confirmed/probable requires root_cause evidence ids")
             if not value.affected_assets:
                 raise ValueError("confirmed/probable requires affected assets")
+        if value.verdict == Verdict.false_alarm:
+            if not value.root_cause.evidence_ids:
+                raise ValueError("false_alarm requires root_cause evidence ids")
         if value.verdict == Verdict.inconclusive:
             if not value.missing_evidence:
                 raise ValueError("inconclusive requires missing_evidence")
@@ -3064,7 +3213,9 @@ class IncidentAgent:
             open_contradictions=open_contradictions,
             verified_claims=report.verified_claims,
             unverified_claims=report.unverified_claims,
-            no_incident=(output.verdict == Verdict.no_incident),
+            no_incident=(
+                output.verdict in (Verdict.no_incident, Verdict.false_alarm)
+            ),
             requested_inconclusive=requested_inconclusive,
             timing_note=timing_note,
             source_evidence_ids=source_evidence_ids,
@@ -3073,6 +3224,53 @@ class IncidentAgent:
             contradiction_notes=contradiction_notes,
         )
         decision = compute_confidence(features)
+        false_alarm_assessment = guard_false_alarm(
+            self.volume_assessment,
+            collect_cited_evidence(output),
+            self.evidence_store,
+        )
+        self.false_alarm_assessment = false_alarm_assessment
+        metric_benign_claim = (
+            output.verdict in (Verdict.false_alarm, Verdict.no_incident)
+            and bool(self.volume_assessment.get("applicable"))
+        )
+        force_false_alarm = False
+        if metric_benign_claim and not false_alarm_assessment.get("allowed"):
+            decision["inconclusive"] = True
+            decision["level"] = "low"
+            decision["score"] = min(0.3, decision["score"])
+            decision["force_reasons"].append("false_alarm_guard_failed")
+            blocked_reasons = false_alarm_assessment.get("reasons") or [
+                "false alarm guard conditions were not satisfied"
+            ]
+            for reason in blocked_reasons:
+                decision["missing_reasons"].append(
+                    {
+                        "description": f"False alarm not allowed: {reason}.",
+                        "importance": "high",
+                        "would_change_verdict": True,
+                        "attempted_sources": sorted(attempted_sources),
+                        "how_to_get": (
+                            "Verify like-for-like source, staging, and mart counts, "
+                            "healthy latest runs and quality checks, and cite config, "
+                            "calendar, planned-event, or recent-commit evidence that "
+                            "explains the expected volume change for the flagged date."
+                        ),
+                    }
+                )
+        elif output.verdict == Verdict.no_incident and metric_benign_claim:
+            force_false_alarm = True
+            decision["reasons"].append(
+                "False alarm guard passed: layer counts reconcile, latest runs and "
+                "quality checks are healthy, and cited evidence explains the expected "
+                "volume change; verdict set to false_alarm."
+            )
+        elif output.verdict == Verdict.false_alarm:
+            decision["reasons"].append(
+                "False alarm guard passed: layer counts reconcile, latest runs and "
+                "quality checks are healthy, and cited evidence explains the expected "
+                "volume change."
+            )
         if (
             output.verdict in (Verdict.confirmed, Verdict.probable)
             and not output.affected_assets
@@ -3110,7 +3308,9 @@ class IncidentAgent:
                 report.open_contradictions, open_contradictions
             )
         else:
-            final_verdict = output.verdict
+            final_verdict = (
+                Verdict.false_alarm if force_false_alarm else output.verdict
+            )
         missing = self._merge_missing_evidence(
             output.missing_evidence,
             skeptic_output,
@@ -3524,6 +3724,19 @@ class IncidentAgent:
             incident=self.incident,
             lineage_walk=self.lineage_walk,
         )
+        if output.verdict == Verdict.false_alarm:
+            severity_reasons = list(impact.severity_reasons)
+            severity_reasons.append(
+                "Confirmed false alarm: severity set to lowest tier SEV4."
+            )
+            impact = impact.model_copy(
+                update={
+                    "severity": Severity.info,
+                    "severity_tier": "SEV4",
+                    "severity_score": 0.0,
+                    "severity_reasons": severity_reasons,
+                }
+            )
         diagnosis = Diagnosis(
             incident_id=self.incident.incident_id,
             trace_id=self.trace.trace_id,
@@ -3568,6 +3781,7 @@ class IncidentAgent:
                 signal_groups=self._signal_groups_digest(),
                 rejected_write_attempts=list(self.rejected_write_attempts),
                 flagged_evidence_ids=sorted(self.flagged_evidence_ids),
+                false_alarm_assessment=dict(self.false_alarm_assessment or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -3634,6 +3848,10 @@ class IncidentAgent:
         self.database_role_confirmation = None
         self.permission_role_checked = False
         self.signal_groups = []
+        self.signal_records = []
+        self.metric_targets = []
+        self.volume_assessment = {}
+        self.false_alarm_assessment = {}
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
         self._wall_started_monotonic = time.monotonic()
@@ -3643,6 +3861,10 @@ class IncidentAgent:
         except ToolCallLimitExceeded:
             pass
         self._group_signals_into_incident()
+        try:
+            self._bootstrap_metric_signal_evidence()
+        except ToolCallLimitExceeded:
+            pass
 
         while self.state != AgentState.DIAGNOSE:
             if self._wall_clock_exceeded():
@@ -4475,6 +4697,10 @@ class IncidentAgent:
                     "ignored_objections", 0
                 ),
                 "skeptic_checks": skeptic_review.get("checks", []),
+                "false_alarm_assessment": confidence_decision.get(
+                    "false_alarm_assessment"
+                )
+                or self.false_alarm_assessment,
             },
         )
         try:

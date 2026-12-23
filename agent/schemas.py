@@ -51,6 +51,7 @@ class Verdict(str, Enum):
     confirmed = "confirmed"
     probable = "probable"
     no_incident = "no_incident"
+    false_alarm = "false_alarm"
     inconclusive = "inconclusive"
 
 
@@ -992,6 +993,7 @@ class DiagnosisMetadata(BaseModel):
     signal_groups: list[dict[str, Any]] = Field(default_factory=list)
     rejected_write_attempts: list[dict[str, Any]] = Field(default_factory=list)
     flagged_evidence_ids: list[str] = Field(default_factory=list)
+    false_alarm_assessment: dict[str, Any] = Field(default_factory=dict)
 
 
 class Diagnosis(BaseModel):

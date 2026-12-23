@@ -1,0 +1,68 @@
+{
+    "incident_id":  "mon-2026-12-18-orbit_freight-express-shipment_volume",
+    "services":  [
+                     "logistics-pipeline"
+                 ],
+    "assets":  [
+                   "marts.daily_delivery_summary"
+               ],
+    "symptom":  "delivery.shipment_volume for ORBIT_FREIGHT/express on 2026-12-18 (Friday) was 1.0, compared with same-weekday baseline median 9.0 (delta -8.0, z -4.44).",
+    "severity":  "medium",
+    "window":  {
+                   "start":  "2026-12-23T06:50:00Z",
+                   "end":  "2026-12-23T07:10:00Z"
+               },
+    "metadata":  {
+                     "signal":  {
+                                    "asset":  "marts.daily_delivery_summary",
+                                    "attributes":  {
+                                                       "baseline":  {
+                                                                        "baseline_weeks":  3,
+                                                                        "mad":  0.0,
+                                                                        "median":  9.0,
+                                                                        "method":  "same_weekday_median_mad",
+                                                                        "samples":  3,
+                                                                        "scale":  1.8,
+                                                                        "values":  [
+                                                                                       9.0,
+                                                                                       10.0,
+                                                                                       9.0
+                                                                                   ],
+                                                                        "weekday":  "Friday"
+                                                                    },
+                                                       "deviation":  {
+                                                                         "absolute_delta":  -8.0,
+                                                                         "direction":  "both",
+                                                                         "threshold_abs":  8.0,
+                                                                         "threshold_z":  3.5,
+                                                                         "z_score":  -4.4444
+                                                                     },
+                                                       "message":  "delivery.shipment_volume for ORBIT_FREIGHT/express on 2026-12-18 (Friday) was 1.0, compared with same-weekday baseline median 9.0 (delta -8.0, z -4.44).",
+                                                       "severity":  "warning"
+                                                   },
+                                    "connector":  "monitor",
+                                    "id":  "sig:monitor:c3e07c018b563c20",
+                                    "incident_id":  "mon-2026-12-18-orbit_freight-express-shipment_volume",
+                                    "ingested_at":  "2026-12-23T06:59:39.551477Z",
+                                    "kind":  "metric",
+                                    "labels":  {
+                                                   "carrier":  "ORBIT_FREIGHT",
+                                                   "metric":  "shipment_volume",
+                                                   "service_level":  "express",
+                                                   "summary_date":  "2026-12-18",
+                                                   "weekday":  "Friday"
+                                               },
+                                    "name":  "delivery.shipment_volume",
+                                    "raw_ref":  {
+                                                    "connector":  "postgres",
+                                                    "fetched_at":  "2026-12-23T06:59:39.551477Z",
+                                                    "locator":  "marts.daily_delivery_summary?summary_date=2026-12-18\u0026carrier=ORBIT_FREIGHT\u0026service_level=express"
+                                                },
+                                    "schema_version":  "1.0",
+                                    "service":  "logistics-pipeline",
+                                    "timestamp":  "2026-12-18T00:00:00Z",
+                                    "unit":  "count",
+                                    "value":  1.0
+                                }
+                 }
+}
