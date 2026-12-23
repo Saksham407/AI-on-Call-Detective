@@ -2,10 +2,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -66,8 +69,112 @@ def git(*args, check=True, capture=True):
     )
 
 
+def _host_workspace_path():
+    try:
+        hostname = socket.gethostname()
+        result = subprocess.run(
+            ["docker", "inspect", hostname, "--format", "{{json .Mounts}}"],
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            return None
+        mounts = json.loads(result.stdout or "[]")
+    except Exception:
+        return None
+    for mount in mounts:
+        if not isinstance(mount, dict) or mount.get("Destination") != "/workspace":
+            continue
+        source = str(mount.get("Source") or "")
+        if not source:
+            continue
+        match = re.match(r"^([A-Za-z]):[\\/](.*)$", source)
+        if match:
+            drive = match.group(1).lower()
+            rest = match.group(2).replace("\\", "/")
+            return f"/run/desktop/mnt/host/{drive}/{rest}"
+        return source.rstrip("/")
+    return None
+
+
+def _compose_file_args():
+    if not _root_compose_mode():
+        return []
+    host = _host_workspace_path()
+    if not host or host == str(ROOT):
+        return []
+
+    def quoted(value):
+        return json.dumps(value)
+
+    override = f"""services:
+  postgres:
+    volumes:
+      - type: bind
+        source: {quoted(host + '/platform/warehouse/init')}
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+  pipeline:
+    volumes:
+      - type: bind
+        source: {quoted(host + '/platform/artifacts')}
+        target: /app/artifacts
+  test:
+    volumes:
+      - type: bind
+        source: {quoted(host + '/platform/artifacts')}
+        target: /app/artifacts
+      - type: bind
+        source: {quoted(host)}
+        target: /workspace
+        read_only: true
+  runtime-init:
+    volumes:
+      - type: bind
+        source: {quoted(host)}
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: {quoted(host + '/runtime')}
+        target: /workspace/runtime
+  agent-api:
+    volumes:
+      - type: bind
+        source: {quoted(host)}
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: {quoted(host + '/runtime')}
+        target: /workspace/runtime
+  demo-panel:
+    volumes:
+      - type: bind
+        source: {quoted(host)}
+        target: /workspace
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+  agent:
+    volumes:
+      - type: bind
+        source: {quoted(host)}
+        target: /workspace
+        read_only: true
+"""
+    path = Path(tempfile.gettempdir()) / "incident-agent-host-mounts.override.yml"
+    path.write_text(override, encoding="utf-8")
+    return ["-f", str(COMPOSE_DIR / "docker-compose.yml"), "-f", str(path)]
+
+
 def docker(*args, check=True, timeout=600, capture=True):
-    return run(["docker", "compose", *args], cwd=COMPOSE_DIR, check=check, timeout=timeout, capture=capture)
+    return run(
+        ["docker", "compose", *_compose_file_args(), *args],
+        cwd=COMPOSE_DIR,
+        check=check,
+        timeout=timeout,
+        capture=capture,
+    )
 
 
 def _root_compose_mode():
