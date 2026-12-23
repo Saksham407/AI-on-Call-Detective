@@ -88,7 +88,16 @@ def _git_env():
 
 def run_git(repo, args, timeout_ms=5000, max_bytes=MAX_OUTPUT_BYTES):
     repo = Path(repo).resolve()
-    command = ["git", "-C", str(repo), "-c", "core.pager=cat", *args]
+    command = [
+        "git",
+        "-C",
+        str(repo),
+        "-c",
+        "core.pager=cat",
+        "-c",
+        f"safe.directory={repo}",
+        *args,
+    ]
     try:
         result = subprocess.run(
             command,
