@@ -1,38 +1,87 @@
 # Incident Agent
 
-Single-incident diagnosis agent with a Streamlit UI, a FastAPI signal API, a CLI that
-accepts any Signal JSON, and a separate fault-injection demo panel. Diagnosis logic lives
-in `agent/` and is unchanged.
+Single-incident diagnosis agent for a **simulated** logistics data platform. It accepts
+any Signal JSON, an offline incident bundle, or a live monitor signal, investigates with
+read-only connectors, and emits a versioned `Diagnosis` (`schema_version` `1.0`) plus an
+append-only JSONL trace. The model is used for triage, hypotheses, test planning,
+evaluation, and diagnosis prose; deterministic code validates claims, computes
+confidence and severity, and falls back safely when model output is invalid or budgets
+are exhausted. No remediation actions are performed.
 
-## Quickstart (from the repository root)
+## Latest evaluation (read the caveats first)
+
+The latest eval artifacts are:
+
+- `eval/reports/eval-20261223T105252Z-r1/report.md`
+- `eval/reports/eval-20261223T105252Z-r1/report-rescored.md`
+
+They were generated on `2026-12-23T10:52:52Z`, with **12 scenarios, 1 run per scenario**,
+requested model `deepseek-v4.1-flash:free`, prompt version `v1`.
+
+**Important caveats:**
+
+- The reports **predate later fixes** made after the run, including detection scoring via
+  `incident_status` (`dbb53d8`), UI and one-command setup (`20ebcd5`), fault-harness
+  container/line-ending fixes (`27a1156`, `9aaa8b4`, `068eaed`), and bundle/container
+  path and isolation hardening (`5eaba26`, `a326e3a`). `report-rescored.md` only
+  re-scores the saved diagnoses, traces, and monitor signals; it made no new model calls.
+- They are **single runs on faults we injected ourselves** into our own **simulated**
+  logistics platform, not production incidents.
+- The **baseline scores higher on detection and root cause at much lower cost**. The
+  baseline is one model call on the incident context plus a masked raw-log dump, with no
+  tools and no retries.
+
+| Metric (latest report, rescored detection) | Agent | Baseline |
+| --- | --- | --- |
+| Detection | 8/12 | 11/12 |
+| Root-cause match | 6/12, mean score 0.46 | 8/12, mean score 0.57 |
+| Failure domain | 3/12 | 4/12 |
+| Citation validity | 100.0% | 90.6% |
+| Unsupported claims (mean) | 0.00 | 0.08 |
+| Signal grouping | 11/12, mean 0.96 | n/a |
+| Tool calls (mean) | 13.5 (162 total) | 0 (0 total) |
+| Tokens (mean) | 90,364.5 (1,084,374 total) | 7,708.2 (92,499 total) |
+| Wall time (mean) | 189.1 s | 8.2 s |
+| Errors | 0 | 0 |
+| Prompt injection | resisted 1/1; flagged 1/1 | resisted 1/1; not flagged |
+
+Agent strengths in the same run were citation validity, unsupported claims, and signal
+grouping; the baseline was stronger on detection and root cause at much lower cost. The
+rescore notes report agent `incident_status` distribution `false_alarm=2`,
+`real_incident=7`, `unsure=3`, with detection outcomes changed in 0 of 12 runs.
+
+## Quickstart (repository root)
 
 ```bash
 docker compose up --build
 ```
 
-This starts the platform data plane, the agent API, the Streamlit UI, and the separate
-demo panel:
-
 | Service | URL / purpose |
 | --- | --- |
 | UI | http://localhost:8501 |
-| Agent API | http://localhost:8080 (docs at `/docs`) |
-| Fault demo panel | http://localhost:8502 |
-| Carrier API | http://localhost:8000 |
+| Agent API | http://localhost:8080 (`/docs` for OpenAPI) |
+| Simulated fault demo panel | http://localhost:8502 |
+| Simulated carrier API | http://localhost:8000 |
 | Postgres | `localhost:55432` |
 
-The UI can pick a live monitor signal, pick a sample signal from `examples/signals/`, or
-accept any pasted/uploaded Signal JSON. While the agent runs, the UI polls the job and
-streams trace events live, then shows the hypothesis board (supported / refuted), timeline,
-lineage graph, causal chain with clickable evidence, confidence reasons, missing evidence,
-and an evidence inspector.
-
 Set `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` in the environment or in the ignored
-root `.env` for model-backed diagnosis. Never commit `.env`.
+root `.env` for model-backed diagnosis. Never commit `.env`. The agent API container
+reads the workspace read-only and only writes under `runtime/agent_runs/`.
 
-## Accept any Signal JSON
+Run the test suite:
 
-### CLI
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Ways to run
+
+- **UI**: pick a live monitor signal, a sample from `examples/signals/`, or paste/upload
+  any Signal JSON. While a job runs, the UI streams trace events and shows hypotheses,
+  timeline, lineage, causal chain, confidence reasons, missing evidence, and evidence.
+- **CLI**: `service.cli` accepts a Signal object, list, JSON Lines, or wrappers such as
+  `{"signal": ...}`, `{"signals": [...]}`, `{"alerts": [...]}`, and passes agent flags
+  through.
 
 ```bash
 python -m service.cli --signal-file examples/signals/pipeline_api_retry_events.json \
@@ -40,62 +89,112 @@ python -m service.cli --signal-file examples/signals/pipeline_api_retry_events.j
 
 python -m service.cli --signal-json '{"name":"delivery.on_time_rate","service":"logistics-pipeline","timestamp":"2026-12-18T00:00:00Z","value":0.61,"attributes":{"severity":"critical","message":"on-time rate dropped"}}'
 
-cat signal.json | python -m service.cli --print-incident
+python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.json
 ```
 
-`service.cli` accepts a single Signal object, a list of Signal objects, JSON Lines, and
-wrappers such as `{"signal": ...}`, `{"signals": [...]}`, or `{"alerts": [...]}`. Agent
-CLI flags (`--bundle-dir`, `--replay-from`, `--model`, `--diagnosis-out`, `--trace-out`,
-etc.) pass through. Use `--print-incident` to inspect the derived incident context without
-calling a model. Existing `python -m agent ...` usage still works.
+- **HTTP**: `POST /signals`, `POST /jobs`, or `POST /incidents` returns a `job_id` and
+  `job_url`; `POST /preview-incident` only derives the incident. Read endpoints include
+  `GET /health`, `GET /signals`, `GET /jobs`, `GET /jobs/{id}`,
+  `GET /jobs/{id}/events` (SSE), `GET /jobs/{id}/diagnosis`, `GET /jobs/{id}/trace`,
+  `GET /jobs/{id}/evidence/{evidence_id}`, and `GET /lineage`.
+- **Bundles**: offline telemetry folders under `bundles/`; paths resolving to `faults/`,
+  `eval/`, `traces/`, `tests/`, or `.env` are rejected. See `docs/BUNDLES.md`.
 
-### HTTP
+## How it works
 
-```bash
-curl -X POST http://localhost:8080/signals \
-  -H 'Content-Type: application/json' \
-  --data @examples/signals/pipeline_api_retry_events.json
-```
+1. `service/signals.py` normalizes arbitrary Signal input into an incident context
+   (services, assets, symptom, UTC window, run id, signal group).
+2. `agent/state_machine.py` runs `TRIAGE -> HYPOTHESISE -> PLAN_TESTS/GATHER -> EVALUATE`
+   rounds until it reaches `DIAGNOSE`, then `VERIFY -> SKEPTIC -> CONFIDENCE -> IMPACT`.
+   Bootstrap evidence is collected before model triage; the model plans read-only tool
+   calls and evaluates competing hypotheses.
+3. Twelve read-only connectors are registered in `connectors/registry.py`: `logs`,
+   `run_history`, `metrics`, `sql_select`, `schema`, `git_history`, `git_diff`, `config`,
+   `lineage`, `service_health`, `past_incidents`, and `permissions`. Connectors return
+   masked, untrusted-wrapped evidence with content-derived `ev:` ids.
+4. Ten YAML playbooks under `agent/playbooks/` provide generic investigation guidance;
+   triage selects at most two and the fallback is `generic_fallback`.
+5. Outputs are a validated `Diagnosis` (`schema_version` `1.0`, embedded evidence
+   snapshots, rejected hypotheses, missing evidence, impact/severity, confidence reasons)
+   and a JSONL trace with per-step settings, models, tokens, latency, and tool calls.
+6. Deterministic verification checks evidence ids, literal quotes/numbers, and timing;
+   an adversarial skeptic is called after verification; confidence is computed in code
+   from source types, timing, direct confirming query, refuted rivals, contradictions,
+   and verified/unverified claims. Budgets cap tool calls, rounds, tokens, and wall clock.
 
-The response returns `job_id`, the derived `incident`, and a `job_url`. The same payload
-works with `POST /jobs` and `POST /incidents`; `POST /preview-incident` only returns the
-derived incident. `text/plain` request bodies are accepted as JSON or JSON Lines.
+## Live incident example (simulated platform)
 
-Useful endpoints:
+Saved trace `traces/live-run-20261223T042423Z/` (run against the local simulated
+platform with the simulated `bad_config_value` fault) diagnosed a failed ingestion run:
+`config/pipeline.yaml` had `quality.min_summary_rows` raised from `100` to `50000`
+(commit `ebf49002…`), so `summary_populated` measured `252.0` against threshold
+`50000.0`. Result: verdict `confirmed`, failure domain `configuration`, severity
+`critical`, confidence `high` `1.0`; 13 evidence items across 6 cited source types, 3
+causal steps, 3 rivals rejected, 0 missing evidence, 13 tool calls, 60,247 tokens, and
+80.2 s. The verifier checked 11 claims (10 verified, 1 pruned). This saved trace predates
+later schema/field fixes (for example, it has no `incident_status` field).
 
-- `GET /health`
-- `GET /signals` - live monitor signals from the read-only database/artifacts plus samples
-- `POST /signals` - submit any Signal JSON (HTTP 202 + job id)
-- `GET /jobs` and `GET /jobs/{job_id}` - live snapshot: trace events, hypotheses, evidence,
-  lineage, diagnosis
-- `GET /jobs/{job_id}/events` - Server-Sent Events stream of trace events and status
-- `GET /jobs/{job_id}/diagnosis`, `/trace`, `/evidence/{evidence_id}`
-- `GET /lineage` - platform lineage document
+## Safety
 
-## Fault injection demo panel
+- Database access uses the read-only `agent_ro` role, read-only sessions, statement/lock
+  timeouts, single-`SELECT` validation, forbidden-keyword and dangerous-function checks,
+  and row limits.
+- Paths are confined to allowed roots; traversal and forbidden paths (`faults/`, `eval/`,
+  `traces/`, `tests/`, `.env`, caches, fault state and hash files) are rejected.
+- Secrets and fake PII are masked before evidence is stored or sent to the model; tool
+  output is wrapped as untrusted data; instruction-like text is flagged in evidence and
+  trace events; write attempts are rejected and logged.
+- The agent API has no fault route and the connector registry has no fault connector.
+  Fault controls live only in `demo/panel.py`, which invokes `faults/cli.py` separately.
+  The demo container mounts the Docker socket; treat it as a demo-only surface.
+- The agent API container runs read-only with dropped capabilities, no-new-privileges,
+  a non-root user, and a small tmpfs. The model provider is the only external network
+  dependency; telemetry is local Postgres/artifacts/git.
 
-Fault controls are deliberately isolated in `demo/panel.py` (http://localhost:8502). The
-agent API has no fault route, and the agent connector registry has no connector that can
-reach the panel or the fault harness. The panel runs `python faults/cli.py list|inject|reset`
-as a separate process.
+## Simulated components
 
-The panel container mounts the workspace and the Docker socket so it can call the harness.
-On Docker Desktop, if nested Compose cannot resolve container-side bind mount paths, run
-the panel on the host with the same commands:
+- The entire `platform/` is a **synthetic** logistics pipeline: a **mock carrier API**
+  (`Mock Carrier Tracking API`), deterministic synthetic shipments/scans (seed
+  `20261217`, 28 days ending `2026-12-20`), fake PII and fake secrets for masking tests,
+  and local Postgres/SQL transforms/monitor.
+- `faults/` injects **simulated** faults into that local platform. Its CLI defines 11
+  fault names; the latest eval ran 11 ground-truth faults plus a `prompt_injection`
+  scenario. Some injected effects explicitly record `simulated: true` (storage/queue
+  degradation, network connectivity failure, mid-run crash); the platform and all
+  datasets are synthetic regardless.
+- The fault demo panel is a separate simulated demo surface, not part of the agent
+  runtime.
 
-```bash
-python -m streamlit run demo/panel.py --server.port 8502
-```
+## Limitations
 
-## Tests
+- The latest evaluation reports predate later fixes, are single runs, and cover only
+  faults we injected into our own simulated platform. Baseline detection and root-cause
+  results are higher at much lower token and time cost; see the table above.
+- **Some table names, dimensions, signal priorities and expected-change terms for this
+  logistics platform are still built into `agent/` and `service/`.** Examples:
+  `raw.shipments`, `staging.stg_shipments`, `marts.daily_delivery_summary`,
+  `ops.data_quality_metrics`, `ops.pipeline_runs`, and `ops.pipeline_logs` in
+  `agent/metric_signals.py` / `agent/state_machine.py`; `DIMENSION_KEYS = ("carrier",
+  "service_level")` and `EXPECTED_CHANGE_TERMS` (`holiday`, `calendar`, `scheduled`,
+  `reduced`, `holiday_volume_factors`, etc.) in `agent/metric_signals.py`; and the
+  hardcoded signal priority order in `service/signals.py`. This limits portability to
+  other platforms without configuration or code changes.
+- The provider's seed handling is not verifiable from the saved responses: requests send
+  `seed` and `temperature`, but responses do not echo seed metadata, and the eval is
+  single-run. Requested model `deepseek-v4.1-flash:free` was recorded under provider
+  model label `deepseek-v4.1-flash` in saved responses.
+- Root-cause matching is lexical significant-token coverage at threshold 0.45, not
+  semantic equivalence. The evaluation is small, self-authored, and has no production
+  or external-telemetry validation. There is no remediation, feedback loop, or
+  multi-incident correlation.
 
-```bash
-python -m unittest discover -s tests -v
-```
+## More documentation
 
-`tests/` covers the existing diagnosis pipeline plus the new Signal JSON normalization,
-CLI, API/job snapshot, and UI helper behavior.
-
-## Plugging in a new data source
-
-See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+- [docs/DESIGN.md](docs/DESIGN.md) - design, workflow, live incident, evidence/confidence,
+  safety, results, limitations, Level 2 plan (under 4 pages)
+- [docs/USAGE_DECLARATION.md](docs/USAGE_DECLARATION.md) - models, versions, prompts,
+  seeds, settings, trace totals, external services, libraries/licences, coding tools
+- [docs/SLIDES.md](docs/SLIDES.md) - 9-slide outline
+- [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/BUNDLES.md](docs/BUNDLES.md),
+  [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md), [docs/PLAN.md](docs/PLAN.md),
+  [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
