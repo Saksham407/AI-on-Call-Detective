@@ -65,9 +65,9 @@ in [BUNDLES.md](BUNDLES.md): `incident.json`, `alerts.jsonl`, `logs.jsonl`, `met
 is the fastest way to add a new source for tests:
 
 ```bash
-python -m agent --bundle-dir examples/bundles/sample-incident --diagnosis-out diagnosis.json
+python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.json
 python -m service.cli --signal-file examples/signals/pipeline_api_retry_events.json \
-  --bundle-dir examples/bundles/sample-incident --diagnosis-out diagnosis.json
+  --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.json
 ```
 
 ## Option 3: Add a connector (code)

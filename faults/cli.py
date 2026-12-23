@@ -145,8 +145,12 @@ def _compose_file_args():
         target: /workspace
         read_only: true
       - type: bind
-        source: {quoted(host + '/runtime')}
-        target: /workspace/runtime
+        source: {quoted(host + '/runtime/platform-repo')}
+        target: /workspace/runtime/platform-repo
+        read_only: true
+      - type: bind
+        source: {quoted(host + '/runtime/agent_runs')}
+        target: /workspace/runtime/agent_runs
   demo-panel:
     volumes:
       - type: bind

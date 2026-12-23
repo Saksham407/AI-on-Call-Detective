@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -7,6 +8,12 @@ from agent.bundles import load_bundle_incident
 from agent.config import AgentSettings
 from agent.preflight import DatabasePreflightError
 from agent.state_machine import AgentError, IncidentAgent
+from safety.paths import PathAccessError, resolve_bundle_dir
+
+
+def _bundle_root():
+    workspace = os.environ.get("WORKSPACE_ROOT")
+    return Path(workspace) if workspace else None
 
 
 def _load_incident(args):
@@ -15,7 +22,8 @@ def _load_incident(args):
     if args.incident_json:
         return json.loads(args.incident_json)
     if getattr(args, "bundle_dir", None):
-        return load_bundle_incident(args.bundle_dir)
+        bundle_dir = resolve_bundle_dir(args.bundle_dir, root=_bundle_root())
+        return load_bundle_incident(bundle_dir)
     data = sys.stdin.read()
     if data.strip():
         return json.loads(data)
@@ -49,7 +57,11 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    incident = _load_incident(args)
+    try:
+        incident = _load_incident(args)
+    except (PathAccessError, FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     overrides = {}
     for key in (
         "prompt_version",

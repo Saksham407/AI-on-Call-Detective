@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 agent
 
 WORKDIR /workspace
 
@@ -14,6 +15,10 @@ COPY service/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY . /workspace
+RUN mkdir -p /workspace/runtime/agent_runs \
+    && chown -R 10001:10001 /workspace/runtime
+
+USER 10001:10001
 
 EXPOSE 8080
 

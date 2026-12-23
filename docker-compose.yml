@@ -9,6 +9,7 @@ services:
       context: .
       dockerfile: service/Dockerfile
     working_dir: /workspace
+    user: "0:0"
     environment:
       WORKSPACE_ROOT: /workspace
       PLATFORM_ROOT: /workspace/platform
@@ -24,6 +25,15 @@ services:
       context: .
       dockerfile: service/Dockerfile
     working_dir: /workspace
+    read_only: true
+    user: "10001:10001"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     environment:
       WORKSPACE_ROOT: /workspace
       PLATFORM_ROOT: /workspace/platform
@@ -43,7 +53,8 @@ services:
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
     volumes:
       - .:/workspace:ro
-      - ./runtime:/workspace/runtime
+      - ./runtime/platform-repo:/workspace/runtime/platform-repo:ro
+      - ./runtime/agent_runs:/workspace/runtime/agent_runs:rw
     ports:
       - "${AGENT_API_PORT:-8080}:8080"
     depends_on:

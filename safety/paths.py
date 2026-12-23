@@ -16,6 +16,7 @@ FORBIDDEN_COMPONENTS = {
     "fault",
     "eval",
     "ground_truth",
+    "traces",
     "tests",
     "test",
     "__pycache__",
@@ -166,6 +167,67 @@ def resolve_safe_path(
     if not allow_directory and chosen.exists() and chosen.is_dir():
         raise IsADirectoryError(str(chosen))
     return chosen
+
+
+BUNDLES_DIRNAME = "bundles"
+FORBIDDEN_BUNDLE_COMPONENTS = {
+    "faults",
+    "fault",
+    "eval",
+    "ground_truth",
+    "traces",
+    "tests",
+    "test",
+}
+
+
+def _default_repo_root():
+    return Path(__file__).resolve().parent.parent
+
+
+def _is_forbidden_bundle_relative(relative):
+    if not relative:
+        return False
+    for part in relative.split("/"):
+        lowered = part.lower()
+        if lowered in FORBIDDEN_BUNDLE_COMPONENTS:
+            return True
+        if lowered == ".env" or lowered.startswith(".env"):
+            return True
+    return False
+
+
+def resolve_bundle_dir(bundle_dir, root=None):
+    if bundle_dir is None or not str(bundle_dir).strip():
+        raise PathAccessError("bundle_dir is required")
+    text = str(bundle_dir).strip()
+    if has_traversal(text):
+        raise PathTraversalError("bundle_dir path traversal is not allowed")
+    if text.startswith("~"):
+        raise PathTraversalError("bundle_dir home-relative paths are not allowed")
+
+    repo_root = Path(root).resolve() if root is not None else _default_repo_root().resolve()
+    candidate = Path(text)
+    if not candidate.is_absolute():
+        candidate = repo_root / candidate
+    resolved = candidate.resolve()
+
+    for check_root in {repo_root, _default_repo_root().resolve()}:
+        rel = _relative(resolved, check_root)
+        if rel is not None and _is_forbidden_bundle_relative(rel):
+            raise PathAccessError("bundle_dir targets a forbidden repository path")
+
+    bundles_root = (repo_root / BUNDLES_DIRNAME).resolve()
+    rel_bundle = _relative(resolved, bundles_root)
+    if rel_bundle is None:
+        raise PathAccessError(
+            "bundle_dir must be inside the dedicated bundles directory"
+        )
+    if _is_forbidden_bundle_relative(rel_bundle):
+        raise PathAccessError("bundle_dir targets a forbidden path")
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"bundle directory not found: {text}")
+    return resolved
 
 
 def safe_list_dir(directory, allowed_root, workspace_root=None, suffix=None, limit=200):

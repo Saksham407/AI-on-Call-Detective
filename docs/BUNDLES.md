@@ -36,11 +36,15 @@ window is left unset.
 
 ## Example
 
-`examples/bundles/sample-incident/` contains a small generic bundle covering alerts,
+Bundles passed to the CLI or API must live under the repository's dedicated
+`bundles/` directory. Paths that resolve to `faults/`, `eval/`, `traces/`, `tests/`
+or `.env` are always rejected.
+
+`bundles/sample-incident/` contains a small generic bundle covering alerts,
 logs, metrics, configuration, run history, change history, and a past-incident hint.
 
 ```bash
-python -m agent --bundle-dir examples/bundles/sample-incident --diagnosis-out diagnosis.json
+python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.json
 ```
 
 ## Live database requirement

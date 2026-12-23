@@ -200,6 +200,39 @@ class ReadOnlyGuardTests(unittest.TestCase):
         self.assertNotIn("ADMIN_DATABASE_URL", dockerfile)
         self.assertNotIn("CARRIER_API_TOKEN", dockerfile)
 
+    def test_agent_api_compose_is_hardened_and_isolates_writable_output(self):
+        import yaml
+
+        compose = yaml.safe_load(
+            (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        )
+        api = compose["services"]["agent-api"]
+        self.assertTrue(api["read_only"])
+        self.assertEqual(str(api["user"]), "10001:10001")
+        self.assertTrue(api["init"])
+        self.assertIn("ALL", api["cap_drop"])
+        self.assertTrue(
+            any("no-new-privileges" in item for item in api["security_opt"])
+        )
+        self.assertTrue(api["tmpfs"])
+        dockerfile = (ROOT / "service" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("USER 10001:10001", dockerfile)
+        mounts = [str(mount) for mount in api["volumes"]]
+        self.assertTrue(any(mount.endswith(":/workspace:ro") for mount in mounts))
+        output_mounts = [
+            mount for mount in mounts if "/workspace/runtime/agent_runs" in mount
+        ]
+        self.assertEqual(len(output_mounts), 1)
+        self.assertFalse(output_mounts[0].endswith(":ro"), output_mounts[0])
+        for mount in mounts:
+            if ":/workspace/runtime/agent_runs" in mount:
+                continue
+            self.assertFalse(mount.endswith(":/workspace/runtime"), mount)
+            self.assertTrue(mount.endswith(":ro"), mount)
+        self.assertFalse(
+            any("fault_state" in mount and not mount.endswith(":ro") for mount in mounts)
+        )
+
     def test_connector_registry_has_all_required_connectors(self):
         names = {item["name"] for item in list_connectors()}
         self.assertEqual(

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -278,6 +280,101 @@ class BundleConnectorTests(unittest.TestCase):
                 self.assertTrue(
                     any("selected_playbooks" in entry[-1]["content"] for entry in client.message_log[1:])
                 )
+
+
+class BundleDirValidationTests(unittest.TestCase):
+    def _make_repo(self, tmp):
+        root = Path(tmp)
+        write_bundle(root / "bundles" / "valid")
+        for name in ("faults", "eval", "traces", "tests"):
+            folder = root / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "incident.json").write_text(
+                json.dumps({"incident_id": f"INC-{name}", "symptom": "leak"}),
+                encoding="utf-8",
+            )
+        (root / ".env").write_text("SECRET=leak\n", encoding="utf-8")
+        return root
+
+    def test_api_bundle_dir_only_accepts_folders_under_bundles(self):
+        from service.jobs import JobManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_repo(tmp)
+            manager = JobManager()
+            resolved = manager.resolve_bundle_dir("bundles/valid", root=root)
+            self.assertEqual(resolved, (root / "bundles" / "valid").resolve())
+            for bypass in (
+                "faults",
+                "eval",
+                "traces",
+                "tests",
+                ".env",
+                "bundles/../faults",
+                "bundles/../eval",
+                "bundles/../traces",
+                "bundles/../tests",
+                "bundles/../.env",
+                str(root / "faults"),
+                str(root / "eval"),
+                str(root / "traces"),
+                str(root / "tests"),
+                str(root / ".env"),
+            ):
+                with self.subTest(bypass=bypass):
+                    with self.assertRaises(ValueError):
+                        manager.resolve_bundle_dir(bypass, root=root)
+
+    def test_cli_bundle_dir_rejects_forbidden_repository_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_repo(tmp)
+            for bypass in (
+                "faults",
+                "eval",
+                "traces",
+                "tests",
+                ".env",
+                "bundles/../faults",
+                str(root / "faults"),
+                str(root / "tests"),
+                str(root / ".env"),
+            ):
+                with self.subTest(bypass=bypass):
+                    stderr = io.StringIO()
+                    stdout = io.StringIO()
+                    with patch.dict(
+                        os.environ, {"WORKSPACE_ROOT": str(root)}, clear=False
+                    ):
+                        with contextlib.redirect_stderr(stderr):
+                            with contextlib.redirect_stdout(stdout):
+                                code = cli_main(["--bundle-dir", bypass])
+                    self.assertEqual(code, 2)
+                    self.assertIn("ERROR", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
+
+    def test_repository_forbidden_paths_are_always_blocked(self):
+        from service.jobs import JobManager
+
+        manager = JobManager()
+        for bypass in (
+            "faults",
+            "eval",
+            "traces",
+            "tests",
+            ".env",
+            str(ROOT / "faults"),
+            str(ROOT / "eval"),
+            str(ROOT / "traces"),
+            str(ROOT / "tests"),
+            str(ROOT / ".env"),
+        ):
+            with self.subTest(bypass=bypass):
+                with self.assertRaises(ValueError):
+                    manager.resolve_bundle_dir(bypass, root=ROOT)
+                with patch.dict(os.environ, {"WORKSPACE_ROOT": str(ROOT)}, clear=False):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        code = cli_main(["--bundle-dir", bypass])
+                self.assertEqual(code, 2)
 
 
 class LiveDatabasePreflightTests(unittest.TestCase):

@@ -10,6 +10,7 @@ from agent.lineage import walk_lineage
 from agent.preflight import DatabasePreflightError
 from agent.state_machine import AgentError, IncidentAgent
 from safety.masking import redact_text
+from safety.paths import PathAccessError, resolve_bundle_dir
 from service.signals import parse_signal_payload
 
 try:
@@ -270,17 +271,10 @@ class JobManager:
         if not bundle_dir:
             return None
         root_path = Path(root or _workspace_root()).resolve()
-        candidate = Path(bundle_dir)
-        if not candidate.is_absolute():
-            candidate = root_path / candidate
-        candidate = candidate.resolve()
         try:
-            candidate.relative_to(root_path)
-        except ValueError as exc:
-            raise ValueError("bundle_dir must be inside the workspace") from exc
-        if not candidate.is_dir():
-            raise ValueError(f"bundle directory not found: {bundle_dir}")
-        return candidate
+            return resolve_bundle_dir(bundle_dir, root=root_path)
+        except (PathAccessError, FileNotFoundError, ValueError) as exc:
+            raise ValueError(str(exc)) from exc
 
     def submit(self, payload, bundle_dir=None, window=None):
         incident = parse_signal_payload(payload, window=window)
