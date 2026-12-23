@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "id": "sig:monitor:sample-on-time-rate",
+  "incident_id": "mon-sample-on-time-rate",
+  "connector": "monitor",
+  "kind": "metric",
+  "name": "delivery.on_time_rate",
+  "service": "logistics-pipeline",
+  "asset": "marts.daily_delivery_summary",
+  "timestamp": "2026-12-18T00:00:00Z",
+  "ingested_at": "2026-12-18T00:05:00Z",
+  "value": 0.61,
+  "unit": "ratio",
+  "labels": {
+    "carrier": "ORBIT_FREIGHT",
+    "service_level": "standard",
+    "summary_date": "2026-12-18",
+    "metric": "on_time_rate",
+    "weekday": "Friday"
+  },
+  "attributes": {
+    "message": "delivery.on_time_rate for ORBIT_FREIGHT/standard on 2026-12-18 (Friday) was 0.61, compared with same-weekday baseline median 0.91 (delta -0.30, z -4.1).",
+    "severity": "critical",
+    "deviation": {
+      "absolute_delta": -0.3,
+      "direction": "lower_is_bad",
+      "threshold_abs": 0.05,
+      "threshold_z": 3.0,
+      "z_score": -4.1
+    }
+  },
+  "raw_ref": {
+    "connector": "postgres",
+    "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=ORBIT_FREIGHT&service_level=standard",
+    "fetched_at": "2026-12-18T00:05:00Z"
+  },
+  "dedupe_key": "sample-on-time-rate"
+}

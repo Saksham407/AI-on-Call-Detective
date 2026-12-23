@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / "platform"
+COMPOSE_DIR = Path(os.environ.get("FAULT_COMPOSE_DIR") or PLATFORM).resolve()
 RUNTIME_REPO = ROOT / "runtime" / "platform-repo"
 STATE_FILE = ROOT / "runtime" / "fault_state.json"
 PYTHON = sys.executable
@@ -49,7 +50,20 @@ def run(command, cwd=None, check=True, timeout=600, capture=True):
 
 
 def docker(*args, check=True, timeout=600, capture=True):
-    return run(["docker", "compose", *args], cwd=PLATFORM, check=check, timeout=timeout, capture=capture)
+    return run(["docker", "compose", *args], cwd=COMPOSE_DIR, check=check, timeout=timeout, capture=capture)
+
+
+def _root_compose_mode():
+    return COMPOSE_DIR != PLATFORM.resolve()
+
+
+def _up_services():
+    configured = [item for item in os.environ.get("FAULT_UP_SERVICES", "").split() if item]
+    if configured:
+        return configured
+    if _root_compose_mode():
+        return ["postgres", "carrier-api", "pipeline", "agent-api", "ui"]
+    return []
 
 
 def patch_file(relative_path, old, new):
@@ -233,14 +247,30 @@ def _ensure_platform_safe_to_reset():
 
 def reset():
     _ensure_platform_safe_to_reset()
-    docker("down", "-v", "--remove-orphans", check=False, timeout=180)
+    if _root_compose_mode():
+        docker(
+            "rm",
+            "-s",
+            "-f",
+            "postgres",
+            "carrier-api",
+            "pipeline",
+            "runtime-init",
+            check=False,
+            timeout=180,
+        )
+        project = os.environ.get("COMPOSE_PROJECT_NAME") or "incident-agent"
+        run(["docker", "volume", "rm", "-f", f"{project}_postgres_data"], check=False)
+    else:
+        docker("down", "-v", "--remove-orphans", check=False, timeout=180)
     clean_artifacts()
     run(["git", "-C", str(ROOT), "checkout", "HEAD", "--", "platform"])
     run(["git", "-C", str(ROOT), "clean", "-fd", "--", "platform"], check=False)
     _clear_state()
     remove_runtime_repo()
     checkpoint_runtime_repo()
-    docker("up", "-d", "--build", "--wait", timeout=600)
+    up_services = _up_services()
+    docker("up", "-d", "--build", "--wait", *up_services, timeout=600)
     state = wait_pipeline_settled(timeout=60)
     print(f"baseline ready: pipeline={state}")
 

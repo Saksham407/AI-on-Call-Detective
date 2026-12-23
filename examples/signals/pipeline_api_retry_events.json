@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "sig:monitor:sample-retry-events",
+  "incident_id": "mon-sample-retry-events",
+  "connector": "monitor",
+  "kind": "metric",
+  "name": "pipeline.api_retry_events",
+  "service": "logistics-pipeline",
+  "asset": "ops.pipeline_logs",
+  "timestamp": "2026-12-23T11:06:16.937484Z",
+  "ingested_at": "2026-12-23T11:06:16.977387Z",
+  "value": 3.0,
+  "unit": "events",
+  "labels": {
+    "metric": "retry_events",
+    "run_id": "ing-20261223T110612Z-4ce257f9",
+    "status": "succeeded"
+  },
+  "attributes": {
+    "message": "ingestion run ing-20261223T110612Z-4ce257f9 recorded 3 carrier API retry events.",
+    "severity": "warning",
+    "deviation": {
+      "absolute_delta": 3.0,
+      "direction": "higher_is_bad",
+      "threshold_abs": 1.0,
+      "threshold_z": 0.0,
+      "z_score": 3.0
+    }
+  },
+  "raw_ref": {
+    "connector": "postgres",
+    "locator": "ops.pipeline_logs?run_id=ing-20261223T110612Z-4ce257f9&event=carrier_api_retry",
+    "fetched_at": "2026-12-23T11:06:16.977387Z"
+  },
+  "dedupe_key": "sample-retry-events"
+}

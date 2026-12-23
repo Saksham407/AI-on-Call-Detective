@@ -1,0 +1,10 @@
+.git
+.env
+runtime
+traces
+eval/reports
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.pytest_cache
+platform/artifacts

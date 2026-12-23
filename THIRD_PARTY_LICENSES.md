@@ -8,8 +8,9 @@ Direct dependencies declared in this repository:
 | requests | `>=2.31` / `==2.32.3` | Apache-2.0 | `agent/`, `platform/agent/`, `platform/ingestion/` |
 | PyYAML | `==6.0.2` | MIT | `platform/agent/`, `platform/ingestion/`, `platform/api/` |
 | psycopg[binary] | `==3.2.3` | LGPL-3.0-only (the bundled `libpq` is PostgreSQL Licence) | `platform/agent/`, `platform/ingestion/` |
-| fastapi | `==0.115.6` | MIT | `platform/api/` |
-| uvicorn | `==0.34.0` | BSD-3-Clause | `platform/api/` |
+| fastapi | `==0.115.6` | MIT | `platform/api/`, `service/` |
+| uvicorn | `==0.34.0` | BSD-3-Clause | `platform/api/`, `service/` |
+| streamlit | `>=1.38,<2` | Apache-2.0 | `ui/`, `demo/` |
 | pytest | `==8.3.4` | MIT | `platform/ingestion/` (tests) |
 
 Notable transitive dependencies resolved by the above packages:

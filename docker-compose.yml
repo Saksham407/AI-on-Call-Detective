@@ -1,0 +1,100 @@
+name: incident-agent
+
+include:
+  - platform/docker-compose.yml
+
+services:
+  runtime-init:
+    build:
+      context: .
+      dockerfile: service/Dockerfile
+    working_dir: /workspace
+    environment:
+      WORKSPACE_ROOT: /workspace
+      PLATFORM_ROOT: /workspace/platform
+      RUNTIME_REPO: /workspace/runtime/platform-repo
+    volumes:
+      - .:/workspace:ro
+      - ./runtime:/workspace/runtime
+    command: ["python", "platform/scripts/init_platform_repo.py"]
+    restart: "no"
+
+  agent-api:
+    build:
+      context: .
+      dockerfile: service/Dockerfile
+    working_dir: /workspace
+    environment:
+      WORKSPACE_ROOT: /workspace
+      PLATFORM_ROOT: /workspace/platform
+      RUNTIME_REPO: /workspace/runtime/platform-repo
+      ARTIFACTS_DIR: /workspace/platform/artifacts
+      AGENT_READONLY_DATABASE_URL: postgresql://agent_ro:${AGENT_RO_PASSWORD:-agent_ro_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      CONNECTOR_TIMEOUT_MS: ${CONNECTOR_TIMEOUT_MS:-5000}
+      CONNECTOR_MAX_ROWS: ${CONNECTOR_MAX_ROWS:-100}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      AGENT_PROMPT_VERSION: ${AGENT_PROMPT_VERSION:-v1}
+      AGENT_TOKEN_BUDGET: ${AGENT_TOKEN_BUDGET:-120000}
+      AGENT_MAX_TOOL_CALLS: ${AGENT_MAX_TOOL_CALLS:-25}
+      AGENT_MAX_ROUNDS: ${AGENT_MAX_ROUNDS:-3}
+      AGENT_MAX_WALL_CLOCK_SECONDS: ${AGENT_MAX_WALL_CLOCK_SECONDS:-900}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
+    volumes:
+      - .:/workspace:ro
+      - ./runtime:/workspace/runtime
+    ports:
+      - "${AGENT_API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      carrier-api:
+        condition: service_healthy
+      pipeline:
+        condition: service_healthy
+      runtime-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  ui:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+    environment:
+      AGENT_API_URL: http://agent-api:8080
+    ports:
+      - "${UI_PORT:-8501}:8501"
+    depends_on:
+      agent-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  demo-panel:
+    build:
+      context: .
+      dockerfile: demo/Dockerfile
+    environment:
+      WORKSPACE_ROOT: /workspace
+      FAULT_COMPOSE_DIR: /workspace
+      FAULT_UP_SERVICES: postgres carrier-api pipeline agent-api ui
+      COMPOSE_PROJECT_NAME: incident-agent
+      AGENT_API_URL: http://agent-api:8080
+    volumes:
+      - .:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "${DEMO_PANEL_PORT:-8502}:8502"
+    depends_on:
+      agent-api:
+        condition: service_healthy
