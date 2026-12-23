@@ -49,6 +49,23 @@ def run(command, cwd=None, check=True, timeout=600, capture=True):
     return result
 
 
+def git(*args, check=True, capture=True):
+    return run(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "-c",
+            "core.autocrlf=input",
+            "-c",
+            "core.fileMode=false",
+            *args,
+        ],
+        check=check,
+        capture=capture,
+    )
+
+
 def docker(*args, check=True, timeout=600, capture=True):
     return run(["docker", "compose", *args], cwd=COMPOSE_DIR, check=check, timeout=timeout, capture=capture)
 
@@ -159,9 +176,7 @@ def _sha256(path):
 
 
 def _platform_changes():
-    output = run(
-        ["git", "-C", str(ROOT), "status", "--porcelain", "--", "platform"]
-    ).stdout
+    output = git("status", "--porcelain", "--", "platform").stdout
     changes = []
     for line in output.splitlines():
         if not line.strip():
@@ -264,8 +279,8 @@ def reset():
     else:
         docker("down", "-v", "--remove-orphans", check=False, timeout=180)
     clean_artifacts()
-    run(["git", "-C", str(ROOT), "checkout", "HEAD", "--", "platform"])
-    run(["git", "-C", str(ROOT), "clean", "-fd", "--", "platform"], check=False)
+    git("checkout", "HEAD", "--", "platform")
+    git("clean", "-fd", "--", "platform", check=False)
     _clear_state()
     remove_runtime_repo()
     checkpoint_runtime_repo()
