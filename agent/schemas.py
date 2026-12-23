@@ -55,15 +55,75 @@ class Verdict(str, Enum):
 
 
 class FailureDomain(str, Enum):
-    application = "application"
-    configuration = "configuration"
-    dependency = "dependency"
-    infrastructure = "infrastructure"
-    network = "network"
-    data = "data"
-    security = "security"
-    capacity = "capacity"
+    data_pipeline = "data_pipeline"
+    schema_contract = "schema_contract"
+    sql_transformation = "sql_transformation"
+    gcp_service_config = "gcp_service_config"
+    auth_permissions_connectivity = "auth_permissions_connectivity"
+    infrastructure_config_change = "infrastructure_config_change"
+    api_rate_limit_dependency = "api_rate_limit_dependency"
+    data_quality = "data_quality"
+    application_code = "application_code"
     unknown = "unknown"
+    data = "data_pipeline"
+
+    @classmethod
+    def _missing_(cls, value):
+        if not isinstance(value, str):
+            return None
+        key = (
+            value.strip()
+            .lower()
+            .replace("/", "_")
+            .replace(" ", "_")
+            .replace("-", "_")
+        )
+        aliases = {
+            "pipeline": "data_pipeline",
+            "data": "data_pipeline",
+            "data_pipeline": "data_pipeline",
+            "schema": "schema_contract",
+            "contract": "schema_contract",
+            "schema_contract": "schema_contract",
+            "sql": "sql_transformation",
+            "sql_transform": "sql_transformation",
+            "transformation": "sql_transformation",
+            "sql_transformation": "sql_transformation",
+            "gcp": "gcp_service_config",
+            "gcp_service": "gcp_service_config",
+            "gcp_service_or_config": "gcp_service_config",
+            "gcp_service_config": "gcp_service_config",
+            "gcp_degradation_misconfiguration": "gcp_service_config",
+            "auth": "auth_permissions_connectivity",
+            "permissions": "auth_permissions_connectivity",
+            "connectivity": "auth_permissions_connectivity",
+            "network": "auth_permissions_connectivity",
+            "security": "auth_permissions_connectivity",
+            "database_permissions": "auth_permissions_connectivity",
+            "auth_permissions_connectivity": "auth_permissions_connectivity",
+            "infrastructure": "infrastructure_config_change",
+            "configuration": "infrastructure_config_change",
+            "config": "infrastructure_config_change",
+            "infra_config": "infrastructure_config_change",
+            "infrastructure_config_change": "infrastructure_config_change",
+            "dependency": "api_rate_limit_dependency",
+            "capacity": "api_rate_limit_dependency",
+            "api": "api_rate_limit_dependency",
+            "rate_limit": "api_rate_limit_dependency",
+            "api_rate_limiting": "api_rate_limit_dependency",
+            "api_rate_limit_dependency": "api_rate_limit_dependency",
+            "data_quality": "data_quality",
+            "source_data_quality": "data_quality",
+            "application": "application_code",
+            "code": "application_code",
+            "application_code": "application_code",
+            "other": "unknown",
+            "other_unknown": "unknown",
+            "none": "unknown",
+            "unknown": "unknown",
+        }
+        target = aliases.get(key)
+        return cls(target) if target else None
 
 
 class Severity(str, Enum):
@@ -135,7 +195,10 @@ class IncidentContext(BaseModel):
             if isinstance(metadata, dict):
                 candidate = metadata.get("severity") or metadata.get("signal_severity")
                 if candidate is None and isinstance(metadata.get("signal"), dict):
-                    candidate = metadata["signal"].get("severity")
+                    signal_meta = metadata["signal"]
+                    candidate = signal_meta.get("severity")
+                    if candidate is None and isinstance(signal_meta.get("attributes"), dict):
+                        candidate = signal_meta["attributes"].get("severity")
             if candidate is None:
                 candidate = value.get("signal_severity")
             if candidate is not None:
@@ -630,7 +693,12 @@ class ImpactAssessment(BaseModel):
     business_impact_level: str = "unknown"
     sla_breach: bool = False
     downstream_spread: int = 0
+    affected_asset_count: int = 0
+    data_loss_risk: str = "unknown"
+    ongoing: bool | None = None
     severity: Severity = Severity.info
+    severity_tier: str = "SEV4"
+    severity_policy_version: str = ""
     severity_score: float = 0.0
     severity_reasons: list[str] = Field(default_factory=list)
 
@@ -935,6 +1003,7 @@ class Diagnosis(BaseModel):
     verdict: Verdict
     failure_domain: FailureDomain
     severity: Severity
+    severity_tier: str = "SEV4"
     root_cause: RootCause
     causal_chain: list[CausalStep] = Field(default_factory=list)
     timeline: list[TimelineEntry] = Field(default_factory=list)

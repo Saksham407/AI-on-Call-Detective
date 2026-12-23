@@ -1,7 +1,7 @@
 version: 1
 id: gcp_degradation_misconfiguration
 title: Cloud service degradation or misconfiguration
-failure_domain: infrastructure
+failure_domain: gcp_service_config
 description: Generic playbook for managed cloud service degradation, quota, or configuration issues.
 symptom_features:
   - cloud service latency or errors
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: cloud.service_degradation
     statement: A managed cloud service is degraded or unavailable in the affected region.
-    failure_domain: infrastructure
+    failure_domain: gcp_service_config
     component_hint: managed cloud service
     mechanism: provider-side outage, throttling, or regional degradation
     trigger_hint: provider incident or regional event
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: healthy dependency status while only local components fail
   - id: cloud.configuration
     statement: Cloud resource or client configuration changed incorrectly.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: cloud client configuration
     mechanism: wrong endpoint, region, quota, timeout, or service account setting
     trigger_hint: recent configuration or deployment change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: configuration unchanged and valid for the environment
   - id: cloud.credentials
     statement: Credentials or permissions for the cloud identity are missing or expired.
-    failure_domain: security
+    failure_domain: auth_permissions_connectivity
     component_hint: cloud identity
     mechanism: authentication or authorization failure prevents API access
     trigger_hint: credential rotation or policy change

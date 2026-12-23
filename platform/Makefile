@@ -1,10 +1,13 @@
-.PHONY: up test down logs status repo
+.PHONY: up test agent down logs status repo
 
 up:
 	docker compose up -d --build --wait
 
 test:
 	docker compose --profile test run --rm test
+
+agent:
+	docker compose --profile agent run --rm agent
 
 down:
 	docker compose down

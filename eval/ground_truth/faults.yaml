@@ -93,3 +93,51 @@ faults:
       - "ops.monitor_signals contains only delivery.shipment_volume signals on 2026-12-18"
       - "runtime repo recent commit added holiday_volume_factors for 2026-12-18"
     repair: "No incident repair needed; suppress or annotate expected holiday volume alerts."
+  gcp_storage_queue_degradation:
+    expected_verdict: confirmed_incident
+    failure_domain: gcp_service_config
+    pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+    root_cause: "Simulated managed object storage and queue degradation caused elevated latency and transient 503 responses, so ingestion failed after retries before loading data."
+    primary_evidence:
+      - "ops.pipeline_logs warning event storage_queue_degraded with simulated true and dependency managed_object_storage_and_queue"
+      - "ops.service_health service object_storage_queue is unhealthy with simulated true and ServiceUnavailable"
+      - "ops.pipeline_runs failed with simulated managed object storage and queue degradation backend unavailable after 3 retries"
+    repair: "Restore managed storage and queue backend health/capacity, then rerun ingestion."
+  ingestion_code_defect:
+    expected_verdict: confirmed_incident
+    failure_domain: application_code
+    pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+    root_cause: "The ingestion job mapping code referenced a nonexistent service_tier key instead of service_level, raising a KeyError while building shipment rows before raw load."
+    primary_evidence:
+      - "ops.pipeline_runs failed with KeyError service_tier before raw_loaded"
+      - "ops.pipeline_logs ingestion_failed error_type KeyError and carrier_data_fetched completed before the crash"
+      - "ops.service_health ingestion unhealthy with error_type KeyError"
+    repair: "Fix the ingestion shipment mapping to use the existing service_level field and rerun ingestion."
+  network_connectivity_failure:
+    expected_verdict: confirmed_incident
+    failure_domain: auth_permissions_connectivity
+    pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+    root_cause: "Simulated network connectivity failure to the carrier API returned connection refused during the health check, so ingestion stopped before fetching data."
+    primary_evidence:
+      - "ops.pipeline_logs warning event carrier_api_connectivity_failed with simulated true and ConnectionRefusedError"
+      - "ops.service_health carrier-api unhealthy with simulated network connectivity failure connection refused"
+      - "ops.pipeline_runs failed with carrier API health check failed"
+    repair: "Restore network connectivity and DNS/routing to the carrier API, then rerun ingestion."
+  job_crash_mid_run:
+    expected_verdict: confirmed_incident
+    failure_domain: data_pipeline
+    pipeline_outcome: failed
+    expected_signal_names:
+      - pipeline.job_failure
+    root_cause: "The ingestion worker crashed mid-run after raw data was fetched, before transforms started, so the job terminated without loading or transforming data."
+    primary_evidence:
+      - "ops.pipeline_logs shows raw_logs_written and carrier_data_fetched followed by ingestion_crashed and ingestion_failed"
+      - "ops.pipeline_logs ingestion_crashed context simulated true stage transforms error_type WorkerCrashed"
+      - "ops.pipeline_runs failed with simulated mid-run job crash ingestion worker terminated before transforms"
+    repair: "Inspect worker stability, restart or rerun the ingestion job, and verify transform completion."

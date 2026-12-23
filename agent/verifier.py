@@ -114,6 +114,19 @@ def _normalize_text(value):
     return re.sub(r"\s+", " ", str(value or "").strip().strip("\"'`")).lower()
 
 
+def evidence_is_unavailable(evidence):
+    if not isinstance(evidence, dict):
+        return False
+    content = evidence.get("masked_content")
+    if content is None:
+        content = evidence.get("content")
+    if isinstance(content, dict) and content.get("trust") == "untrusted" and "data" in content:
+        content = content["data"]
+    if not isinstance(content, dict):
+        return False
+    return content.get("available") is False or content.get("missing") is True
+
+
 def _evidence_search_payload(evidence):
     if not isinstance(evidence, dict):
         return {}
@@ -794,6 +807,8 @@ def collect_direct_evidence_ids(output, report, evidence_store, direct_sources):
     direct = []
     for evidence_id in collect_cited_evidence(output):
         evidence = evidence_store.get(evidence_id) or {}
+        if evidence_is_unavailable(evidence):
+            continue
         source = str(evidence.get("source") or "").lower()
         if source in direct_sources and (
             evidence_id in verified_ids or evidence_id in output.root_cause.evidence_ids

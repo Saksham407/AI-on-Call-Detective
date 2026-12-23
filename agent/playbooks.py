@@ -215,7 +215,7 @@ class PlaybookLibrary:
                 for item in sorted(playbook.evidence_to_collect, key=lambda step: step.order)[:4]
             ],
             "look_alike_causes": [item[:90] for item in playbook.look_alike_causes[:2]],
-            "symptom_vs_cause": playbook.symptom_vs_cause[:130],
+            "symptom_vs_cause": playbook.symptom_vs_cause[:115],
             "severity_hints": [item[:90] for item in playbook.severity_hints[:2]],
             "missing_to_report": [item[:90] for item in playbook.missing_to_report[:2]],
         }

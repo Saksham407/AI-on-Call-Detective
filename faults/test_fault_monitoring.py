@@ -121,7 +121,7 @@ class FaultMonitoringTest(unittest.TestCase):
 
     def test_each_fault_emits_generic_monitoring_signals(self):
         names = _fault_names()
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 11)
         rows = []
         for name in names:
             injected = _run_cli("inject", name, timeout=1200)

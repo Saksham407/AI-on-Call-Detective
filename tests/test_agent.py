@@ -656,6 +656,101 @@ def setting_history_connectors(failed_record=None):
 
 
 class AgentStateMachineTests(unittest.TestCase):
+    def test_missing_data_source_still_produces_inconclusive_report(self):
+        unavailable_logs = {
+            "id": LOGS_EVIDENCE_ID,
+            "source": "logs",
+            "arguments": {"limit": 5},
+            "timestamp": "2026-01-01T00:00:06Z",
+            "content": {
+                "trust": "untrusted",
+                "untrusted": True,
+                "data": {
+                    "available": False,
+                    "missing": True,
+                    "records": [],
+                    "error": "logs source unavailable",
+                },
+            },
+            "masked_content": {
+                "available": False,
+                "missing": True,
+                "records": [],
+                "error": "logs source unavailable",
+            },
+            "sha256": "2" * 64,
+        }
+        registry = fake_connectors()
+        registry["logs"] = FakeConnector("logs", unavailable_logs)
+        diagnose = json.loads(json.dumps(diagnose_response()))
+        diagnose["root_cause"].update(
+            {
+                "summary": "The logs source is unavailable for this incident.",
+                "mechanism": "logs source unavailable",
+                "evidence_quote": "logs source unavailable",
+            }
+        )
+        diagnose["causal_chain"][0].update(
+            {
+                "claim": "The logs source is unavailable.",
+                "mechanism": "logs source unavailable",
+                "evidence_quote": "logs source unavailable",
+            }
+        )
+        for entry in diagnose["timeline"]:
+            entry.update(
+                {
+                    "description": "logs source unavailable",
+                    "evidence_quote": "logs source unavailable",
+                }
+            )
+        for asset in diagnose["affected_assets"]:
+            asset.update(
+                {
+                    "impact": "logs source unavailable",
+                    "evidence_quote": "logs source unavailable",
+                }
+            )
+        for rejected in diagnose["rejected_hypotheses"]:
+            rejected.update(
+                {
+                    "reason_rejected": "logs source unavailable",
+                    "evidence_quote": "logs source unavailable",
+                }
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    diagnose,
+                    skeptic_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=registry,
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
+            self.assertEqual(result.diagnosis.confidence.level.value, "low")
+            self.assertTrue(result.diagnosis.missing_evidence)
+            confidence_event = next(
+                event for event in result.trace_events if event.step == "CONFIDENCE"
+            )
+            self.assertFalse(
+                confidence_event.attributes["confidence_features"][
+                    "direct_confirming_query"
+                ]
+            )
+            self.assertEqual(
+                confidence_event.attributes["confidence_features"]["source_types"], []
+            )
+
     def test_full_loop_generates_diagnosis_trace_and_replays(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

@@ -1,7 +1,7 @@
 version: 1
 id: api_rate_limit_dependency
 title: API, rate limit, or external dependency failure
-failure_domain: dependency
+failure_domain: api_rate_limit_dependency
 description: Generic playbook for third-party API failures, throttling, and dependency degradation.
 symptom_features:
   - external API errors or timeouts
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: api.rate_limit
     statement: The external API is throttling requests due to rate or quota limits.
-    failure_domain: capacity
+    failure_domain: api_rate_limit_dependency
     component_hint: external API quota
     mechanism: request rate or quota exceeds allowed limits, causing retries or failures
     trigger_hint: traffic increase or quota change
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: normal success responses and no retry cluster
   - id: api.dependency_degradation
     statement: The external dependency is slow, unavailable, or returning errors.
-    failure_domain: dependency
+    failure_domain: api_rate_limit_dependency
     component_hint: external dependency
     mechanism: provider-side latency, outage, or partial failure
     trigger_hint: provider incident or dependency change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: healthy dependency status and normal latency
   - id: api.client_configuration
     statement: Client configuration such as timeout, retry, or endpoint is misconfigured.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: API client configuration
     mechanism: incorrect timeout, retry, endpoint, or credential setting causes failures
     trigger_hint: configuration or deployment change

@@ -23,6 +23,10 @@ FAULTS = {
     "bad_config_value": "configuration",
     "duplicate_malformed_source": "source_data",
     "holiday_false_alarm": "false_alarm",
+    "gcp_storage_queue_degradation": "dependency",
+    "ingestion_code_defect": "code",
+    "network_connectivity_failure": "network",
+    "job_crash_mid_run": "runtime",
 }
 
 
@@ -419,6 +423,92 @@ def apply_holiday_false_alarm():
     )
 
 
+def apply_gcp_storage_queue_degradation():
+    patch_file(
+        "ingestion/app/ingest.py",
+        "        logger.info(\"postgres_healthy\", \"postgres connection verified\", {\"latency_ms\": pg_latency})\n",
+        "        logger.info(\"postgres_healthy\", \"postgres connection verified\", {\"latency_ms\": pg_latency})\n"
+        "        logger.warning(\n"
+        "            \"storage_queue_degraded\",\n"
+        "            \"simulated managed object storage and queue degradation: elevated latency and transient 503 responses\",\n"
+        "            {\n"
+        "                \"simulated\": True,\n"
+        "                \"dependency\": \"managed_object_storage_and_queue\",\n"
+        "                \"retry_attempts\": 3,\n"
+        "                \"status_code\": 503,\n"
+        "            },\n"
+        "        )\n"
+        "        record_service_health(\n"
+        "            conn,\n"
+        "            run_id,\n"
+        "            \"object_storage_queue\",\n"
+        "            \"unhealthy\",\n"
+        "            1850.0,\n"
+        "            {\n"
+        "                \"simulated\": True,\n"
+        "                \"degradation\": \"elevated latency and transient 503 responses\",\n"
+        "                \"error_type\": \"ServiceUnavailable\",\n"
+        "            },\n"
+        "        )\n"
+        "        conn.commit()\n"
+        "        raise RuntimeError(\n"
+        "            \"simulated managed object storage and queue degradation: backend unavailable after 3 retries\"\n"
+        "        )\n",
+    )
+
+
+def apply_ingestion_code_defect():
+    patch_file(
+        "ingestion/app/ingest.py",
+        "        clean.get(\"service_level\"),\n",
+        "        clean[\"service_tier\"],\n",
+    )
+
+
+def apply_network_connectivity_failure():
+    patch_file(
+        "ingestion/app/client.py",
+        "    def _get(self, path, params=None, authenticated=True):\n"
+        "        url = f\"{self.base_url}{path}\"\n",
+        "    def _get(self, path, params=None, authenticated=True):\n"
+        "        if self.logger is not None:\n"
+        "            self.logger.warning(\n"
+        "                \"carrier_api_connectivity_failed\",\n"
+        "                \"simulated network connectivity failure: connection refused\",\n"
+        "                {\n"
+        "                    \"simulated\": True,\n"
+        "                    \"error_type\": \"ConnectionRefusedError\",\n"
+        "                    \"path\": path,\n"
+        "                },\n"
+        "            )\n"
+        "        raise CarrierAPIError(\n"
+        "            \"simulated network connectivity failure: connection refused\"\n"
+        "        )\n"
+        "        url = f\"{self.base_url}{path}\"\n",
+    )
+    patch_file(
+        "ingestion/app/ingest.py",
+        "            {\"healthy\": api_ok, \"latency_ms\": api_latency, \"dataset\": api_details.get(\"dataset\")},\n",
+        "            {\"healthy\": api_ok, \"latency_ms\": api_latency, \"dataset\": api_details.get(\"dataset\"), \"error\": api_details.get(\"error\")},\n",
+    )
+
+
+def apply_job_crash_mid_run():
+    patch_file(
+        "ingestion/app/ingest.py",
+        "        transforms_started = time.perf_counter()\n",
+        "        logger.error(\n"
+        "            \"ingestion_crashed\",\n"
+        "            \"simulated mid-run job crash: worker terminated before transforms\",\n"
+        "            {\"simulated\": True, \"stage\": \"transforms\", \"error_type\": \"WorkerCrashed\"},\n"
+        "        )\n"
+        "        raise RuntimeError(\n"
+        "            \"simulated mid-run job crash: ingestion worker terminated before transforms\"\n"
+        "        )\n"
+        "        transforms_started = time.perf_counter()\n",
+    )
+
+
 FAULT_HANDLERS = {
     "upstream_field_renamed": (apply_upstream_field_renamed, "files"),
     "sql_join_duplicates": (apply_sql_join_duplicates, "files"),
@@ -427,6 +517,10 @@ FAULT_HANDLERS = {
     "bad_config_value": (apply_bad_config_value, "files"),
     "duplicate_malformed_source": (apply_duplicate_malformed_source, "files"),
     "holiday_false_alarm": (apply_holiday_false_alarm, "files"),
+    "gcp_storage_queue_degradation": (apply_gcp_storage_queue_degradation, "files"),
+    "ingestion_code_defect": (apply_ingestion_code_defect, "files"),
+    "network_connectivity_failure": (apply_network_connectivity_failure, "files"),
+    "job_crash_mid_run": (apply_job_crash_mid_run, "files"),
 }
 
 

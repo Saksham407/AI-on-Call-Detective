@@ -1,7 +1,7 @@
 version: 1
 id: schema_data_contract
 title: Schema or data contract mismatch
-failure_domain: data
+failure_domain: schema_contract
 description: Generic playbook for column, type, nullability, or contract drift.
 symptom_features:
   - schema mismatch
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: schema.contract_change
     statement: An upstream producer changed the schema or contract before consumers updated.
-    failure_domain: data
+    failure_domain: schema_contract
     component_hint: upstream producer or contract
     mechanism: producer output no longer matches the expected contract
     trigger_hint: recent schema or producer change
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: schema matches the contract and no contract violation is present
   - id: schema.consumer_assumption
     statement: A consumer assumes a schema or nullability rule that the source does not guarantee.
-    failure_domain: data
+    failure_domain: schema_contract
     component_hint: consumer transformation
     mechanism: consumer code or query expects a field or type not present in valid input
     trigger_hint: recent consumer code or configuration change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: consumer configuration agrees with the source contract
   - id: schema.invalid_data
     statement: Source data contains values that violate an otherwise valid contract.
-    failure_domain: data
+    failure_domain: schema_contract
     component_hint: source data
     mechanism: malformed, null, or out-of-range values break parsing or quality checks
     trigger_hint: source data quality regression

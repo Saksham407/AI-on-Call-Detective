@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent.impact import assess_impact, compute_severity
+from agent.impact import assess_impact, compute_severity, load_severity_policy
 from agent.schemas import DiagnoseOutput, IncidentContext, Severity
 
 
@@ -31,6 +31,56 @@ class SeverityTests(unittest.TestCase):
         result = compute_severity("", False, 0, fallback=Severity.high)
         self.assertEqual(result["severity"], Severity.high)
         self.assertTrue(any("retained reported severity" in item for item in result["reasons"]))
+        self.assertEqual(result["severity_tier"], "SEV2")
+
+    def test_severity_tiers_come_from_versioned_config_with_reasons(self):
+        policy = load_severity_policy()
+        self.assertEqual(policy["version"], "1.0")
+        self.assertEqual(
+            list(policy["tiers"].keys()), ["SEV1", "SEV2", "SEV3", "SEV4"]
+        )
+        sev1 = compute_severity(
+            "critical outage",
+            True,
+            3,
+            affected_assets=["marts.orders", "marts.delivery", "api.orders"],
+            data_loss_risk="confirmed",
+            ongoing=True,
+        )
+        self.assertEqual(sev1["severity_tier"], "SEV1")
+        self.assertIn("policy version 1.0", " ".join(sev1["reasons"]).lower())
+        reasons = " ".join(sev1["reasons"]).lower()
+        self.assertIn("business impact", reasons)
+        self.assertIn("affected assets", reasons)
+        self.assertIn("data loss risk", reasons)
+        self.assertIn("ongoing", reasons)
+        sev2 = compute_severity(
+            "major degraded service",
+            False,
+            1,
+            affected_assets=["marts.orders"],
+            data_loss_risk="none",
+            ongoing=False,
+        )
+        self.assertEqual(sev2["severity_tier"], "SEV2")
+        sev3 = compute_severity(
+            "some subset affected",
+            False,
+            1,
+            affected_assets=["marts.orders"],
+            data_loss_risk="none",
+            ongoing=False,
+        )
+        self.assertEqual(sev3["severity_tier"], "SEV3")
+        sev4 = compute_severity(
+            "minor cosmetic issue",
+            False,
+            0,
+            affected_assets=[],
+            data_loss_risk="none",
+            ongoing=False,
+        )
+        self.assertEqual(sev4["severity_tier"], "SEV4")
 
 
 def make_output(impact=None):
@@ -132,6 +182,8 @@ class ImpactAssessmentTests(unittest.TestCase):
         self.assertTrue(impact.sla_breach)
         self.assertEqual(impact.downstream_spread, 3)
         self.assertEqual(impact.severity, Severity.critical)
+        self.assertEqual(impact.severity_tier, "SEV1")
+        self.assertEqual(impact.severity_policy_version, "1.0")
         self.assertIn("marts.orders_summary", impact.downstream_impact)
         self.assertTrue(impact.severity_reasons)
 

@@ -152,10 +152,53 @@ class ReadOnlyGuardTests(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
 
     def test_compose_uses_readonly_volume_mounts(self):
+        import yaml
+
         text = (ROOT / "platform" / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("..:/workspace:ro", text)
         self.assertIn("./warehouse/init:/docker-entrypoint-initdb.d:ro", text)
         self.assertIn("AGENT_READONLY_DATABASE_URL", text)
+        agent = yaml.safe_load(text)["services"]["agent"]
+        self.assertEqual(agent["build"]["dockerfile"], "agent/Dockerfile")
+        self.assertTrue(agent["read_only"])
+        self.assertEqual(str(agent["user"]), "10001:10001")
+        self.assertIn("ALL", agent["cap_drop"])
+        self.assertTrue(
+            any("no-new-privileges" in item for item in agent["security_opt"])
+        )
+        self.assertTrue(agent["volumes"])
+        for mount in agent["volumes"]:
+            self.assertTrue(str(mount).endswith(":ro"), mount)
+        env = agent["environment"]
+        self.assertIn("AGENT_READONLY_DATABASE_URL", env)
+        allowed = {
+            "WORKSPACE_ROOT",
+            "PLATFORM_ROOT",
+            "RUNTIME_REPO",
+            "ARTIFACTS_DIR",
+            "AGENT_READONLY_DATABASE_URL",
+            "LLM_MODEL",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+        }
+        self.assertTrue(set(env).issubset(allowed), set(env) - allowed)
+        for forbidden in (
+            "CARRIER_API_TOKEN",
+            "POSTGRES_PASSWORD",
+            "DATABASE_URL",
+            "ADMIN_DATABASE_URL",
+            "PLATFORM_ADMIN_DATABASE_URL",
+            "WEBHOOK_SIGNING_SECRET",
+            "INGESTION_DB_PASSWORD",
+        ):
+            self.assertNotIn(forbidden, env)
+        dockerfile = (ROOT / "platform" / "agent" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("USER 10001:10001", dockerfile)
+        self.assertIn("PYTHONPATH=/workspace", dockerfile)
+        self.assertNotIn("ADMIN_DATABASE_URL", dockerfile)
+        self.assertNotIn("CARRIER_API_TOKEN", dockerfile)
 
     def test_connector_registry_has_all_required_connectors(self):
         names = {item["name"] for item in list_connectors()}

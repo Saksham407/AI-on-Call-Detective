@@ -15,30 +15,78 @@ def _first(record, keys):
     return None
 
 
+def _nested_signal(record):
+    value = record.get("signal") if isinstance(record, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _merged_labels(record):
+    labels = {}
+    top = record.get("labels") if isinstance(record, dict) else None
+    if isinstance(top, dict):
+        labels.update(top)
+    inner = _nested_signal(record).get("labels")
+    if isinstance(inner, dict):
+        labels.update(inner)
+    return labels
+
+
+def signal_run_id(record):
+    if not isinstance(record, dict):
+        return None
+    labels = _merged_labels(record)
+    for key in ("run_id", "pipeline_run_id"):
+        value = labels.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    inner = _nested_signal(record)
+    for container in (inner, record):
+        for key in ("run_id", "pipeline_run_id"):
+            value = container.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
+    return None
+
+
+def signal_timestamp(record):
+    if not isinstance(record, dict):
+        return None
+    inner = _nested_signal(record)
+    for container in (record, inner):
+        for key in (
+            "timestamp",
+            "ts",
+            "time",
+            "emitted_at",
+            "recorded_at",
+            "started_at",
+            "checked_at",
+            "date",
+            "ingested_at",
+        ):
+            parsed = parse_timestamp(container.get(key))
+            if parsed is not None:
+                return parsed
+    return None
+
+
 def _signal_view(record, index):
-    labels = record.get("labels") if isinstance(record.get("labels"), dict) else {}
-    timestamp = None
-    for key in (
-        "timestamp",
-        "ts",
-        "time",
-        "emitted_at",
-        "recorded_at",
-        "started_at",
-        "checked_at",
-        "date",
-    ):
-        parsed = parse_timestamp(record.get(key))
-        if parsed is not None:
-            timestamp = parsed
-            break
-    service = _first(record, ("service", "component", "pipeline_name"))
-    asset = _first(record, ("asset", "resource", "target", "table"))
-    run_id = _first(record, ("run_id", "pipeline_run_id")) or (
-        str(labels.get("run_id")) if labels.get("run_id") else None
+    inner = _nested_signal(record)
+    labels = _merged_labels(record)
+    timestamp = signal_timestamp(record)
+    service = _first(record, ("service", "component", "pipeline_name")) or _first(
+        inner, ("service", "component", "pipeline_name")
     )
-    name = _first(record, ("name", "metric_name", "metric", "signal_name", "alert", "event"))
-    signal_id = _first(record, ("id", "signal_id", "alert_id"))
+    asset = _first(record, ("asset", "resource", "target", "table")) or _first(
+        inner, ("asset", "resource", "target", "table")
+    )
+    run_id = signal_run_id(record)
+    name = _first(record, ("name", "metric_name", "metric", "signal_name", "alert", "event")) or _first(
+        inner, ("name", "metric_name", "metric", "signal_name", "alert", "event")
+    )
+    signal_id = _first(record, ("id", "signal_id", "alert_id")) or _first(
+        inner, ("id", "signal_id", "alert_id")
+    )
     if not signal_id:
         digest = hashlib.sha1(
             json.dumps(
@@ -54,7 +102,18 @@ def _signal_view(record, index):
             ).encode("utf-8")
         ).hexdigest()[:12]
         signal_id = f"signal-{digest}"
-    severity = str(record.get("severity") or "info").strip().lower()
+    attributes = record.get("attributes") if isinstance(record.get("attributes"), dict) else {}
+    inner_attributes = inner.get("attributes") if isinstance(inner.get("attributes"), dict) else {}
+    severity = (
+        record.get("severity")
+        or inner.get("severity")
+        or attributes.get("severity")
+        or inner_attributes.get("severity")
+        or "info"
+    )
+    if not isinstance(severity, str):
+        severity = str(severity)
+    severity = severity.strip().lower()
     return {
         "index": index,
         "id": signal_id,

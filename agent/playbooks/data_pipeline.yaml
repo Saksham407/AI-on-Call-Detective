@@ -1,7 +1,7 @@
 version: 1
 id: data_pipeline
 title: Data pipeline failure
-failure_domain: data
+failure_domain: data_pipeline
 description: Generic playbook for batch or streaming pipeline execution failures.
 symptom_features:
   - pipeline job failed
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: data_pipeline.upstream_empty
     statement: Upstream input was empty or delayed, so the pipeline had no data to process.
-    failure_domain: data
+    failure_domain: data_pipeline
     component_hint: upstream source or ingestion stage
     mechanism: missing or late upstream input starves downstream processing
     trigger_hint: upstream delay or source gap
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: upstream rows are present and the run failed after loading them
   - id: data_pipeline.execution_failure
     statement: The pipeline job itself failed during execution or was interrupted.
-    failure_domain: data
+    failure_domain: data_pipeline
     component_hint: pipeline job
     mechanism: runtime exception, crash, timeout, or incomplete execution
     trigger_hint: recent deployment, resource pressure, or data error
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: successful run with expected output and no error entries
   - id: data_pipeline.schedule_or_trigger
     statement: The pipeline was not scheduled, triggered, or completed its handoff.
-    failure_domain: data
+    failure_domain: data_pipeline
     component_hint: scheduler or orchestrator
     mechanism: missing trigger or stalled orchestration prevents the job from running
     trigger_hint: schedule change or orchestrator issue

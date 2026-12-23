@@ -22,7 +22,7 @@ from agent.playbooks import (
 )
 from agent.state_machine import IncidentAgent
 from agent.config import AgentSettings
-from agent.schemas import TokenUsage
+from agent.schemas import FailureDomain, TokenUsage
 from agent.llm import LLMResponse
 
 EXPECTED_FILES = {
@@ -53,6 +53,35 @@ FORBIDDEN_GENERIC_TERMS = (
 
 
 class PlaybookLibraryTests(unittest.TestCase):
+    def test_failure_domain_enum_covers_required_categories(self):
+        self.assertEqual(
+            {item.value for item in FailureDomain},
+            {
+                "data_pipeline",
+                "schema_contract",
+                "sql_transformation",
+                "gcp_service_config",
+                "auth_permissions_connectivity",
+                "infrastructure_config_change",
+                "api_rate_limit_dependency",
+                "data_quality",
+                "application_code",
+                "unknown",
+            },
+        )
+        self.assertEqual(FailureDomain("data"), FailureDomain.data_pipeline)
+        self.assertEqual(
+            FailureDomain("configuration"), FailureDomain.infrastructure_config_change
+        )
+        with self.assertRaises(ValueError):
+            FailureDomain("not_a_domain")
+        library = PlaybookLibrary()
+        for playbook in library.load().values():
+            with self.subTest(playbook=playbook.id):
+                self.assertIsInstance(playbook.failure_domain, FailureDomain)
+                for hypothesis in playbook.competing_hypotheses:
+                    self.assertIsInstance(hypothesis.failure_domain, FailureDomain)
+
     def test_all_failure_classes_are_present_and_valid(self):
         library = PlaybookLibrary()
         playbooks = library.load()

@@ -1,7 +1,7 @@
 version: 1
 id: data_quality_source_data
 title: Data quality or source data problem
-failure_domain: data
+failure_domain: data_quality
 description: Generic playbook for quality checks, source anomalies, and data reconciliation failures.
 symptom_features:
   - data quality check failed
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: dq.source_data_regression
     statement: Source data changed in volume, completeness, or distribution.
-    failure_domain: data
+    failure_domain: data_quality
     component_hint: source data
     mechanism: missing, duplicated, null, or shifted source records break quality checks
     trigger_hint: upstream source change or partial delivery
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: source metrics within baseline and no anomaly
   - id: dq.rule_threshold_change
     statement: A quality rule or threshold changed and now flags otherwise normal data.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: quality rule or threshold
     mechanism: changed threshold or rule definition changes pass/fail behavior
     trigger_hint: configuration or code change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: thresholds unchanged and consistent with normal data volume
   - id: dq.pipeline_logic
     statement: Pipeline logic produced incorrect or incomplete derived data.
-    failure_domain: application
+    failure_domain: application_code
     component_hint: transformation or pipeline logic
     mechanism: incorrect aggregation, filter, or join causes quality failure
     trigger_hint: recent code or configuration change

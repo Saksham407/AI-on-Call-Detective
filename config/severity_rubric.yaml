@@ -1,0 +1,85 @@
+version: "1.0"
+description: Versioned severity rubric mapping business impact, affected assets, data loss risk, and ongoing state to SEV1-SEV4.
+tiers:
+  SEV1:
+    legacy_severity: critical
+    min_score: 8
+    description: Severe ongoing impact with broad business disruption or confirmed data loss.
+  SEV2:
+    legacy_severity: high
+    min_score: 4
+    description: Major degradation with material business or asset impact.
+  SEV3:
+    legacy_severity: medium
+    min_score: 2
+    description: Contained impact requiring investigation and timely remediation.
+  SEV4:
+    legacy_severity: low
+    min_score: 0
+    description: Minor or no current impact; monitor or handle as routine.
+scoring:
+  weights:
+    business_impact:
+      critical: 4
+      high: 3
+      medium: 2
+      low: 1
+      info: 0
+      none: 0
+      unknown: 0
+    affected_assets:
+      per_asset: 1
+      cap: 2
+    data_loss_risk:
+      confirmed: 3
+      likely: 2
+      possible: 1
+      none: 0
+      unknown: 0
+    ongoing:
+      "true": 2
+      "false": 0
+    sla_breach: 2
+  legacy_thresholds:
+    critical: 7
+    high: 4
+    medium: 2
+    low: 1
+  data_loss_terms:
+    confirmed:
+      - data loss
+      - data lost
+      - lost data
+      - corrupted
+      - corrupt
+      - destroyed
+      - rows deleted
+      - data deleted
+      - deleted data
+    likely:
+      - missing rows
+      - truncated
+      - overwritten
+      - dropped rows
+    possible:
+      - missing data
+      - incomplete data
+      - duplicate rows
+      - malformed
+      - invalid rows
+      - stale data
+  ongoing_terms:
+    "true":
+      - ongoing
+      - still failing
+      - continuing
+      - in progress
+      - unresolved
+      - actively impacting
+      - active
+    "false":
+      - resolved
+      - mitigated
+      - recovered
+      - fixed
+      - closed

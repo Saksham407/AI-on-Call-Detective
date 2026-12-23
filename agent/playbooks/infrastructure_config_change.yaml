@@ -1,7 +1,7 @@
 version: 1
 id: infrastructure_config_change
 title: Infrastructure or configuration change
-failure_domain: configuration
+failure_domain: infrastructure_config_change
 description: Generic playbook for deployment, configuration, and infrastructure change regressions.
 symptom_features:
   - behavior changed after deployment
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: change.recent_config
     statement: A recent configuration change altered behavior or thresholds.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: configuration
     mechanism: changed setting or threshold produces the observed symptom
     trigger_hint: configuration commit or deployment
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: no relevant configuration change near onset
   - id: change.code_deployment
     statement: A recent code or application deployment introduced a regression.
-    failure_domain: application
+    failure_domain: application_code
     component_hint: application deployment
     mechanism: new code path changes behavior or fails under current inputs
     trigger_hint: code deployment
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: no relevant commit in the recent history window
   - id: change.infrastructure
     statement: Infrastructure state, capacity, or environment changed.
-    failure_domain: infrastructure
+    failure_domain: infrastructure_config_change
     component_hint: infrastructure resource
     mechanism: resource limits, scaling, storage, or environment changes alter behavior
     trigger_hint: infrastructure change or capacity event

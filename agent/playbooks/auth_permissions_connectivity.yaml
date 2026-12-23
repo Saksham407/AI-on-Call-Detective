@@ -1,7 +1,7 @@
 version: 1
 id: auth_permissions_connectivity
 title: Authentication, permissions, or connectivity failure
-failure_domain: security
+failure_domain: auth_permissions_connectivity
 description: Generic playbook for authentication, authorization, and network connectivity issues.
 symptom_features:
   - permission denied or insufficient privilege
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: auth.role_permissions
     statement: The identity used by the failing component lacks required privileges.
-    failure_domain: security
+    failure_domain: auth_permissions_connectivity
     component_hint: configured job identity or role
     mechanism: missing grant or revoked privilege on a required resource
     trigger_hint: role, grant, or policy change
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: required privileges present and effective
   - id: auth.wrong_identity
     statement: The failing component is using the wrong identity or credential.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: credential or role configuration
     mechanism: misconfigured connection string, role, or secret reference
     trigger_hint: configuration or secret change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: correct identity configured and unchanged
   - id: auth.connectivity
     statement: Network connectivity or endpoint availability prevents access.
-    failure_domain: network
+    failure_domain: auth_permissions_connectivity
     component_hint: network path or endpoint
     mechanism: DNS, firewall, routing, port, or service availability failure
     trigger_hint: network or endpoint change

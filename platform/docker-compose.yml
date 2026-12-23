@@ -94,19 +94,32 @@ services:
     profiles: ["agent"]
     build:
       context: .
-      dockerfile: ingestion/Dockerfile
+      dockerfile: agent/Dockerfile
     working_dir: /workspace
+    read_only: true
+    user: "10001:10001"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     environment:
       WORKSPACE_ROOT: /workspace
       PLATFORM_ROOT: /workspace/platform
       RUNTIME_REPO: /workspace/runtime/platform-repo
+      ARTIFACTS_DIR: /workspace/platform/artifacts
       AGENT_READONLY_DATABASE_URL: postgresql://agent_ro:${AGENT_RO_PASSWORD:-agent_ro_fake_password_do_not_use}@postgres:5432/${POSTGRES_DB:-logistics}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
     volumes:
       - ..:/workspace:ro
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["python", "-c", "import connectors; print(len(connectors.CONNECTORS))"]
+    command: ["python", "-m", "agent", "--help"]
 
 volumes:
   postgres_data:

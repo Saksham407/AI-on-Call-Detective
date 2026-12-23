@@ -1,7 +1,7 @@
 version: 1
 id: sql_transformation
 title: SQL or transformation logic error
-failure_domain: application
+failure_domain: sql_transformation
 description: Generic playbook for incorrect, slow, or failing SQL and transformations.
 symptom_features:
   - query failed or timed out
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: sql.logic_change
     statement: A recent SQL or transformation change altered output logic.
-    failure_domain: application
+    failure_domain: sql_transformation
     component_hint: transformation or query
     mechanism: changed join, filter, aggregation, or cast changes results
     trigger_hint: recent code or configuration change
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: no relevant logic change near onset
   - id: sql.data_shift
     statement: Input data distribution changed while transformation logic stayed correct.
-    failure_domain: data
+    failure_domain: data_quality
     component_hint: source data
     mechanism: new categories, nulls, or volume change break assumptions or alter aggregates
     trigger_hint: upstream data change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: input distributions match baseline
   - id: sql.resource_limit
     statement: The transformation exceeded resource or timeout limits.
-    failure_domain: capacity
+    failure_domain: api_rate_limit_dependency
     component_hint: query execution environment
     mechanism: large scan, spill, or lock contention exceeds execution limits
     trigger_hint: volume growth or concurrent load

@@ -1,7 +1,7 @@
 version: 1
 id: framework_application_code
 title: Framework or application code failure
-failure_domain: application
+failure_domain: application_code
 description: Generic playbook for application runtime, framework, and library code failures.
 symptom_features:
   - application exception or traceback
@@ -12,7 +12,7 @@ symptom_features:
 competing_hypotheses:
   - id: app.code_regression
     statement: Application or framework code contains a regression triggered by current inputs.
-    failure_domain: application
+    failure_domain: application_code
     component_hint: application code
     mechanism: unhandled exception or incorrect branch in application code
     trigger_hint: recent deployment or code change
@@ -27,7 +27,7 @@ competing_hypotheses:
       expected: no relevant code change in the recent history
   - id: app.configuration
     statement: Application configuration or environment is invalid for the running code.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: application configuration
     mechanism: missing or wrong environment value, endpoint, or feature flag
     trigger_hint: configuration or deployment change
@@ -42,7 +42,7 @@ competing_hypotheses:
       expected: configuration valid and unchanged
   - id: app.input_contract
     statement: Unexpected input or dependency response triggers application failure.
-    failure_domain: data
+    failure_domain: data_pipeline
     component_hint: input or dependency response
     mechanism: null, malformed, or unexpected response breaks application assumptions
     trigger_hint: upstream data or dependency change

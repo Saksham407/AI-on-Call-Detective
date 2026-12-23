@@ -23,7 +23,12 @@ from agent.config_roles import (
     extract_role_candidates,
     indicates_permission_failure,
 )
-from agent.grouping import group_evidence_records, group_signals
+from agent.grouping import (
+    group_evidence_records,
+    group_signals,
+    signal_run_id,
+    signal_timestamp,
+)
 from agent.impact import assess_impact, compute_severity
 from agent.llm import (
     LLMValidationError,
@@ -81,6 +86,7 @@ from agent.verifier import (
     collect_direct_evidence_ids,
     collect_hypothesis_contradictions,
     evaluate_timing,
+    evidence_is_unavailable,
     find_claim_target,
     hypothesis_rival_counts,
     prune_side_claims,
@@ -726,8 +732,7 @@ class IncidentAgent:
         if run_id:
             matching = []
             for record in records:
-                labels = record.get("labels") if isinstance(record.get("labels"), dict) else {}
-                value = record.get("run_id") or labels.get("run_id") or record.get("pipeline_run_id")
+                value = signal_run_id(record)
                 if value is not None and str(value) == str(run_id):
                     matching.append(record)
             if matching:
@@ -738,11 +743,7 @@ class IncidentAgent:
             return records
         filtered = []
         for record in records:
-            stamp = None
-            for key in ("timestamp", "ts", "emitted_at", "recorded_at", "checked_at"):
-                stamp = parse_timestamp(record.get(key))
-                if stamp is not None:
-                    break
+            stamp = signal_timestamp(record)
             if stamp is None:
                 continue
             if window_start is not None and stamp < window_start:
@@ -807,14 +808,19 @@ class IncidentAgent:
             seen = set()
             for record in selected:
                 labels = record.get("labels") if isinstance(record.get("labels"), dict) else {}
+                inner = record.get("signal") if isinstance(record.get("signal"), dict) else {}
                 key = (
                     record.get("id")
                     or record.get("signal_id")
                     or record.get("alert_id")
+                    or inner.get("id")
+                    or inner.get("signal_id")
                     or (
-                        record.get("name"),
-                        record.get("run_id") or labels.get("run_id"),
-                        record.get("timestamp") or record.get("emitted_at"),
+                        record.get("name") or record.get("metric_name") or inner.get("name"),
+                        signal_run_id(record),
+                        record.get("timestamp")
+                        or record.get("emitted_at")
+                        or inner.get("timestamp"),
                     )
                 )
                 marker = json.dumps(key, sort_keys=True, default=str)
@@ -2724,6 +2730,7 @@ class IncidentAgent:
             sla_breach=False,
             downstream_spread=0,
             fallback=self.incident.severity or Severity.info,
+            affected_assets=[],
         )
         impact = ImpactAssessment(
             first_affected_component="unknown",
@@ -2731,7 +2738,12 @@ class IncidentAgent:
             business_impact_level=severity_decision["business_impact_level"],
             sla_breach=False,
             downstream_spread=0,
+            affected_asset_count=severity_decision["affected_assets"],
+            data_loss_risk=severity_decision["data_loss_risk"],
+            ongoing=severity_decision["ongoing"],
             severity=severity_decision["severity"],
+            severity_tier=severity_decision["severity_tier"],
+            severity_policy_version=severity_decision["policy_version"],
             severity_score=severity_decision["score"],
             severity_reasons=severity_decision["reasons"],
         )
@@ -2745,6 +2757,7 @@ class IncidentAgent:
             verdict=Verdict.inconclusive,
             failure_domain=FailureDomain.unknown,
             severity=impact.severity,
+            severity_tier=impact.severity_tier,
             root_cause=root_cause,
             causal_chain=[],
             timeline=timeline,
@@ -2800,6 +2813,7 @@ class IncidentAgent:
             attributes={
                 "failed_state": failed_state,
                 "verdict": Verdict.inconclusive.value,
+                "severity_tier": diagnosis.severity_tier,
                 "stop_reason": stop_reason or "fail_safe",
             },
             error=error_payload,
@@ -2994,10 +3008,12 @@ class IncidentAgent:
         for evidence_id in cited_ids:
             evidence = self.evidence_store.get(evidence_id) or {}
             source = str(evidence.get("source") or "").strip().lower()
-            if source and source not in source_types:
-                source_types.append(source)
             if source:
                 attempted_sources.add(source)
+            if evidence_is_unavailable(evidence):
+                continue
+            if source and source not in source_types:
+                source_types.append(source)
             if evidence_id not in source_evidence_ids:
                 source_evidence_ids.append(evidence_id)
         direct_ids = collect_direct_evidence_ids(
@@ -3518,6 +3534,7 @@ class IncidentAgent:
             verdict=output.verdict,
             failure_domain=output.failure_domain,
             severity=impact.severity,
+            severity_tier=impact.severity_tier,
             root_cause=root_cause,
             causal_chain=list(output.causal_chain),
             timeline=list(timeline),
@@ -4501,6 +4518,7 @@ class IncidentAgent:
                 "attempts": diagnose_attempts,
                 "verdict": diagnosis.verdict.value,
                 "severity": diagnosis.severity.value,
+                "severity_tier": diagnosis.severity_tier,
                 "confidence": diagnosis.confidence.score,
                 "confidence_level": diagnosis.confidence.level.value,
                 "confidence_features": confidence_decision["features"],
@@ -4521,7 +4539,8 @@ class IncidentAgent:
             status="ok",
             decision_summary=(
                 f"First affected component {diagnosis.impact.first_affected_component}; "
-                f"severity {diagnosis.severity.value} from business impact, SLA breach, and "
+                f"severity {diagnosis.impact.severity_tier} ({diagnosis.severity.value}) from business "
+                f"impact, affected assets, data loss risk, ongoing state, SLA breach, and "
                 f"downstream spread {diagnosis.impact.downstream_spread}."
                 if diagnosis.impact
                 else "Impact assessment unavailable."
@@ -4548,6 +4567,17 @@ class IncidentAgent:
                 if diagnosis.impact
                 else 0,
                 "severity": diagnosis.severity.value,
+                "severity_tier": diagnosis.severity_tier,
+                "affected_asset_count": diagnosis.impact.affected_asset_count
+                if diagnosis.impact
+                else 0,
+                "data_loss_risk": diagnosis.impact.data_loss_risk
+                if diagnosis.impact
+                else "unknown",
+                "ongoing": diagnosis.impact.ongoing if diagnosis.impact else None,
+                "severity_policy_version": diagnosis.impact.severity_policy_version
+                if diagnosis.impact
+                else "",
                 "severity_reasons": diagnosis.impact.severity_reasons
                 if diagnosis.impact
                 else [],

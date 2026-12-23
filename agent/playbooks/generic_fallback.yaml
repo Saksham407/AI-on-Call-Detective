@@ -25,7 +25,7 @@ competing_hypotheses:
       expected: normal metrics with no correlated anomaly
   - id: fallback.data_or_config
     statement: A data or configuration condition caused the observed deviation.
-    failure_domain: configuration
+    failure_domain: infrastructure_config_change
     component_hint: configuration or data definition
     mechanism: changed setting, threshold, or input distribution changes behavior
     trigger_hint: recent change or data shift
