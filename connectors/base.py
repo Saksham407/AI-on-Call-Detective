@@ -10,6 +10,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping
 
+from safety.injection import detect_instruction_like
 from safety.masking import sanitize_payload
 from safety.paths import PathAccessError, PathTraversalError, resolve_safe_path
 from safety.sql import SqlValidationError
@@ -96,6 +97,7 @@ def build_evidence(source, arguments, content, timestamp=None):
     wrapped = wrap_untrusted(masked_content)
     digest = hashlib.sha256(_canonical(masked_content).encode("utf-8")).hexdigest()
     evidence_id = f"ev:{source}:{digest[:16]}"
+    flags = detect_instruction_like(masked_content)
     return Evidence(
         id=evidence_id,
         source=source,
@@ -103,11 +105,12 @@ def build_evidence(source, arguments, content, timestamp=None):
         timestamp=timestamp or utc_now_iso(),
         content=wrapped,
         sha256=digest,
+        injection_flags=flags,
     )
 
 
 class Evidence(dict):
-    def __init__(self, id, source, arguments, timestamp, content, sha256):
+    def __init__(self, id, source, arguments, timestamp, content, sha256, injection_flags=None):
         masked = (
             content.get("data")
             if isinstance(content, dict) and "data" in content
@@ -121,6 +124,7 @@ class Evidence(dict):
         self["content"] = content
         self["masked_content"] = masked
         self["sha256"] = sha256
+        self["injection_flags"] = list(injection_flags or [])
 
     @property
     def id(self):
@@ -153,6 +157,10 @@ class Evidence(dict):
     @property
     def untrusted(self):
         return True
+
+    @property
+    def injection_flags(self):
+        return self["injection_flags"]
 
     @property
     def sha256(self):

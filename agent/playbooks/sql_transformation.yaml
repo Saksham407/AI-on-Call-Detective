@@ -1,0 +1,115 @@
+version: 1
+id: sql_transformation
+title: SQL or transformation logic error
+failure_domain: application
+description: Generic playbook for incorrect, slow, or failing SQL and transformations.
+symptom_features:
+  - query failed or timed out
+  - wrong aggregation or totals
+  - transformation error
+  - duplicate or missing rows after transform
+  - join produced unexpected volume
+competing_hypotheses:
+  - id: sql.logic_change
+    statement: A recent SQL or transformation change altered output logic.
+    failure_domain: application
+    component_hint: transformation or query
+    mechanism: changed join, filter, aggregation, or cast changes results
+    trigger_hint: recent code or configuration change
+    prior: 0.4
+    confirming_test:
+      connector: git_diff
+      description: Inspect recent changes to transformation or query definitions.
+      expected: changed logic affects the observed output or failure
+    disproving_test:
+      connector: git_diff
+      description: Confirm relevant transformation logic is unchanged in the incident window.
+      expected: no relevant logic change near onset
+  - id: sql.data_shift
+    statement: Input data distribution changed while transformation logic stayed correct.
+    failure_domain: data
+    component_hint: source data
+    mechanism: new categories, nulls, or volume change break assumptions or alter aggregates
+    trigger_hint: upstream data change
+    prior: 0.3
+    confirming_test:
+      connector: sql_select
+      description: Compare input distributions and affected rows around onset.
+      expected: measurable input distribution or volume shift
+    disproving_test:
+      connector: sql_select
+      description: Verify input distributions are stable around onset.
+      expected: input distributions match baseline
+  - id: sql.resource_limit
+    statement: The transformation exceeded resource or timeout limits.
+    failure_domain: capacity
+    component_hint: query execution environment
+    mechanism: large scan, spill, or lock contention exceeds execution limits
+    trigger_hint: volume growth or concurrent load
+    prior: 0.3
+    confirming_test:
+      connector: logs
+      description: Look for timeout, cancellation, memory, or lock errors.
+      expected: execution limit or contention errors near onset
+    disproving_test:
+      connector: run_history
+      description: Check execution duration and status against normal runs.
+      expected: normal duration and successful completion
+evidence_to_collect:
+  - order: 1
+    connector: logs
+    purpose: Capture query or transformation errors and their stage context.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - parse, type, timeout, or resource errors
+    discriminates:
+      - sql.logic_change
+      - sql.resource_limit
+  - order: 2
+    connector: git_diff
+    purpose: Inspect recent changes to SQL and transformation code.
+    arguments_hint:
+      commit: HEAD
+    expected_observations:
+      - changed joins, filters, casts, or aggregations
+    discriminates:
+      - sql.logic_change
+      - sql.data_shift
+  - order: 3
+    connector: sql_select
+    purpose: Measure input and output values around the onset.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - row counts, nulls, duplicates, and aggregates
+    discriminates:
+      - sql.data_shift
+      - sql.logic_change
+  - order: 4
+    connector: run_history
+    purpose: Compare run duration and status with prior successful runs.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - duration, retries, and terminal status
+    discriminates:
+      - sql.resource_limit
+      - sql.logic_change
+look_alike_causes:
+  - Upstream data changes that only appear as transformation failures.
+  - Expected business changes in volumes or categories.
+  - Cache or materialization lag presenting stale output.
+symptom_vs_cause: The symptom is wrong or missing output; the cause is the earliest incorrect
+  transformation step, input shift, or resource limit, confirmed by comparing inputs, code
+  history, and execution timing.
+severity_hints:
+  - Critical when incorrect numbers reach business-critical reporting or decisions.
+  - High when a major transformation fails or produces materially wrong output.
+  - Medium when a bounded dataset or non-critical metric is affected.
+missing_to_report:
+  - Affected query or transformation definition and recent changes.
+  - Input and output row counts or aggregates around onset.
+  - Execution errors, duration, and resource indicators.
+  - Downstream reports or assets consuming the output.

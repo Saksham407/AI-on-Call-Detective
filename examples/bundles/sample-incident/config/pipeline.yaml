@@ -1,0 +1,10 @@
+pipeline:
+  name: example-pipeline
+  version: "1.0.0"
+database:
+  dsn_env: DATABASE_URL
+  role: orders_job_role
+quality:
+  min_summary_rows: 100
+monitor:
+  freshness_minutes: 60

@@ -1,0 +1,2 @@
+{"timestamp": "2026-01-01T00:05:00Z", "name": "delivery.on_time_rate", "service": "orders", "asset": "marts.orders_summary", "value": 0.12, "labels": {"carrier": "EXAMPLE_CARRIER", "service_level": "standard"}}
+{"timestamp": "2026-01-01T00:05:00Z", "name": "pipeline.job_failure", "service": "orders", "asset": "ops.pipeline_runs", "value": 1, "labels": {"run_id": "run-example-1"}}

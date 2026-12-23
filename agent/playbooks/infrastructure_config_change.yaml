@@ -1,0 +1,114 @@
+version: 1
+id: infrastructure_config_change
+title: Infrastructure or configuration change
+failure_domain: configuration
+description: Generic playbook for deployment, configuration, and infrastructure change regressions.
+symptom_features:
+  - behavior changed after deployment
+  - configuration changed recently
+  - resource or environment change
+  - threshold or limit changed
+  - restart or rollout near onset
+competing_hypotheses:
+  - id: change.recent_config
+    statement: A recent configuration change altered behavior or thresholds.
+    failure_domain: configuration
+    component_hint: configuration
+    mechanism: changed setting or threshold produces the observed symptom
+    trigger_hint: configuration commit or deployment
+    prior: 0.4
+    confirming_test:
+      connector: git_diff
+      description: Inspect recent diffs for settings that match the failure.
+      expected: a setting or threshold changed near onset with a plausible effect
+    disproving_test:
+      connector: git_diff
+      description: Confirm relevant configuration is unchanged across recent commits.
+      expected: no relevant configuration change near onset
+  - id: change.code_deployment
+    statement: A recent code or application deployment introduced a regression.
+    failure_domain: application
+    component_hint: application deployment
+    mechanism: new code path changes behavior or fails under current inputs
+    trigger_hint: code deployment
+    prior: 0.3
+    confirming_test:
+      connector: git_history
+      description: List recent commits and correlate deployment timing with onset.
+      expected: a relevant code change immediately precedes onset
+    disproving_test:
+      connector: git_history
+      description: Confirm no relevant code change precedes onset.
+      expected: no relevant commit in the recent history window
+  - id: change.infrastructure
+    statement: Infrastructure state, capacity, or environment changed.
+    failure_domain: infrastructure
+    component_hint: infrastructure resource
+    mechanism: resource limits, scaling, storage, or environment changes alter behavior
+    trigger_hint: infrastructure change or capacity event
+    prior: 0.3
+    confirming_test:
+      connector: service_health
+      description: Check service health and latency transitions around onset.
+      expected: unhealthy or degraded resource state near onset
+    disproving_test:
+      connector: config
+      description: Confirm infrastructure configuration matches expected values.
+      expected: configuration matches baseline and no resource constraint changed
+evidence_to_collect:
+  - order: 1
+    connector: git_diff
+    purpose: Inspect the most recent change set for configuration or threshold edits.
+    arguments_hint:
+      commit: HEAD
+    expected_observations:
+      - changed settings, thresholds, or limits
+    discriminates:
+      - change.recent_config
+      - change.code_deployment
+  - order: 2
+    connector: git_history
+    purpose: List recent commits with timestamps to compare against onset.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - commit timing and subjects
+    discriminates:
+      - change.code_deployment
+      - change.recent_config
+  - order: 3
+    connector: config
+    purpose: Read current effective configuration and thresholds.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - current values matching or differing from changed settings
+    discriminates:
+      - change.recent_config
+      - change.infrastructure
+  - order: 4
+    connector: service_health
+    purpose: Check service health around the change window.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - degraded or healthy status transitions
+    discriminates:
+      - change.infrastructure
+      - change.code_deployment
+look_alike_causes:
+  - Changes that are unrelated to the failing component.
+  - Pre-existing configuration that only now interacts with new data.
+  - Expected rollouts or maintenance that do not change behavior.
+symptom_vs_cause: The symptom is the observed deviation; the cause is the earliest change
+  that explains it, confirmed by timing and by tracing the changed setting or code to the
+  affected behavior.
+severity_hints:
+  - Critical when a change blocks critical processing or corrupts critical output.
+  - High when a bounded component or dataset is degraded after the change.
+  - Medium when impact is limited to a non-critical setting or environment.
+missing_to_report:
+  - Recent change history and diff for the affected component.
+  - Current and previous configuration values.
+  - Timing correlation between change and symptom onset.
+  - Scope of affected services or datasets.

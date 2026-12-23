@@ -12,6 +12,24 @@ def _parse_date(value):
     return date.fromisoformat(str(value))
 
 
+def _parse_timestamp(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        result = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            result = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if result.tzinfo is None:
+        result = result.replace(tzinfo=timezone.utc)
+    return result.astimezone(timezone.utc)
+
+
 def _median(values):
     return statistics.median(values)
 
@@ -295,7 +313,7 @@ def compute_operational_signals(config, context, emitted_at=None):
     status = latest.get("status") or "unknown"
 
     job_cfg = ops_cfg.get("job_failure", {})
-    if job_cfg.get("enabled", True) and status != "succeeded":
+    if job_cfg.get("enabled", True) and status not in {"succeeded", "running"}:
         signals.append(
             _operational_signal(
                 metric_key="job_failure",
@@ -369,6 +387,88 @@ def compute_operational_signals(config, context, emitted_at=None):
                 labels_extra={"status": status},
             )
         )
+
+    freshness_cfg = ops_cfg.get("freshness", {})
+    latest_output = (
+        context.get("latest_output_at")
+        or context.get("latest_successful_run_at")
+        or context.get("latest_successful_data_at")
+    )
+    if freshness_cfg.get("enabled", True) and latest_output:
+        output_time = _parse_timestamp(latest_output)
+        now_time = _parse_timestamp(context.get("now")) or _parse_timestamp(emitted_at)
+        max_age_minutes = float(freshness_cfg.get("max_age_minutes", 60))
+        if output_time is not None and now_time is not None:
+            age_minutes = (now_time - output_time).total_seconds() / 60.0
+            if age_minutes > max_age_minutes:
+                signals.append(
+                    _operational_signal(
+                        metric_key="data_freshness",
+                        signal_name=freshness_cfg.get(
+                            "signal_name", "pipeline.data_freshness_stale"
+                        ),
+                        value=round(age_minutes, 2),
+                        baseline_median=0.0,
+                        scale=1.0,
+                        threshold_abs=max_age_minutes,
+                        unit="minutes",
+                        severity=freshness_cfg.get("severity", "warning"),
+                        asset=freshness_cfg.get(
+                            "asset", "marts.daily_delivery_summary"
+                        ),
+                        locator=f"ops.pipeline_runs?latest_successful_at={latest_output}",
+                        run_id=run_id,
+                        timestamp=latest_output,
+                        emitted_at=emitted_at,
+                        message=(
+                            f"latest successful output at {latest_output} is "
+                            f"{round(age_minutes, 2)} minutes old, exceeding the "
+                            f"{max_age_minutes}-minute freshness threshold."
+                        ),
+                        labels_extra={"latest_output_at": str(latest_output)},
+                        baseline_extra={"max_age_minutes": max_age_minutes},
+                    )
+                )
+
+    stalled_cfg = ops_cfg.get("stalled_run", {})
+    if stalled_cfg.get("enabled", True) and status == "running":
+        started = (
+            latest.get("last_progress_at")
+            or latest.get("started_at")
+            or latest.get("started")
+        )
+        started_time = _parse_timestamp(started)
+        now_time = _parse_timestamp(context.get("now")) or _parse_timestamp(emitted_at)
+        max_running_minutes = float(stalled_cfg.get("max_running_minutes", 30))
+        if started_time is not None and now_time is not None:
+            elapsed_minutes = (now_time - started_time).total_seconds() / 60.0
+            if elapsed_minutes > max_running_minutes:
+                signals.append(
+                    _operational_signal(
+                        metric_key="stalled_run",
+                        signal_name=stalled_cfg.get(
+                            "signal_name", "pipeline.stalled_run"
+                        ),
+                        value=round(elapsed_minutes, 2),
+                        baseline_median=0.0,
+                        scale=1.0,
+                        threshold_abs=max_running_minutes,
+                        unit="minutes",
+                        severity=stalled_cfg.get("severity", "warning"),
+                        asset="ops.pipeline_runs",
+                        locator=f"ops.pipeline_runs?run_id={run_id}&status=running",
+                        run_id=run_id,
+                        timestamp=started,
+                        emitted_at=emitted_at,
+                        message=(
+                            f"ingestion run {run_id} has been running for "
+                            f"{round(elapsed_minutes, 2)} minutes without completing, "
+                            f"exceeding the {max_running_minutes}-minute stalled-run threshold."
+                        ),
+                        labels_extra={"status": status},
+                        baseline_extra={"max_running_minutes": max_running_minutes},
+                    )
+                )
 
     latency_cfg = ops_cfg.get("latency", {})
     duration = latest.get("duration_ms")

@@ -1,0 +1,10 @@
+{
+  "incident_id": "INC-EXAMPLE-001",
+  "services": ["orders"],
+  "assets": ["marts.orders_summary"],
+  "symptom": "Order summary rows stopped arriving after an access change.",
+  "window": {
+    "start": "2026-01-01T00:00:00Z",
+    "end": "2026-01-01T00:30:00Z"
+  }
+}

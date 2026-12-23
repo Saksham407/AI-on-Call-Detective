@@ -3,8 +3,10 @@ import json
 import sys
 from pathlib import Path
 
+from agent.bundles import load_bundle_incident
 from agent.config import AgentSettings
-from agent.state_machine import IncidentAgent
+from agent.preflight import DatabasePreflightError
+from agent.state_machine import AgentError, IncidentAgent
 
 
 def _load_incident(args):
@@ -12,16 +14,19 @@ def _load_incident(args):
         return json.loads(Path(args.incident_file).read_text(encoding="utf-8"))
     if args.incident_json:
         return json.loads(args.incident_json)
+    if getattr(args, "bundle_dir", None):
+        return load_bundle_incident(args.bundle_dir)
     data = sys.stdin.read()
     if data.strip():
         return json.loads(data)
-    raise SystemExit("an incident context is required via --incident-file, --incident-json, or stdin")
+    raise SystemExit("an incident context is required via --incident-file, --incident-json, --bundle-dir, or stdin")
 
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Run the incident diagnosis state machine.")
     parser.add_argument("--incident-file")
     parser.add_argument("--incident-json")
+    parser.add_argument("--bundle-dir")
     parser.add_argument("--trace-out")
     parser.add_argument("--diagnosis-out")
     parser.add_argument("--record-responses")
@@ -33,6 +38,7 @@ def build_parser():
     parser.add_argument("--diagnosis-reserve-tokens", type=int)
     parser.add_argument("--max-tool-calls", type=int)
     parser.add_argument("--max-rounds", type=int)
+    parser.add_argument("--max-wall-clock-seconds", type=int)
     parser.add_argument("--reasoning-effort")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--temperature", type=float)
@@ -53,6 +59,7 @@ def main(argv=None):
         "diagnosis_reserve_tokens",
         "max_tool_calls",
         "max_rounds",
+        "max_wall_clock_seconds",
         "reasoning_effort",
         "seed",
         "temperature",
@@ -62,13 +69,22 @@ def main(argv=None):
         if value is not None:
             overrides[key] = value
     settings = AgentSettings.from_env(**overrides)
-    agent = IncidentAgent(
-        settings=settings,
-        trace_path=args.trace_out,
-        replay_from=args.replay_from,
-        record_responses_path=args.record_responses,
-    )
-    result = agent.run(incident)
+    try:
+        agent = IncidentAgent(
+            settings=settings,
+            trace_path=args.trace_out,
+            replay_from=args.replay_from,
+            record_responses_path=args.record_responses,
+            bundle_dir=args.bundle_dir,
+        )
+    except (DatabasePreflightError, AgentError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    try:
+        result = agent.run(incident)
+    except DatabasePreflightError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     diagnosis_payload = result.diagnosis.model_dump(mode="json")
     if args.diagnosis_out:
         path = Path(args.diagnosis_out)

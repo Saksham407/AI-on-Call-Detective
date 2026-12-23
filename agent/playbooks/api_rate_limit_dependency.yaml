@@ -1,0 +1,115 @@
+version: 1
+id: api_rate_limit_dependency
+title: API, rate limit, or external dependency failure
+failure_domain: dependency
+description: Generic playbook for third-party API failures, throttling, and dependency degradation.
+symptom_features:
+  - external API errors or timeouts
+  - rate limit or throttling
+  - retry storm or backoff
+  - dependency latency increased
+  - partial responses from external service
+competing_hypotheses:
+  - id: api.rate_limit
+    statement: The external API is throttling requests due to rate or quota limits.
+    failure_domain: capacity
+    component_hint: external API quota
+    mechanism: request rate or quota exceeds allowed limits, causing retries or failures
+    trigger_hint: traffic increase or quota change
+    prior: 0.35
+    confirming_test:
+      connector: logs
+      description: Look for throttling or retry events and their timing.
+      expected: clustered rate-limit responses or retry backoff near onset
+    disproving_test:
+      connector: logs
+      description: Confirm requests succeeded without throttling or retry pressure.
+      expected: normal success responses and no retry cluster
+  - id: api.dependency_degradation
+    statement: The external dependency is slow, unavailable, or returning errors.
+    failure_domain: dependency
+    component_hint: external dependency
+    mechanism: provider-side latency, outage, or partial failure
+    trigger_hint: provider incident or dependency change
+    prior: 0.35
+    confirming_test:
+      connector: service_health
+      description: Check dependency health and latency around onset.
+      expected: unhealthy or elevated latency for the dependency
+    disproving_test:
+      connector: service_health
+      description: Confirm the dependency remains healthy during the failure window.
+      expected: healthy dependency status and normal latency
+  - id: api.client_configuration
+    statement: Client configuration such as timeout, retry, or endpoint is misconfigured.
+    failure_domain: configuration
+    component_hint: API client configuration
+    mechanism: incorrect timeout, retry, endpoint, or credential setting causes failures
+    trigger_hint: configuration or deployment change
+    prior: 0.3
+    confirming_test:
+      connector: config
+      description: Inspect API client timeout, retry, endpoint, and credential references.
+      expected: invalid or recently changed client setting
+    disproving_test:
+      connector: config
+      description: Confirm client configuration matches known-good values.
+      expected: valid and unchanged client configuration
+evidence_to_collect:
+  - order: 1
+    connector: logs
+    purpose: Collect API error, timeout, throttle, and retry events.
+    arguments_hint:
+      limit: 50
+    expected_observations:
+      - error categories, retry counts, and timing
+    discriminates:
+      - api.rate_limit
+      - api.dependency_degradation
+      - api.client_configuration
+  - order: 2
+    connector: service_health
+    purpose: Check dependency availability and latency.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - dependency health and latency state
+    discriminates:
+      - api.dependency_degradation
+      - api.client_configuration
+  - order: 3
+    connector: config
+    purpose: Read API client endpoint, timeout, retry, and credential references.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - client settings and limits
+    discriminates:
+      - api.client_configuration
+      - api.rate_limit
+  - order: 4
+    connector: run_history
+    purpose: Compare run duration, status, and retry impact across runs.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - failed or slow runs correlated with API errors
+    discriminates:
+      - api.rate_limit
+      - api.dependency_degradation
+look_alike_causes:
+  - Local network or DNS problems that mimic dependency failures.
+  - Expected provider maintenance windows.
+  - Client-side serialization or validation errors.
+symptom_vs_cause: The symptom is slow or failed calls; the cause is the earliest throttling,
+  dependency degradation, or client configuration error, separated by provider health,
+  retry patterns, and client settings.
+severity_hints:
+  - Critical when a critical dependency blocks all data ingestion or processing.
+  - High when retries or throttling cause significant delay or partial data loss.
+  - Medium when impact is limited to a non-critical integration or short window.
+missing_to_report:
+  - Dependency health and latency during the window.
+  - Error and retry counts with first occurrence time.
+  - Client timeout, retry, endpoint, and quota configuration.
+  - Scope of affected runs or downstream datasets.

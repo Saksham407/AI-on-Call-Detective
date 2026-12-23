@@ -174,6 +174,7 @@ class TriageOutput(BaseModel):
     affected_components: list[str] = Field(default_factory=list)
     initial_hypothesis_areas: list[str] = Field(default_factory=list)
     recommended_connectors: list[str] = Field(default_factory=list)
+    playbook_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -181,19 +182,37 @@ class TriageOutput(BaseModel):
         if not isinstance(data, dict):
             return data
         value = dict(data)
-        for key in ("affected_components", "initial_hypothesis_areas", "recommended_connectors"):
+        for key in (
+            "affected_components",
+            "initial_hypothesis_areas",
+            "recommended_connectors",
+            "playbook_ids",
+        ):
             if isinstance(value.get(key), str):
                 value[key] = [value[key]]
+        for alias in ("playbooks", "playbook", "selected_playbooks"):
+            if alias in value and "playbook_ids" not in value:
+                raw = value[alias]
+                if isinstance(raw, list):
+                    ids = []
+                    for item in raw:
+                        if isinstance(item, dict) and item.get("id"):
+                            ids.append(str(item["id"]))
+                        elif isinstance(item, str):
+                            ids.append(item)
+                    value["playbook_ids"] = ids
+                elif isinstance(raw, str):
+                    value["playbook_ids"] = [raw]
+        if "areas" in value and "initial_hypothesis_areas" not in value:
+            value["initial_hypothesis_areas"] = value["areas"]
+        if "components" in value and "affected_components" not in value:
+            value["affected_components"] = value["components"]
+        if "connectors" in value and "recommended_connectors" not in value:
+            value["recommended_connectors"] = value["connectors"]
         if "summary" in value and "incident_summary" not in value:
             value["incident_summary"] = value["summary"]
         if "symptom" in value and "primary_symptom" not in value:
             value["primary_symptom"] = value["symptom"]
-        if "components" in value and "affected_components" not in value:
-            value["affected_components"] = value["components"]
-        if "areas" in value and "initial_hypothesis_areas" not in value:
-            value["initial_hypothesis_areas"] = value["areas"]
-        if "connectors" in value and "recommended_connectors" not in value:
-            value["recommended_connectors"] = value["connectors"]
         return value
 
 
@@ -603,6 +622,44 @@ class MissingEvidence(BaseModel):
         return data
 
 
+class ImpactAssessment(BaseModel):
+    first_affected_component: str = "unknown"
+    upstream_impact: list[str] = Field(default_factory=list)
+    downstream_impact: list[str] = Field(default_factory=list)
+    business_impact: str = ""
+    business_impact_level: str = "unknown"
+    sla_breach: bool = False
+    downstream_spread: int = 0
+    severity: Severity = Severity.info
+    severity_score: float = 0.0
+    severity_reasons: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if isinstance(value.get("business_impact"), bool):
+            value["business_impact"] = str(value["business_impact"]).lower()
+        if isinstance(value.get("sla_breach"), str):
+            lowered = value["sla_breach"].strip().lower()
+            value["sla_breach"] = lowered in {"true", "yes", "1", "breached", "breach"}
+        if isinstance(value.get("downstream_spread"), str):
+            try:
+                value["downstream_spread"] = int(value["downstream_spread"])
+            except ValueError:
+                pass
+        for key in ("upstream_impact", "downstream_impact"):
+            if isinstance(value.get(key), str):
+                value[key] = [value[key]]
+        if "first_affected" in value and "first_affected_component" not in value:
+            value["first_affected_component"] = value["first_affected"]
+        if "sla_breached" in value and "sla_breach" not in value:
+            value["sla_breach"] = value["sla_breached"]
+        return value
+
+
 class DiagnoseOutput(BaseModel):
     verdict: Verdict
     failure_domain: FailureDomain
@@ -614,6 +671,7 @@ class DiagnoseOutput(BaseModel):
     confidence: Confidence
     rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
     missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    impact: ImpactAssessment | None = None
     decision_summary: str = ""
 
     @model_validator(mode="before")
@@ -639,6 +697,21 @@ class DiagnoseOutput(BaseModel):
             }
         if value.get("verdict") == "insufficient_evidence":
             value["verdict"] = "inconclusive"
+        if value.get("impact") is None:
+            impact_fields = {
+                key: value.pop(key)
+                for key in (
+                    "first_affected_component",
+                    "upstream_impact",
+                    "downstream_impact",
+                    "business_impact",
+                    "sla_breach",
+                    "downstream_spread",
+                )
+                if key in value
+            }
+            if impact_fields:
+                value["impact"] = impact_fields
         return value
 
 
@@ -848,6 +921,9 @@ class DiagnosisMetadata(BaseModel):
     git_repo: str | None = None
     git_repo_verified: bool | None = None
     setting_history: list[dict[str, Any]] = Field(default_factory=list)
+    signal_groups: list[dict[str, Any]] = Field(default_factory=list)
+    rejected_write_attempts: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_evidence_ids: list[str] = Field(default_factory=list)
 
 
 class Diagnosis(BaseModel):
@@ -866,6 +942,7 @@ class Diagnosis(BaseModel):
     confidence: Confidence
     rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
     missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    impact: ImpactAssessment | None = None
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     metadata: DiagnosisMetadata = Field(default_factory=DiagnosisMetadata)
 

@@ -1,0 +1,117 @@
+version: 1
+id: data_pipeline
+title: Data pipeline failure
+failure_domain: data
+description: Generic playbook for batch or streaming pipeline execution failures.
+symptom_features:
+  - pipeline job failed
+  - run status failed
+  - no new output rows
+  - rows loaded dropped to zero
+  - pipeline latency increased
+competing_hypotheses:
+  - id: data_pipeline.upstream_empty
+    statement: Upstream input was empty or delayed, so the pipeline had no data to process.
+    failure_domain: data
+    component_hint: upstream source or ingestion stage
+    mechanism: missing or late upstream input starves downstream processing
+    trigger_hint: upstream delay or source gap
+    prior: 0.35
+    confirming_test:
+      connector: run_history
+      description: Inspect recent run status, row counts, and start/finish times.
+      expected: run started but loaded zero or reduced rows with an empty-input indicator
+    disproving_test:
+      connector: run_history
+      description: Check whether upstream rows arrived before the failed run.
+      expected: upstream rows are present and the run failed after loading them
+  - id: data_pipeline.execution_failure
+    statement: The pipeline job itself failed during execution or was interrupted.
+    failure_domain: data
+    component_hint: pipeline job
+    mechanism: runtime exception, crash, timeout, or incomplete execution
+    trigger_hint: recent deployment, resource pressure, or data error
+    prior: 0.4
+    confirming_test:
+      connector: logs
+      description: Read error logs around the failed run time.
+      expected: error-level entries describing the job failure or interruption
+    disproving_test:
+      connector: run_history
+      description: Check whether the job completed successfully and emitted expected rows.
+      expected: successful run with expected output and no error entries
+  - id: data_pipeline.schedule_or_trigger
+    statement: The pipeline was not scheduled, triggered, or completed its handoff.
+    failure_domain: data
+    component_hint: scheduler or orchestrator
+    mechanism: missing trigger or stalled orchestration prevents the job from running
+    trigger_hint: schedule change or orchestrator issue
+    prior: 0.25
+    confirming_test:
+      connector: run_history
+      description: List recent runs and compare expected schedule with observed runs.
+      expected: missing run or stale running state with no completion timestamp
+    disproving_test:
+      connector: run_history
+      description: Confirm a recent run exists and reached a terminal state on schedule.
+      expected: recent completed run matching the expected schedule
+evidence_to_collect:
+  - order: 1
+    connector: run_history
+    purpose: Establish whether runs occurred, their status, duration, and row counts.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - recent run status and timestamps
+      - row counts and duration
+    discriminates:
+      - data_pipeline.upstream_empty
+      - data_pipeline.execution_failure
+      - data_pipeline.schedule_or_trigger
+  - order: 2
+    connector: logs
+    purpose: Read errors and stage transitions around the failed run.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - error messages with stage context
+      - retry or timeout entries
+    discriminates:
+      - data_pipeline.execution_failure
+      - data_pipeline.upstream_empty
+  - order: 3
+    connector: metrics
+    purpose: Compare recent output volume and latency with baseline behavior.
+    arguments_hint:
+      limit: 50
+    expected_observations:
+      - volume or latency deviation near the incident window
+    discriminates:
+      - data_pipeline.schedule_or_trigger
+      - data_pipeline.execution_failure
+  - order: 4
+    connector: service_health
+    purpose: Check whether dependent services reported unhealthy status.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - service health transitions near the onset
+    discriminates:
+      - data_pipeline.execution_failure
+look_alike_causes:
+  - Expected low-volume periods or maintenance windows that change row counts.
+  - Downstream reporting lag while the pipeline itself succeeded.
+  - Schema or contract changes that surface as pipeline failures.
+symptom_vs_cause: The symptom is missing or reduced output; the cause is the earliest failing
+  pipeline stage or its missing input, verified by timing and run state rather than by the
+  downstream symptom alone.
+severity_hints:
+  - Critical when the pipeline produces no output for a business-critical dataset or SLA.
+  - High when output is delayed or partially missing for a bounded window.
+  - Medium when a single non-critical dataset or backfillable partition is affected.
+missing_to_report:
+  - Run state and row counts for the affected window.
+  - Error logs for the failing stage.
+  - Upstream input availability at the same timestamps.
+  - Output freshness and downstream consumer impact.

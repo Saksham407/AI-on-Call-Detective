@@ -1,0 +1,2 @@
+{"timestamp": "2026-01-01T00:04:00Z", "run_id": "run-example-1", "level": "INFO", "service": "orders", "event": "job_started", "message": "orders load started"}
+{"timestamp": "2026-01-01T00:06:00Z", "run_id": "run-example-1", "level": "ERROR", "service": "orders", "event": "job_failed", "message": "orders load failed with an access error"}

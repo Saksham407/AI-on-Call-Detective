@@ -8,6 +8,7 @@ Requirements:
 - Include at least one hypothesis with "is_no_incident": true representing the claim that no real incident occurred.
 - Each hypothesis must state concrete predictions and what would disprove it.
 - Use generic failure domains from: application, configuration, dependency, infrastructure, network, data, security, capacity, unknown.
+- Use the supplied selected playbooks as generic guidance for competing hypotheses and tests; they never limit which connectors may be used. Past incidents are hints, not proof.
 - Give every hypothesis a unique short id.
 - Keep statements, predictions, and disproof concise; output is token-capped.
 - Do not reference evidence that has not been collected.

@@ -6,8 +6,9 @@ from pathlib import Path
 DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
 DEFAULT_PROMPT_VERSION = "v1"
 DEFAULT_MAX_TOOL_CALLS = 25
-DEFAULT_TOKEN_BUDGET = 88000
+DEFAULT_TOKEN_BUDGET = 79000
 DEFAULT_DIAGNOSIS_RESERVE_TOKENS = 30000
+DEFAULT_MAX_WALL_CLOCK_SECONDS = 900
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_TRIAGE_MAX_TOKENS = 1536
 DEFAULT_HYPOTHESISE_MAX_TOKENS = 3072
@@ -101,6 +102,7 @@ class AgentSettings:
     diagnosis_reserve_tokens: int = DEFAULT_DIAGNOSIS_RESERVE_TOKENS
     max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS
     max_rounds: int = DEFAULT_MAX_ROUNDS
+    max_wall_clock_seconds: int = DEFAULT_MAX_WALL_CLOCK_SECONDS
     reasoning_effort: str | None = DEFAULT_REASONING_EFFORT
     request_timeout_seconds: float = 60.0
     max_retries: int = 1
@@ -183,6 +185,11 @@ class AgentSettings:
             "max_rounds": overrides.get("max_rounds")
             if overrides.get("max_rounds") is not None
             else _env_int("AGENT_MAX_ROUNDS", DEFAULT_MAX_ROUNDS),
+            "max_wall_clock_seconds": overrides.get("max_wall_clock_seconds")
+            if overrides.get("max_wall_clock_seconds") is not None
+            else _env_int(
+                "AGENT_MAX_WALL_CLOCK_SECONDS", DEFAULT_MAX_WALL_CLOCK_SECONDS
+            ),
             "reasoning_effort": overrides.get("reasoning_effort")
             if overrides.get("reasoning_effort") is not None
             else (
@@ -242,6 +249,7 @@ class AgentSettings:
             "diagnosis_reserve_tokens": self.diagnosis_reserve_tokens,
             "max_tool_calls": self.max_tool_calls,
             "max_rounds": self.max_rounds,
+            "max_wall_clock_seconds": self.max_wall_clock_seconds,
             "reasoning_effort": self.reasoning_effort,
             "request_timeout_seconds": self.request_timeout_seconds,
             "max_retries": self.max_retries,

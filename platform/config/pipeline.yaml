@@ -101,6 +101,16 @@ monitor:
       min_delta_ms: 1000
       baseline_samples: 5
       min_baseline_samples: 1
+    freshness:
+      enabled: true
+      signal_name: pipeline.data_freshness_stale
+      severity: warning
+      max_age_minutes: 60
+    stalled_run:
+      enabled: true
+      signal_name: pipeline.stalled_run
+      severity: warning
+      max_running_minutes: 30
   metrics:
     on_time_rate:
       column: on_time_rate

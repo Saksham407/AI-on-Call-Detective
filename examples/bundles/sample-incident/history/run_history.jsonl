@@ -1,0 +1,2 @@
+{"run_id": "run-example-1", "pipeline_name": "orders_load", "status": "failed", "started_at": "2026-01-01T00:04:00Z", "finished_at": "2026-01-01T00:06:00Z", "duration_ms": 120000, "rows_loaded_shipments": 0, "error_message": "orders load failed with an access error"}
+{"run_id": "run-example-0", "pipeline_name": "orders_load", "status": "succeeded", "started_at": "2025-12-31T00:04:00Z", "finished_at": "2025-12-31T00:05:00Z", "duration_ms": 60000, "rows_loaded_shipments": 1200}

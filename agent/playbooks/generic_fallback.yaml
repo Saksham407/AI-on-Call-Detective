@@ -1,0 +1,124 @@
+version: 1
+id: generic_fallback
+title: Generic fallback investigation
+failure_domain: unknown
+description: Fallback playbook used when triage is unsure or no specific class matches.
+symptom_features:
+  - unknown symptom
+  - mixed signals across multiple areas
+  - insufficient information to classify
+competing_hypotheses:
+  - id: fallback.real_fault
+    statement: A real fault occurred in one of the observed components.
+    failure_domain: unknown
+    component_hint: component with earliest anomalous evidence
+    mechanism: an unclassified failure produces the observed symptom
+    trigger_hint: unknown
+    prior: 0.4
+    confirming_test:
+      connector: logs
+      description: Look for errors or anomalies near the earliest symptom.
+      expected: error or anomalous evidence correlated with the symptom window
+    disproving_test:
+      connector: metrics
+      description: Check whether metrics remain within baseline across the window.
+      expected: normal metrics with no correlated anomaly
+  - id: fallback.data_or_config
+    statement: A data or configuration condition caused the observed deviation.
+    failure_domain: configuration
+    component_hint: configuration or data definition
+    mechanism: changed setting, threshold, or input distribution changes behavior
+    trigger_hint: recent change or data shift
+    prior: 0.3
+    confirming_test:
+      connector: config
+      description: Inspect current configuration and recent changes.
+      expected: changed or mismatched configuration correlated with onset
+    disproving_test:
+      connector: git_diff
+      description: Confirm relevant configuration and code are unchanged.
+      expected: no relevant change near onset
+  - id: fallback.no_incident
+    statement: No real incident occurred; observed variation is expected or benign.
+    failure_domain: unknown
+    component_hint: unknown
+    mechanism: normal variation, maintenance, or already-resolved transient event
+    trigger_hint: none
+    prior: 0.3
+    confirming_test:
+      connector: service_health
+      description: Confirm services are healthy and recent runs succeed.
+      expected: healthy services and successful recent runs
+    disproving_test:
+      connector: logs
+      description: Check for errors correlated with the symptom window.
+      expected: errors or failed runs contradict benign variation
+evidence_to_collect:
+  - order: 1
+    connector: run_history
+    purpose: Establish recent run state, failures, and timing.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - failed or stale runs near onset
+    discriminates:
+      - fallback.real_fault
+      - fallback.no_incident
+  - order: 2
+    connector: logs
+    purpose: Look for errors or anomalies around the symptom window.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - error entries correlated with onset
+    discriminates:
+      - fallback.real_fault
+      - fallback.no_incident
+  - order: 3
+    connector: metrics
+    purpose: Compare metrics with baseline and locate the earliest deviation.
+    arguments_hint:
+      limit: 50
+    expected_observations:
+      - metric deviations near onset
+    discriminates:
+      - fallback.real_fault
+      - fallback.no_incident
+  - order: 4
+    connector: service_health
+    purpose: Check service health across dependencies.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - unhealthy services or all healthy
+    discriminates:
+      - fallback.data_or_config
+      - fallback.no_incident
+  - order: 5
+    connector: past_incidents
+    purpose: Read past incident notes as hints only, never as proof.
+    arguments_hint:
+      limit: 5
+    expected_observations:
+      - similar historical patterns to test, not conclusions
+    discriminates:
+      - fallback.real_fault
+      - fallback.no_incident
+look_alike_causes:
+  - Expected variation, maintenance, or transient noise.
+  - Multiple unrelated signals occurring in the same window.
+  - Stale or partial telemetry that hides the real state.
+symptom_vs_cause: The symptom is the reported deviation; the cause is the earliest
+  evidence-backed condition that explains it. When evidence is insufficient, report the gap
+  instead of guessing.
+severity_hints:
+  - Critical when a critical business workflow is blocked or data is corrupted.
+  - High when a major component or bounded dataset is degraded.
+  - Medium when impact is limited or workarounds exist.
+  - Low or info when signals are benign or purely informational.
+missing_to_report:
+  - Earliest correlated anomalous evidence and its source.
+  - Competing explanations and what would separate them.
+  - Any unavailable telemetry sources or failed queries.
+  - Business impact, SLA status, and downstream scope.

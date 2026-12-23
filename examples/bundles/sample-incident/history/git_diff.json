@@ -1,0 +1,1 @@
+{"commit": "examplecommit1", "paths": ["config/pipeline.yaml"], "diff": "--- a/config/pipeline.yaml\n+++ b/config/pipeline.yaml\n@@\n-  role: orders_job_role\n+  role: orders_readonly_role\n"}

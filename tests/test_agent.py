@@ -915,8 +915,8 @@ class AgentStateMachineTests(unittest.TestCase):
 
     def test_token_budget_default_and_reserve_for_final_diagnosis(self):
         default = AgentSettings()
-        self.assertEqual(default.token_budget, 88000)
-        self.assertLess(default.token_budget, 90000)
+        self.assertLess(default.token_budget, 80000)
+        self.assertEqual(default.max_wall_clock_seconds, 900)
         self.assertEqual(default.diagnosis_reserve_tokens, 30000)
         self.assertEqual(default.diagnosis_max_tokens, 8192)
         with tempfile.TemporaryDirectory() as tmp:

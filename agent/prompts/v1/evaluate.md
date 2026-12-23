@@ -4,7 +4,7 @@ Context:
 $context_json
 
 Requirements:
-- Return one evaluation for every hypothesis id.
+- Return one evaluation for every hypothesis id. Use selected playbook confirming and disproving tests as guidance, and treat past incidents as hints rather than proof.
 - Reference only evidence ids that exist in the supplied evidence list.
 - Record supporting evidence ids, contradicting evidence ids, and missing evidence gaps.
 - Use status values from: active, supported, refuted, selected, rejected.

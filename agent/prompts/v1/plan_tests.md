@@ -4,7 +4,7 @@ Context:
 $context_json
 
 Requirements:
-- Select exactly one tool from the supplied connector list.
+- Select exactly one tool from the supplied connector list. Playbook evidence order is guidance, not a restriction: use any connector the evidence requires.
 - Supply arguments that satisfy that connector's argument schema.
 - Explain which hypotheses the call discriminates and what outcome would support or refute each.
 - Prefer the call with the highest expected separation between surviving hypotheses.

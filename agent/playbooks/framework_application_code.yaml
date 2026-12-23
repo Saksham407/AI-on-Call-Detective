@@ -1,0 +1,115 @@
+version: 1
+id: framework_application_code
+title: Framework or application code failure
+failure_domain: application
+description: Generic playbook for application runtime, framework, and library code failures.
+symptom_features:
+  - application exception or traceback
+  - framework or library error
+  - request handler failure
+  - serialization or dependency error
+  - service error after deployment
+competing_hypotheses:
+  - id: app.code_regression
+    statement: Application or framework code contains a regression triggered by current inputs.
+    failure_domain: application
+    component_hint: application code
+    mechanism: unhandled exception or incorrect branch in application code
+    trigger_hint: recent deployment or code change
+    prior: 0.4
+    confirming_test:
+      connector: logs
+      description: Read stack traces and error messages around onset.
+      expected: exception in application code correlated with the symptom
+    disproving_test:
+      connector: git_diff
+      description: Confirm relevant application code is unchanged near onset.
+      expected: no relevant code change in the recent history
+  - id: app.configuration
+    statement: Application configuration or environment is invalid for the running code.
+    failure_domain: configuration
+    component_hint: application configuration
+    mechanism: missing or wrong environment value, endpoint, or feature flag
+    trigger_hint: configuration or deployment change
+    prior: 0.3
+    confirming_test:
+      connector: config
+      description: Inspect application configuration and recent changes.
+      expected: invalid, missing, or recently changed setting
+    disproving_test:
+      connector: config
+      description: Confirm configuration matches known-good values.
+      expected: configuration valid and unchanged
+  - id: app.input_contract
+    statement: Unexpected input or dependency response triggers application failure.
+    failure_domain: data
+    component_hint: input or dependency response
+    mechanism: null, malformed, or unexpected response breaks application assumptions
+    trigger_hint: upstream data or dependency change
+    prior: 0.3
+    confirming_test:
+      connector: logs
+      description: Check whether failures correlate with a specific input or dependency response.
+      expected: failures cluster on a malformed or unexpected input pattern
+    disproving_test:
+      connector: logs
+      description: Confirm inputs are valid and failures occur regardless of input.
+      expected: valid inputs across failing and succeeding requests
+evidence_to_collect:
+  - order: 1
+    connector: logs
+    purpose: Capture exceptions, stack traces, and request context.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - exception types and failing code paths
+    discriminates:
+      - app.code_regression
+      - app.input_contract
+  - order: 2
+    connector: git_diff
+    purpose: Inspect recent changes to application code and dependencies.
+    arguments_hint:
+      commit: HEAD
+    expected_observations:
+      - changed handlers, libraries, or configuration
+    discriminates:
+      - app.code_regression
+      - app.configuration
+  - order: 3
+    connector: config
+    purpose: Read current application settings and feature flags.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - configuration values and environment references
+    discriminates:
+      - app.configuration
+      - app.code_regression
+  - order: 4
+    connector: service_health
+    purpose: Check whether failures affect the whole service or specific inputs.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - service-level health and latency
+    discriminates:
+      - app.input_contract
+      - app.configuration
+look_alike_causes:
+  - Dependency failures surfacing as application exceptions.
+  - Bad input data that is valid under the current contract.
+  - Expected errors for client mistakes or health probes.
+symptom_vs_cause: The symptom is an application error or outage; the cause is the earliest
+  code, configuration, or input condition that produces it, confirmed by stack traces,
+  change history, and timing.
+severity_hints:
+  - Critical when the application cannot serve a critical workflow.
+  - High when a major feature or bounded service is failing.
+  - Medium when only a subset of requests or non-critical paths fail.
+missing_to_report:
+  - Exception details and failing code path.
+  - Recent code and configuration changes.
+  - Input or dependency characteristics of failing requests.
+  - Service health and scope of affected workflows.

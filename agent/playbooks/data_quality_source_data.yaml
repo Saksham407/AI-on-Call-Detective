@@ -1,0 +1,115 @@
+version: 1
+id: data_quality_source_data
+title: Data quality or source data problem
+failure_domain: data
+description: Generic playbook for quality checks, source anomalies, and data reconciliation failures.
+symptom_features:
+  - data quality check failed
+  - row count or reconciliation mismatch
+  - null or orphan records increased
+  - unexpected value distribution
+  - source data incomplete or duplicated
+competing_hypotheses:
+  - id: dq.source_data_regression
+    statement: Source data changed in volume, completeness, or distribution.
+    failure_domain: data
+    component_hint: source data
+    mechanism: missing, duplicated, null, or shifted source records break quality checks
+    trigger_hint: upstream source change or partial delivery
+    prior: 0.4
+    confirming_test:
+      connector: sql_select
+      description: Measure source row counts, nulls, duplicates, and key ranges near onset.
+      expected: a measurable source anomaly matching the failed check
+    disproving_test:
+      connector: sql_select
+      description: Confirm source counts and distributions match baseline.
+      expected: source metrics within baseline and no anomaly
+  - id: dq.rule_threshold_change
+    statement: A quality rule or threshold changed and now flags otherwise normal data.
+    failure_domain: configuration
+    component_hint: quality rule or threshold
+    mechanism: changed threshold or rule definition changes pass/fail behavior
+    trigger_hint: configuration or code change
+    prior: 0.3
+    confirming_test:
+      connector: git_diff
+      description: Inspect recent diffs for quality thresholds or rule definitions.
+      expected: threshold or rule changed near onset with a matching value
+    disproving_test:
+      connector: config
+      description: Confirm current quality thresholds match the expected baseline.
+      expected: thresholds unchanged and consistent with normal data volume
+  - id: dq.pipeline_logic
+    statement: Pipeline logic produced incorrect or incomplete derived data.
+    failure_domain: application
+    component_hint: transformation or pipeline logic
+    mechanism: incorrect aggregation, filter, or join causes quality failure
+    trigger_hint: recent code or configuration change
+    prior: 0.3
+    confirming_test:
+      connector: git_diff
+      description: Inspect recent changes to transformation logic.
+      expected: relevant logic change near onset
+    disproving_test:
+      connector: logs
+      description: Check whether source and derived counts reconcile with unchanged logic.
+      expected: logic unchanged and counts reconcile when source is complete
+evidence_to_collect:
+  - order: 1
+    connector: sql_select
+    purpose: Read failed checks and measure the underlying data around onset.
+    arguments_hint:
+      limit: 50
+    expected_observations:
+      - failed metric values, thresholds, and data samples
+    discriminates:
+      - dq.source_data_regression
+      - dq.rule_threshold_change
+      - dq.pipeline_logic
+  - order: 2
+    connector: config
+    purpose: Read current quality thresholds and expectations.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - threshold values and quality rules
+    discriminates:
+      - dq.rule_threshold_change
+      - dq.source_data_regression
+  - order: 3
+    connector: git_diff
+    purpose: Inspect recent changes to rules, thresholds, or transformations.
+    arguments_hint:
+      commit: HEAD
+    expected_observations:
+      - changed thresholds or logic
+    discriminates:
+      - dq.rule_threshold_change
+      - dq.pipeline_logic
+  - order: 4
+    connector: run_history
+    purpose: Compare failed and prior successful runs.
+    arguments_hint:
+      limit: 10
+    expected_observations:
+      - failed checks and row counts per run
+    discriminates:
+      - dq.source_data_regression
+      - dq.pipeline_logic
+look_alike_causes:
+  - Expected seasonal or business volume changes.
+  - Source coverage boundaries mistaken for missing data.
+  - Check or query mistakes in the measurement itself.
+symptom_vs_cause: The symptom is a failed quality check; the cause is the earliest source
+  anomaly, rule change, or logic change, confirmed by comparing measured values, thresholds,
+  and data distributions over the same window.
+severity_hints:
+  - Critical when invalid or missing data affects critical reporting or decisions.
+  - High when a major dataset fails reconciliation or completeness checks.
+  - Medium when a bounded dataset or non-critical check fails.
+missing_to_report:
+  - Failed check names, measured values, and thresholds.
+  - Source row counts and distributions around onset.
+  - Rule and threshold history with previous values.
+  - Downstream assets affected by the failed data.

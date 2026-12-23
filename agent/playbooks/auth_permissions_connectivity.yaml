@@ -1,0 +1,116 @@
+version: 1
+id: auth_permissions_connectivity
+title: Authentication, permissions, or connectivity failure
+failure_domain: security
+description: Generic playbook for authentication, authorization, and network connectivity issues.
+symptom_features:
+  - permission denied or insufficient privilege
+  - authentication failed or expired credential
+  - connection refused or timeout
+  - database or service unreachable
+  - role cannot read or write required resource
+competing_hypotheses:
+  - id: auth.role_permissions
+    statement: The identity used by the failing component lacks required privileges.
+    failure_domain: security
+    component_hint: configured job identity or role
+    mechanism: missing grant or revoked privilege on a required resource
+    trigger_hint: role, grant, or policy change
+    prior: 0.4
+    confirming_test:
+      connector: permissions
+      description: Inspect effective privileges for the configured identity on affected resources.
+      expected: missing privilege on the resource named by the failure
+    disproving_test:
+      connector: permissions
+      description: Confirm the configured identity has all required privileges.
+      expected: required privileges present and effective
+  - id: auth.wrong_identity
+    statement: The failing component is using the wrong identity or credential.
+    failure_domain: configuration
+    component_hint: credential or role configuration
+    mechanism: misconfigured connection string, role, or secret reference
+    trigger_hint: configuration or secret change
+    prior: 0.3
+    confirming_test:
+      connector: config
+      description: Read configured role, credential reference, and recent changes.
+      expected: configured identity differs from the expected one or references a bad secret
+    disproving_test:
+      connector: config
+      description: Confirm the configured identity matches the expected service identity.
+      expected: correct identity configured and unchanged
+  - id: auth.connectivity
+    statement: Network connectivity or endpoint availability prevents access.
+    failure_domain: network
+    component_hint: network path or endpoint
+    mechanism: DNS, firewall, routing, port, or service availability failure
+    trigger_hint: network or endpoint change
+    prior: 0.3
+    confirming_test:
+      connector: service_health
+      description: Check endpoint health and connectivity signals around onset.
+      expected: unhealthy endpoint or connectivity errors from multiple clients
+    disproving_test:
+      connector: logs
+      description: Check whether the endpoint was reachable and rejected requests for authorization.
+      expected: reachable endpoint returning authorization errors rather than connection errors
+evidence_to_collect:
+  - order: 1
+    connector: config
+    purpose: Confirm the identity, role, endpoint, and secret reference used by the failing job.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - configured role, endpoint, and credential reference
+    discriminates:
+      - auth.wrong_identity
+      - auth.role_permissions
+      - auth.connectivity
+  - order: 2
+    connector: logs
+    purpose: Capture the exact failure category and resource context.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - authorization, authentication, or connectivity error category
+    discriminates:
+      - auth.role_permissions
+      - auth.connectivity
+  - order: 3
+    connector: permissions
+    purpose: Verify effective privileges for the configured identity on affected resources.
+    arguments_hint:
+      limit: 100
+    expected_observations:
+      - missing privileges by identity and resource
+    discriminates:
+      - auth.role_permissions
+      - auth.wrong_identity
+  - order: 4
+    connector: service_health
+    purpose: Check whether the endpoint or service was reachable.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - service health and connectivity state
+    discriminates:
+      - auth.connectivity
+      - auth.role_permissions
+look_alike_causes:
+  - Missing objects or tables reported with permission-like errors.
+  - Read-only enforcement rejecting an intentional write path.
+  - Expired or rotated credentials in another component.
+symptom_vs_cause: The symptom is an access error; the cause is the earliest identity,
+  privilege, or connectivity failure, confirmed by matching the configured identity to its
+  effective privileges and to the failing resource.
+severity_hints:
+  - Critical when a critical pipeline or service cannot access required data at all.
+  - High when a bounded job or dataset is blocked by missing access.
+  - Medium when a non-critical integration or single operation is affected.
+missing_to_report:
+  - Configured identity and endpoint for the failing component.
+  - Effective privileges for that identity on the failing resource.
+  - Error category and first occurrence time.
+  - Recent identity, policy, or network changes.

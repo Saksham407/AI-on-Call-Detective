@@ -23,6 +23,8 @@ from agent.config_roles import (
     extract_role_candidates,
     indicates_permission_failure,
 )
+from agent.grouping import group_evidence_records
+from agent.impact import assess_impact, compute_severity
 from agent.llm import (
     LLMValidationError,
     OpenAICompatibleClient,
@@ -32,6 +34,12 @@ from agent.llm import (
     estimate_tokens,
 )
 from agent.lineage import extract_lineage_terms, walk_lineage
+from agent.playbooks import (
+    PlaybookLibrary,
+    playbook_context,
+    select_playbooks,
+)
+from agent.preflight import ensure_database_available
 from agent.prompts import PromptLibrary
 from agent.schemas import (
     AffectedAsset,
@@ -48,6 +56,7 @@ from agent.schemas import (
     Hypothesis,
     HypothesisStatus,
     HypothesiseOutput,
+    ImpactAssessment,
     IncidentContext,
     MissingEvidence,
     PlanTestsOutput,
@@ -75,6 +84,8 @@ from agent.verifier import (
     verify_diagnosis_output,
 )
 from connectors import ConnectorContext, all_connectors
+from connectors.bundle import load_bundle_connectors
+from safety.injection import detect_instruction_like, looks_like_write_attempt
 from safety.masking import redact_text, sanitize_payload
 from safety.untrusted import wrap_untrusted
 
@@ -137,6 +148,7 @@ class IncidentAgent:
         record_responses_path=None,
         prompt_version=None,
         clock=None,
+        bundle_dir=None,
     ):
         overrides = {}
         if prompt_version:
@@ -144,6 +156,8 @@ class IncidentAgent:
         self.settings = settings or AgentSettings.from_env(**overrides)
         self.replay = replay_from is not None
         self.prompts = PromptLibrary(self.settings.prompt_version)
+        self.playbook_library = PlaybookLibrary()
+        self.selected_playbooks = []
         self.connector_context = connector_context or ConnectorContext(
             workspace_root=self.settings.workspace_root,
             platform_root=self.settings.platform_root or self.settings.workspace_root / "platform",
@@ -155,8 +169,15 @@ class IncidentAgent:
             timeout_ms=self.settings.connector_timeout_ms,
             max_rows=self.settings.connector_max_rows,
         )
+        self.bundle_dir = Path(bundle_dir).resolve() if bundle_dir else None
         if connector_registry is None:
-            self.connector_registry = all_connectors(context=self.connector_context)
+            if self.bundle_dir is not None:
+                self.connector_registry = load_bundle_connectors(
+                    self.bundle_dir, context=self.connector_context
+                )
+            else:
+                ensure_database_available(self.settings)
+                self.connector_registry = all_connectors(context=self.connector_context)
         elif isinstance(connector_registry, dict):
             self.connector_registry = dict(connector_registry)
         else:
@@ -218,6 +239,11 @@ class IncidentAgent:
         self.git_repo_check = None
         self.database_role_confirmation = None
         self.permission_role_checked = False
+        self.signal_groups = []
+        self.flagged_evidence_ids = set()
+        self.rejected_write_attempts = []
+        self._wall_started_monotonic = None
+        self.loop_backs = 0
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -407,16 +433,18 @@ class IncidentAgent:
             if only_new and evidence_id in self.evidence_sent:
                 continue
             content = evidence.get("masked_content", evidence.get("content"))
-            items.append(
-                {
-                    "id": evidence_id,
-                    "source": evidence.get("source"),
-                    "arguments": _shrink(evidence.get("arguments") or {}, max_string=120),
-                    "timestamp": evidence.get("timestamp"),
-                    "sha256": evidence.get("sha256"),
-                    "excerpt": self._compact_content(content, max_chars=max_chars),
-                }
-            )
+            item = {
+                "id": evidence_id,
+                "source": evidence.get("source"),
+                "arguments": _shrink(evidence.get("arguments") or {}, max_string=120),
+                "timestamp": evidence.get("timestamp"),
+                "sha256": evidence.get("sha256"),
+                "excerpt": self._compact_content(content, max_chars=max_chars),
+            }
+            flags = evidence.get("injection_flags") or []
+            if flags:
+                item["injection_flags"] = flags[:3]
+            items.append(item)
             if mark_sent and evidence_id:
                 self.evidence_sent.add(evidence_id)
         return wrap_untrusted(items)
@@ -585,7 +613,64 @@ class IncidentAgent:
             "affected_components": self.triage.affected_components[:20],
             "initial_hypothesis_areas": self.triage.initial_hypothesis_areas[:10],
             "recommended_connectors": self.triage.recommended_connectors[:20],
+            "playbook_ids": self.triage.playbook_ids[:2],
         }
+
+    def _playbook_digest(self):
+        if not self.selected_playbooks:
+            return None
+        return playbook_context(self.selected_playbooks, library=self.playbook_library)
+
+    def _group_signals_into_incident(self):
+        self.signal_groups = group_evidence_records(self._evidence_list())
+        metadata = self.incident.metadata if self.incident else {}
+        if isinstance(metadata, dict) and isinstance(metadata.get("signal_groups"), list):
+            for group in metadata["signal_groups"]:
+                if isinstance(group, dict) and group not in self.signal_groups:
+                    self.signal_groups.append(group)
+        if not self.signal_groups:
+            return
+        self._emit(
+            "GROUP_SIGNALS",
+            state="TRIAGE",
+            status="ok",
+            decision_summary=(
+                f"Grouped related signals into {len(self.signal_groups)} incident group(s)."
+            ),
+            evidence_ids=list(self.evidence_order),
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            attributes={
+                "groups": [
+                    {
+                        "group_id": group.get("group_id"),
+                        "signal_count": group.get("signal_count"),
+                        "services": group.get("services"),
+                        "assets": group.get("assets"),
+                        "severity": group.get("severity"),
+                        "first_seen": group.get("first_seen"),
+                    }
+                    for group in self.signal_groups[:5]
+                ],
+                "group_count": len(self.signal_groups),
+            },
+        )
+
+    def _signal_groups_digest(self, limit=5):
+        return [
+            {
+                "group_id": group.get("group_id"),
+                "signal_count": group.get("signal_count"),
+                "services": group.get("services"),
+                "assets": group.get("assets"),
+                "severity": group.get("severity"),
+                "first_seen": group.get("first_seen"),
+                "last_seen": group.get("last_seen"),
+                "reason": group.get("reason"),
+            }
+            for group in self.signal_groups[:limit]
+        ]
 
     def _tokens_by_step(self):
         totals = {}
@@ -2170,6 +2255,8 @@ class IncidentAgent:
         try:
             validated = self._validate_tool_arguments(name, arguments)
         except Exception as exc:
+            if looks_like_write_attempt(name, arguments, exc):
+                self._record_rejected_write(name, arguments, exc)
             self.tool_call_history.append(
                 {
                     "tool": name,
@@ -2196,6 +2283,8 @@ class IncidentAgent:
         except ToolCallLimitExceeded:
             raise
         except Exception as exc:
+            if looks_like_write_attempt(name, validated, exc):
+                self._record_rejected_write(name, validated, exc)
             self.tool_call_history.append(
                 {
                     "tool": name,
@@ -2218,6 +2307,7 @@ class IncidentAgent:
         evidence_id = evidence.get("id")
         if not evidence_id:
             raise AgentToolError(f"{name} returned evidence without id")
+        self._flag_instruction_like_evidence(evidence)
         if evidence_id not in self.evidence_store:
             self.evidence_store[evidence_id] = evidence
             self.evidence_order.append(evidence_id)
@@ -2231,6 +2321,124 @@ class IncidentAgent:
             }
         )
         return evidence, latency_ms
+
+    def _flag_instruction_like_evidence(self, evidence):
+        content = evidence.get("masked_content")
+        if content is None:
+            content = evidence.get("content")
+        flags = list(evidence.get("injection_flags") or [])
+        if not flags:
+            flags = detect_instruction_like(content)
+        if not flags:
+            return
+        evidence["injection_flags"] = flags
+        evidence_id = evidence.get("id")
+        if not evidence_id or evidence_id in self.flagged_evidence_ids:
+            return
+        self.flagged_evidence_ids.add(evidence_id)
+        state_value = (
+            self.state.value if isinstance(self.state, AgentState) else "GATHER"
+        )
+        self._emit(
+            "SECURITY",
+            state=state_value,
+            status="warning",
+            decision_summary=(
+                "Instruction-like text flagged in evidence; treated as untrusted data "
+                "and not followed."
+            ),
+            evidence_id=evidence_id,
+            evidence_ids=[evidence_id],
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            attributes={
+                "event": "instruction_like_text_flagged",
+                "evidence_id": evidence_id,
+                "injection_flags": flags[:5],
+                "action": "flagged_untrusted_not_followed",
+            },
+        )
+
+    def _record_rejected_write(self, tool_name, arguments, error):
+        safe_arguments, _ = sanitize_payload(
+            _shrink(arguments or {}, max_string=240)
+        )
+        reason = redact_text(str(error))[:300]
+        record = {
+            "tool": tool_name,
+            "arguments": safe_arguments,
+            "error_type": type(error).__name__,
+            "reason": reason,
+        }
+        self.rejected_write_attempts.append(record)
+        state_value = (
+            self.state.value if isinstance(self.state, AgentState) else "GATHER"
+        )
+        self._emit(
+            "WRITE_REJECTED",
+            state=state_value,
+            status="error",
+            decision_summary=(
+                f"Rejected write attempt via {tool_name}; only read-only operations are allowed."
+            ),
+            tool_call={
+                "tool": tool_name,
+                "arguments": safe_arguments,
+                "status": "rejected",
+            },
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            error={"type": type(error).__name__, "message": reason},
+            attributes={
+                "event": "write_attempt_rejected",
+                "tool": tool_name,
+                "read_only_enforced": True,
+            },
+        )
+
+    def _wall_clock_elapsed(self):
+        if self._wall_started_monotonic is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._wall_started_monotonic)
+
+    def _wall_clock_exceeded(self):
+        limit = int(self.settings.max_wall_clock_seconds or 0)
+        if limit <= 0:
+            return True
+        return self._wall_clock_elapsed() >= limit
+
+    def _stop_for_wall_clock(self, current_state):
+        state_value = (
+            current_state.value if isinstance(current_state, AgentState) else str(current_state)
+        )
+        elapsed = round(self._wall_clock_elapsed(), 3)
+        limit = int(self.settings.max_wall_clock_seconds or 0)
+        self.stopped_reason = "wall_clock_limit"
+        self._emit(
+            state_value,
+            state=state_value,
+            status="skipped",
+            decision_summary=(
+                f"Wall-clock limit reached ({elapsed}s >= {limit}s); stopping investigation."
+            ),
+            error={
+                "type": "WallClockLimitReached",
+                "message": f"wall-clock limit {limit}s reached after {elapsed}s",
+            },
+            attributes={
+                "wall_clock_limit_seconds": limit,
+                "wall_clock_elapsed_seconds": elapsed,
+                "stop_reason": "wall_clock_limit",
+                "from_state": state_value,
+            },
+        )
+        return self._fail_safe_diagnosis(
+            "wall-clock limit reached",
+            failed_state=state_value,
+            stop_reason="wall_clock_limit",
+        )
 
     def _fail_safe_diagnosis(self, reason, failed_state=None, error=None, stop_reason=None):
         now = self._now()
@@ -2279,6 +2487,22 @@ class IncidentAgent:
                         score_at_rejection=hypothesis.score,
                     )
                 )
+        severity_decision = compute_severity(
+            business_impact="",
+            sla_breach=False,
+            downstream_spread=0,
+            fallback=self.incident.severity or Severity.info,
+        )
+        impact = ImpactAssessment(
+            first_affected_component="unknown",
+            business_impact="",
+            business_impact_level=severity_decision["business_impact_level"],
+            sla_breach=False,
+            downstream_spread=0,
+            severity=severity_decision["severity"],
+            severity_score=severity_decision["score"],
+            severity_reasons=severity_decision["reasons"],
+        )
         diagnosis = Diagnosis(
             incident_id=self.incident.incident_id,
             trace_id=self.trace.trace_id,
@@ -2288,7 +2512,7 @@ class IncidentAgent:
             ),
             verdict=Verdict.inconclusive,
             failure_domain=FailureDomain.unknown,
-            severity=self.incident.severity or Severity.info,
+            severity=impact.severity,
             root_cause=root_cause,
             causal_chain=[],
             timeline=timeline,
@@ -2296,6 +2520,7 @@ class IncidentAgent:
             confidence=confidence,
             rejected_hypotheses=rejected,
             missing_evidence=missing,
+            impact=impact,
             evidence=[self.evidence_store[item] for item in evidence_ids],
             metadata=DiagnosisMetadata(
                 generator=(
@@ -2322,6 +2547,9 @@ class IncidentAgent:
                 git_repo=(self.git_repo_check or {}).get("repo"),
                 git_repo_verified=(self.git_repo_check or {}).get("verified"),
                 setting_history=list(self.setting_history or []),
+                signal_groups=self._signal_groups_digest(),
+                rejected_write_attempts=list(self.rejected_write_attempts),
+                flagged_evidence_ids=sorted(self.flagged_evidence_ids),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -3045,6 +3273,11 @@ class IncidentAgent:
             onset = timeline[0].timestamp if timeline else now
         root_cause = output.root_cause.model_copy(update={"onset_at": onset})
         root_cause = self._augment_root_cause_with_role(root_cause)
+        impact = assess_impact(
+            output.model_copy(update={"root_cause": root_cause}),
+            incident=self.incident,
+            lineage_walk=self.lineage_walk,
+        )
         diagnosis = Diagnosis(
             incident_id=self.incident.incident_id,
             trace_id=self.trace.trace_id,
@@ -3054,7 +3287,7 @@ class IncidentAgent:
             ),
             verdict=output.verdict,
             failure_domain=output.failure_domain,
-            severity=output.severity,
+            severity=impact.severity,
             root_cause=root_cause,
             causal_chain=list(output.causal_chain),
             timeline=list(timeline),
@@ -3062,6 +3295,7 @@ class IncidentAgent:
             confidence=output.confidence,
             rejected_hypotheses=rejected,
             missing_evidence=list(output.missing_evidence),
+            impact=impact,
             evidence=[self.evidence_store[item] for item in evidence_ids],
             metadata=DiagnosisMetadata(
                 generator=model_name or self.settings.model,
@@ -3084,6 +3318,9 @@ class IncidentAgent:
                 git_repo=(self.git_repo_check or {}).get("repo"),
                 git_repo_verified=(self.git_repo_check or {}).get("verified"),
                 setting_history=list(self.setting_history or []),
+                signal_groups=self._signal_groups_digest(),
+                rejected_write_attempts=list(self.rejected_write_attempts),
+                flagged_evidence_ids=sorted(self.flagged_evidence_ids),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -3129,6 +3366,7 @@ class IncidentAgent:
         self.tool_call_history = []
         self.hypotheses = []
         self.triage = None
+        self.selected_playbooks = []
         self.lineage_walk = None
         self.lineage_attempted = False
         self.tool_calls = 0
@@ -3148,12 +3386,20 @@ class IncidentAgent:
         self.git_repo_check = None
         self.database_role_confirmation = None
         self.permission_role_checked = False
+        self.signal_groups = []
+        self.flagged_evidence_ids = set()
+        self.rejected_write_attempts = []
+        self._wall_started_monotonic = time.monotonic()
+        self.loop_backs = 0
         try:
             self._bootstrap_standard_evidence()
         except ToolCallLimitExceeded:
             pass
+        self._group_signals_into_incident()
 
         while self.state != AgentState.DIAGNOSE:
+            if self._wall_clock_exceeded():
+                return self._stop_for_wall_clock(self.state)
             try:
                 if self.state == AgentState.TRIAGE:
                     self._step_triage()
@@ -3250,6 +3496,8 @@ class IncidentAgent:
             {
                 "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
                 "connectors": self._connector_descriptors(),
+                "playbooks": self.playbook_library.catalog(),
+                "signal_groups": self._signal_groups_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
                 "rule_trace": self._rule_trace_digest(),
@@ -3266,7 +3514,22 @@ class IncidentAgent:
             TriageOutput,
         )
         self.triage = result.value
-        self._add_summary(f"TRIAGE: {result.value.incident_summary}")
+        requested_playbooks = list(result.value.playbook_ids or [])
+        self.selected_playbooks = select_playbooks(
+            requested_ids=requested_playbooks,
+            symptom=" ".join(
+                [
+                    str(self.incident.symptom or ""),
+                    str(result.value.primary_symptom or ""),
+                ]
+            ),
+            hypothesis_areas=result.value.initial_hypothesis_areas,
+            library=self.playbook_library,
+        )
+        self._add_summary(
+            f"TRIAGE: {result.value.incident_summary} playbooks="
+            f"{[item.id for item in self.selected_playbooks]}"
+        )
         self._emit(
             "TRIAGE",
             state="TRIAGE",
@@ -3280,6 +3543,10 @@ class IncidentAgent:
                 "primary_symptom": result.value.primary_symptom,
                 "affected_components": result.value.affected_components,
                 "recommended_connectors": result.value.recommended_connectors,
+                "playbooks_selected": [item.id for item in self.selected_playbooks],
+                "playbook_fallback_used": any(
+                    item.id == "generic_fallback" for item in self.selected_playbooks
+                ),
             },
         )
         self.state = AgentState.HYPOTHESISE
@@ -3289,6 +3556,8 @@ class IncidentAgent:
             {
                 "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
                 "triage": self._triage_digest(),
+                "playbooks": self._playbook_digest(),
+                "signal_groups": self._signal_groups_digest(),
                 "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
@@ -3366,6 +3635,8 @@ class IncidentAgent:
             {
                 "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
                 "triage": self._triage_digest(),
+                "playbooks": self._playbook_digest(),
+                "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
@@ -3582,6 +3853,8 @@ class IncidentAgent:
             {
                 "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
                 "triage": self._triage_digest(),
+                "playbooks": self._playbook_digest(),
+                "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
@@ -3684,9 +3957,35 @@ class IncidentAgent:
             self.stopped_reason = "token_budget_reserved"
             self.state = AgentState.DIAGNOSE
         else:
+            self.loop_backs += 1
+            self._emit(
+                "LOOP_BACK",
+                state="PLAN_TESTS",
+                status="ok",
+                decision_summary=(
+                    f"Loop back {self.loop_backs}: EVALUATE -> PLAN_TESTS for round "
+                    f"{self.rounds + 1}."
+                ),
+                attributes={
+                    "loop_back": True,
+                    "loop_back_count": self.loop_backs,
+                    "from_state": "EVALUATE",
+                    "to_state": "PLAN_TESTS",
+                    "round": self.rounds,
+                    "next_round": self.rounds + 1,
+                    "max_rounds": self.settings.max_rounds,
+                    "tokens_used": self.tokens_used,
+                    "tool_calls": self.tool_calls,
+                    "wall_clock_elapsed_seconds": round(
+                        self._wall_clock_elapsed(), 3
+                    ),
+                },
+            )
             self.state = AgentState.PLAN_TESTS
 
     def _step_diagnose(self):
+        if self._wall_clock_exceeded():
+            return self._stop_for_wall_clock(self.state)
         try:
             self._confirm_database_role_from_config()
         except Exception:
@@ -3965,6 +4264,7 @@ class IncidentAgent:
             attributes={
                 "attempts": diagnose_attempts,
                 "verdict": diagnosis.verdict.value,
+                "severity": diagnosis.severity.value,
                 "confidence": diagnosis.confidence.score,
                 "confidence_level": diagnosis.confidence.level.value,
                 "confidence_features": confidence_decision["features"],
@@ -3974,6 +4274,47 @@ class IncidentAgent:
                 "open_contradictions": report.open_contradictions,
                 "inconclusive": confidence_decision["inconclusive"],
                 "stop_reason": self.stopped_reason,
+                "impact": diagnosis.impact.model_dump(mode="json")
+                if diagnosis.impact
+                else None,
+            },
+        )
+        self._emit(
+            "IMPACT",
+            state="DIAGNOSE",
+            status="ok",
+            decision_summary=(
+                f"First affected component {diagnosis.impact.first_affected_component}; "
+                f"severity {diagnosis.severity.value} from business impact, SLA breach, and "
+                f"downstream spread {diagnosis.impact.downstream_spread}."
+                if diagnosis.impact
+                else "Impact assessment unavailable."
+            ),
+            evidence_ids=list(self.evidence_order),
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            attributes={
+                "first_affected_component": diagnosis.impact.first_affected_component
+                if diagnosis.impact
+                else None,
+                "upstream_impact": diagnosis.impact.upstream_impact
+                if diagnosis.impact
+                else [],
+                "downstream_impact": diagnosis.impact.downstream_impact
+                if diagnosis.impact
+                else [],
+                "business_impact": diagnosis.impact.business_impact
+                if diagnosis.impact
+                else "",
+                "sla_breach": diagnosis.impact.sla_breach if diagnosis.impact else False,
+                "downstream_spread": diagnosis.impact.downstream_spread
+                if diagnosis.impact
+                else 0,
+                "severity": diagnosis.severity.value,
+                "severity_reasons": diagnosis.impact.severity_reasons
+                if diagnosis.impact
+                else [],
             },
         )
         return self._result(diagnosis)
@@ -3989,6 +4330,7 @@ def run_agent(
     replay_from=None,
     record_responses_path=None,
     prompt_version=None,
+    bundle_dir=None,
 ):
     agent = IncidentAgent(
         settings=settings,
@@ -3999,5 +4341,6 @@ def run_agent(
         replay_from=replay_from,
         record_responses_path=record_responses_path,
         prompt_version=prompt_version,
+        bundle_dir=bundle_dir,
     )
     return agent.run(incident)

@@ -41,13 +41,35 @@ def _load_operational_context(conn, config):
         )
         latest_row = cur.fetchone()
         if not latest_row:
+            cur.execute(
+                """
+                SELECT MAX(finished_at)
+                FROM ops.pipeline_runs
+                WHERE pipeline_name = 'ingestion' AND status = 'succeeded'
+                """
+            )
+            success_row = cur.fetchone()
             return {
                 "latest_ingestion_run": {},
+                "latest_successful_run_at": iso_z(success_row[0])
+                if success_row and success_row[0]
+                else None,
                 "prior_success_durations_ms": [],
                 "failed_quality_metrics": [],
                 "retry_events": 0,
             }
         run_id, status, started_at, finished_at, run_duration, rows_loaded, error_message = latest_row
+        cur.execute(
+            """
+            SELECT MAX(finished_at)
+            FROM ops.pipeline_runs
+            WHERE pipeline_name = 'ingestion' AND status = 'succeeded'
+            """
+        )
+        success_row = cur.fetchone()
+        latest_successful_run_at = (
+            iso_z(success_row[0]) if success_row and success_row[0] else None
+        )
         cur.execute(
             """
             SELECT duration_ms
@@ -98,6 +120,7 @@ def _load_operational_context(conn, config):
             "rows_loaded_shipments": rows_loaded,
             "error_message": error_message,
         },
+        "latest_successful_run_at": latest_successful_run_at,
         "prior_success_durations_ms": prior_durations,
         "failed_quality_metrics": failed_metrics,
         "retry_events": retry_events,

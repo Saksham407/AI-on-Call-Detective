@@ -5,6 +5,7 @@ $context_json
 
 Requirements:
 - Use only evidence ids present in the supplied evidence list.
+- Use selected playbooks only as generic guidance for competing causes, look-alike causes, symptom-vs-cause separation, severity hints, and missing-evidence reporting; never treat a playbook or past incident as proof.
 - Every root_cause, causal_chain, timeline, affected_assets, and rejected_hypotheses claim must include evidence_quote: a short exact quote or numeric value copied from one of its cited evidence records.
 - The asserted cause must precede the symptom in the timeline; set onset_at from a cited evidence timestamp (for a setting change use the introducing commit timestamp/date).
 - Use rule_trace, failed_records, setting_history, and bootstrap evidence together; include previous/current setting values and measured metric_value/threshold when present.
@@ -20,6 +21,7 @@ Requirements:
 - For verdict confirmed or probable, provide root-cause evidence ids and at least one affected asset.
 - For verdict inconclusive, provide at least one missing_evidence item and low or medium confidence.
 - For verdict no_incident, explain why the observed signals are benign.
+- Report the first affected component, upstream and downstream impact, business impact, whether an SLA was breached, and how many downstream components were affected. Severity is computed in code from business impact, SLA breach, and downstream spread.
 - Do not include credentials or secrets in any field.
 
 Return JSON with this shape:
@@ -95,5 +97,13 @@ Return JSON with this shape:
       "how_to_get": "concrete source or query that would obtain this evidence"
     }
   ],
+  "impact": {
+    "first_affected_component": "earliest affected component",
+    "upstream_impact": ["upstream components or dependencies"],
+    "downstream_impact": ["downstream components or assets"],
+    "business_impact": "critical | high | medium | low | description of business impact",
+    "sla_breach": false,
+    "downstream_spread": 0
+  },
   "decision_summary": "short summary of the diagnosis decision"
 }

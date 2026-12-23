@@ -1,0 +1,115 @@
+version: 1
+id: gcp_degradation_misconfiguration
+title: Cloud service degradation or misconfiguration
+failure_domain: infrastructure
+description: Generic playbook for managed cloud service degradation, quota, or configuration issues.
+symptom_features:
+  - cloud service latency or errors
+  - quota exceeded or permission denied by cloud API
+  - managed service unavailable
+  - region or resource configuration issue
+  - credential or service account failure
+competing_hypotheses:
+  - id: cloud.service_degradation
+    statement: A managed cloud service is degraded or unavailable in the affected region.
+    failure_domain: infrastructure
+    component_hint: managed cloud service
+    mechanism: provider-side outage, throttling, or regional degradation
+    trigger_hint: provider incident or regional event
+    prior: 0.3
+    confirming_test:
+      connector: service_health
+      description: Check dependent service health and error timing across components.
+      expected: correlated failures for services sharing the same provider dependency
+    disproving_test:
+      connector: service_health
+      description: Confirm provider-dependent services remain healthy during the window.
+      expected: healthy dependency status while only local components fail
+  - id: cloud.configuration
+    statement: Cloud resource or client configuration changed incorrectly.
+    failure_domain: configuration
+    component_hint: cloud client configuration
+    mechanism: wrong endpoint, region, quota, timeout, or service account setting
+    trigger_hint: recent configuration or deployment change
+    prior: 0.4
+    confirming_test:
+      connector: config
+      description: Inspect current cloud client configuration and compare with recent changes.
+      expected: a changed or invalid endpoint, region, credential reference, or limit
+    disproving_test:
+      connector: config
+      description: Confirm configuration matches known-good values and history.
+      expected: configuration unchanged and valid for the environment
+  - id: cloud.credentials
+    statement: Credentials or permissions for the cloud identity are missing or expired.
+    failure_domain: security
+    component_hint: cloud identity
+    mechanism: authentication or authorization failure prevents API access
+    trigger_hint: credential rotation or policy change
+    prior: 0.3
+    confirming_test:
+      connector: permissions
+      description: Inspect effective permissions and authentication-related evidence.
+      expected: missing privilege, expired credential, or denied identity
+    disproving_test:
+      connector: logs
+      description: Check whether calls authenticate successfully and fail for another reason.
+      expected: successful authentication with non-auth errors
+evidence_to_collect:
+  - order: 1
+    connector: service_health
+    purpose: Establish which services are unhealthy and when degradation began.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - unhealthy status or latency changes for dependency services
+    discriminates:
+      - cloud.service_degradation
+      - cloud.configuration
+  - order: 2
+    connector: config
+    purpose: Read cloud client and environment configuration references.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - endpoint, region, timeout, quota, and credential references
+    discriminates:
+      - cloud.configuration
+      - cloud.credentials
+  - order: 3
+    connector: logs
+    purpose: Collect provider error categories and timing.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - timeout, throttle, unavailable, or auth error categories
+    discriminates:
+      - cloud.service_degradation
+      - cloud.credentials
+  - order: 4
+    connector: permissions
+    purpose: Verify effective privileges for the configured identity.
+    arguments_hint:
+      limit: 50
+    expected_observations:
+      - missing or present privileges by table or resource
+    discriminates:
+      - cloud.credentials
+      - cloud.configuration
+look_alike_causes:
+  - Local application errors that surface as cloud API failures.
+  - Credential masking that hides whether a value is present.
+  - Regional traffic routing or DNS issues rather than provider outage.
+symptom_vs_cause: The symptom is failed cloud-backed operations; the cause is the earliest
+  provider degradation, configuration error, or identity problem, separated by timing and
+  whether other consumers of the same dependency fail.
+severity_hints:
+  - Critical when a regional provider dependency blocks all critical processing.
+  - High when a bounded region or service is degraded with partial fallback.
+  - Medium when a single non-critical integration or quota is affected.
+missing_to_report:
+  - Service health for the dependency and peer consumers.
+  - Cloud client configuration and recent changes.
+  - Error categories and first occurrence time.
+  - Identity and privilege status for the configured account.

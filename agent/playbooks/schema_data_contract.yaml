@@ -1,0 +1,117 @@
+version: 1
+id: schema_data_contract
+title: Schema or data contract mismatch
+failure_domain: data
+description: Generic playbook for column, type, nullability, or contract drift.
+symptom_features:
+  - schema mismatch
+  - column missing or renamed
+  - type mismatch or cast failure
+  - contract validation failed
+  - null values in required field
+competing_hypotheses:
+  - id: schema.contract_change
+    statement: An upstream producer changed the schema or contract before consumers updated.
+    failure_domain: data
+    component_hint: upstream producer or contract
+    mechanism: producer output no longer matches the expected contract
+    trigger_hint: recent schema or producer change
+    prior: 0.4
+    confirming_test:
+      connector: schema
+      description: Compare current table columns and types with the contract and recent changes.
+      expected: column or type differs from the expected contract
+    disproving_test:
+      connector: schema
+      description: Confirm current schema matches the declared contract.
+      expected: schema matches the contract and no contract violation is present
+  - id: schema.consumer_assumption
+    statement: A consumer assumes a schema or nullability rule that the source does not guarantee.
+    failure_domain: data
+    component_hint: consumer transformation
+    mechanism: consumer code or query expects a field or type not present in valid input
+    trigger_hint: recent consumer code or configuration change
+    prior: 0.3
+    confirming_test:
+      connector: git_diff
+      description: Inspect recent changes to consumer transformations or queries.
+      expected: recent change introduces an assumption absent from the source contract
+    disproving_test:
+      connector: config
+      description: Confirm consumer configuration and contract match the source schema.
+      expected: consumer configuration agrees with the source contract
+  - id: schema.invalid_data
+    statement: Source data contains values that violate an otherwise valid contract.
+    failure_domain: data
+    component_hint: source data
+    mechanism: malformed, null, or out-of-range values break parsing or quality checks
+    trigger_hint: source data quality regression
+    prior: 0.3
+    confirming_test:
+      connector: sql_select
+      description: Measure invalid or null values against the contract rules.
+      expected: a measurable cluster of contract-violating values in the affected window
+    disproving_test:
+      connector: sql_select
+      description: Check that source values satisfy the contract constraints.
+      expected: zero or baseline-level contract violations
+evidence_to_collect:
+  - order: 1
+    connector: schema
+    purpose: Establish the actual columns, types, and nullability of affected datasets.
+    arguments_hint:
+      source: auto
+      limit: 200
+    expected_observations:
+      - actual schema compared with expected contract
+    discriminates:
+      - schema.contract_change
+      - schema.consumer_assumption
+      - schema.invalid_data
+  - order: 2
+    connector: config
+    purpose: Read declared contract and quality expectations.
+    arguments_hint:
+      name: pipeline.yaml
+    expected_observations:
+      - expected fields, thresholds, and constraints
+    discriminates:
+      - schema.contract_change
+      - schema.consumer_assumption
+  - order: 3
+    connector: logs
+    purpose: Find parse, cast, or contract validation errors.
+    arguments_hint:
+      level: ERROR
+      limit: 50
+    expected_observations:
+      - failing field names and error categories
+    discriminates:
+      - schema.invalid_data
+      - schema.contract_change
+  - order: 4
+    connector: sql_select
+    purpose: Quantify violating rows for candidate fields.
+    arguments_hint:
+      limit: 20
+    expected_observations:
+      - violation counts and sample values
+    discriminates:
+      - schema.invalid_data
+      - schema.consumer_assumption
+look_alike_causes:
+  - Intentional additive schema changes with backward-compatible defaults.
+  - Masked or redacted fields that look like missing values.
+  - Query or filter mistakes in the check itself.
+symptom_vs_cause: The symptom is a failed parse or quality check; the cause is the earliest
+  contract mismatch or invalid source data, confirmed by comparing the schema, contract, and
+  value distributions at the onset time.
+severity_hints:
+  - Critical when invalid data reaches business-critical tables or blocks all loads.
+  - High when a major dataset or consumer is blocked with a bounded workaround.
+  - Medium when a subset of records or a non-critical field is affected.
+missing_to_report:
+  - Actual and expected schema for the affected dataset.
+  - Contract or configuration definition and its recent history.
+  - Quantified invalid values or parse failures.
+  - Downstream consumers that depend on the affected fields.
