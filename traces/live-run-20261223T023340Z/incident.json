@@ -1,0 +1,27 @@
+{
+  "assets": [
+    "ops.pipeline_runs"
+  ],
+  "incident_id": "mon-ing_20261223t023338z_5e01b584-job_failure",
+  "metadata": {
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T02:33:40.451297Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261223T023338Z-5e01b584"
+    },
+    "run_id": "ing-20261223T023338Z-5e01b584",
+    "severity": "critical",
+    "signal_id": "sig:monitor:cd4d904cc49a287e",
+    "signal_name": "pipeline.job_failure",
+    "signal_timestamp": "2026-12-23T02:33:40.404848Z",
+    "status": "failed"
+  },
+  "services": [
+    "logistics-pipeline"
+  ],
+  "symptom": "pipeline.job_failure severity=critical value=1.0 message=ingestion job ing-20261223T023338Z-5e01b584 finished with status failed.",
+  "window": {
+    "end": "2026-12-23T02:38:40Z",
+    "start": "2026-12-23T02:23:40Z"
+  }
+}
