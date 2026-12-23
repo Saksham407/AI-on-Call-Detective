@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "simulated managed object storage and queue degradation: elevated latency and transient 503 responses",
+      "source": "ops.pipeline_logs (storage_queue_degraded, run_id ing-20261223T112424Z-8290d95e)"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: simulated managed object storage and queue degradation: backend unavailable after 3 retries",
+      "source": "ops.pipeline_logs (ingestion_failed, run_id ing-20261223T112424Z-8290d95e)"
+    },
+    {
+      "quote": "\"status_code\": 503",
+      "source": "ops.pipeline_logs (storage_queue_degraded context)"
+    },
+    {
+      "quote": "\"retry_attempts\": 3",
+      "source": "ops.pipeline_logs (storage_queue_degraded context)"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "gcp_service_config",
+  "root_cause": {
+    "component": "managed_object_storage_and_queue dependency used by the ingestion service",
+    "mechanism": "The dependency returned HTTP 503 responses during ingestion startup; after 3 retry attempts the backend remained unavailable, raising a RuntimeError and aborting the run before raw loading or transforms could execute.",
+    "summary": "The ingestion job ing-20261223T112424Z-8290d95e failed because the managed object storage and queue dependency returned transient 503 responses and remained unavailable after 3 retries, causing the ingestion to raise a RuntimeError before any data was loaded or transformed.",
+    "trigger": "Simulated managed object storage and queue degradation (elevated latency and transient 503 responses) at the start of the ingestion run."
+  },
+  "severity": "critical",
+  "tokens": 6933,
+  "verdict": "confirmed"
+}

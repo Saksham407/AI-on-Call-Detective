@@ -1,0 +1,52 @@
+{
+  "actual_failure_domain": "data_pipeline",
+  "actual_severity": "high",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 8,
+  "citation_validity": 1.0,
+  "claim_count": 4,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, logs, run_history, sql_select (evidence: ev:logs:8190d40326394777, ev:run_history:daa07eb27d94e34e, ev:sql_select:c3b02e11cbee98f7, ev:git_diff:17907951c7285879, ev:git_history:497662e9dbb41e96).",
+      "Evidence gap: No cause onset time is provided in root_cause, causal_chain, or timeline.",
+      "Direct confirming query evidence is present (ev:logs:8190d40326394777, ev:run_history:daa07eb27d94e34e, ev:sql_select:c3b02e11cbee98f7).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 1: No cause onset time is provided in root_cause, causal_chain, or timeline..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\upstream_field_renamed\\run-1\\agent_diagnosis.json",
+  "duration_ms": 212732.405,
+  "error": null,
+  "expected_failure_domain": "schema_contract",
+  "expected_root_cause": "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5217,
+  "root_cause_text": "The ingestion batch contained null service_level values, and loading them into marts.daily_delivery_summary violated a NOT NULL constraint. The ingestion failed with a NotNullViolation on the service_level column, preventing the daily delivery summary load. | logistics-pipeline ingestion from raw/staging shipments | Null service_level values from raw/staging shipment data are inserted unchanged into daily_delivery_summary, violating the NOT NULL constraint. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 213.561,
+  "tokens": 110031,
+  "tool_calls": 13,
+  "trace_path": "scenarios\\upstream_field_renamed\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 8
+}

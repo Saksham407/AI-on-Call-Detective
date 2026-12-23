@@ -1,0 +1,50 @@
+{
+  "citations": [
+    {
+      "quote": "UniqueViolation: duplicate key value violates unique constraint \"shipments_pkey\"",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "Key (shipment_id)=(shp-20261123-00001) already exists.",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"error_type\": \"UniqueViolation\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "ing-20261223T111449Z-e97f6269",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "ing-20261223T111508Z-af3654fc",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"shipment_id\": \"shp-20261123-00001\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion loader / shipments raw load",
+    "mechanism": "Insert into shipments encountered a PostgreSQL UniqueViolation on shipments_pkey for shipment_id shp-20261123-00001; the run aborted before raw_loaded/completion, so summary_populated remained false.",
+    "summary": "The ingestion run failed while loading shipment data because it attempted to insert a shipment_id that already existed in the shipments table, violating the shipments_pkey unique constraint. The source data also contains duplicate shipment_id records and the load appears non-idempotent across overlapping/repeated ingestion runs.",
+    "trigger": "A repeated ingestion run with overlapping shipment identifiers, including shp-20261123-00001 already present from the prior successful run and duplicated in the source shipment dataset."
+  },
+  "severity": "critical",
+  "tokens": 8673,
+  "verdict": "confirmed"
+}

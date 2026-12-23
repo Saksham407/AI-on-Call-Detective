@@ -1,0 +1,52 @@
+{
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 9,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "1 independent source type(s) cited: logs (evidence: ev:logs:ab2d58289512c652).",
+      "Timing fit: cause onset 2026-12-23T11:33:00+00:00 precedes symptom time 2026-12-23T11:33:45.136777+00:00.",
+      "Direct confirming query evidence is present (ev:logs:ab2d58289512c652).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:git_diff:0ab8c7f87edaa319, ev:config:3cab78d4d38eb1c0, ev:sql_select:15dd98d51cba6432).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\network_connectivity_failure\\run-1\\agent_diagnosis.json",
+  "duration_ms": 180181.967,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "Simulated network connectivity failure to the carrier API returned connection refused during the health check, so ingestion stopped before fetching data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.4167,
+  "root_cause_text": "The ingestion job aborted because its carrier API health check failed with RuntimeError, indicating the external carrier API was unhealthy or unavailable at the time of the run. The exact /health probe error or timeout is not present in the supplied evidence. | carrier API dependency | carrier API health check failure raises RuntimeError and aborts ingestion | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 180.978,
+  "tokens": 85161,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\network_connectivity_failure\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 9
+}

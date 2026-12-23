@@ -1,0 +1,76 @@
+{
+  "assets": [
+    "ops.pipeline_runs"
+  ],
+  "incident_id": "mon-ing_20261223t105348z_eb12cc5e-job_failure",
+  "metadata": {
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T10:53:50.032253Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261223T105348Z-eb12cc5e"
+    },
+    "run_id": "ing-20261223T105348Z-eb12cc5e",
+    "severity": "critical",
+    "signal": {
+      "asset": "ops.pipeline_runs",
+      "attributes": {
+        "baseline": {
+          "baseline_weeks": 0,
+          "expected_status": "succeeded",
+          "mad": 0.0,
+          "median": 0.0,
+          "method": "operational_threshold",
+          "observed_status": "failed",
+          "samples": 1,
+          "scale": 1.0,
+          "values": [
+            0.0
+          ]
+        },
+        "deviation": {
+          "absolute_delta": 1.0,
+          "direction": "higher_is_bad",
+          "threshold_abs": 0.0,
+          "threshold_z": 0.0,
+          "z_score": 1.0
+        },
+        "message": "ingestion job ing-20261223T105348Z-eb12cc5e finished with status failed.",
+        "severity": "critical"
+      },
+      "connector": "monitor",
+      "id": "sig:monitor:3191c643a151e5e5",
+      "incident_id": "mon-ing_20261223t105348z_eb12cc5e-job_failure",
+      "ingested_at": "2026-12-23T10:53:50.032253Z",
+      "kind": "metric",
+      "labels": {
+        "metric": "job_failure",
+        "run_id": "ing-20261223T105348Z-eb12cc5e",
+        "status": "failed"
+      },
+      "name": "pipeline.job_failure",
+      "raw_ref": {
+        "connector": "postgres",
+        "fetched_at": "2026-12-23T10:53:50.032253Z",
+        "locator": "ops.pipeline_runs?run_id=ing-20261223T105348Z-eb12cc5e"
+      },
+      "schema_version": "1.0",
+      "service": "logistics-pipeline",
+      "timestamp": "2026-12-23T10:53:50.005107Z",
+      "unit": "count",
+      "value": 1.0
+    },
+    "signal_id": "sig:monitor:3191c643a151e5e5",
+    "signal_name": "pipeline.job_failure",
+    "signal_timestamp": "2026-12-23T10:53:50.005107Z",
+    "status": "failed"
+  },
+  "services": [
+    "logistics-pipeline"
+  ],
+  "severity": "critical",
+  "symptom": "ingestion job ing-20261223T105348Z-eb12cc5e finished with status failed.",
+  "window": {
+    "end": "2026-12-23T11:00:00Z",
+    "start": "2026-12-23T10:50:00Z"
+  }
+}

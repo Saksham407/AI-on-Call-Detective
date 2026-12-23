@@ -1,0 +1,52 @@
+{
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_severity": "critical",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 6,
+  "citation_validity": 1.0,
+  "claim_count": 5,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "3 independent source type(s) cited: git_diff, git_history, logs (evidence: ev:logs:283ab3c3089d72b4, ev:git_diff:ce4c10002e75ea65, ev:git_history:830241760ab3c926).",
+      "Evidence gap: No cause onset time is provided in root_cause, causal_chain, or timeline.",
+      "Direct confirming query evidence is present (ev:logs:283ab3c3089d72b4).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 1: No cause onset time is provided in root_cause, causal_chain, or timeline..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_diagnosis.json",
+  "duration_ms": 230057.223,
+  "error": null,
+  "expected_failure_domain": "gcp_service_config",
+  "expected_root_cause": "Simulated managed object storage and queue degradation caused elevated latency and transient 503 responses, so ingestion failed after retries before loading data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5,
+  "root_cause_text": "The logistics-pipeline ingestion job failed because the managed object storage/queue backend was unavailable after retries, causing the ingestion stage to raise a RuntimeError. The error log directly attributes the failure to managed object storage. | managed object storage / queue backend used by logistics-pipeline ingestion | Backend unavailability or degradation exhausts retries; the ingestion step raises RuntimeError and aborts the job before output is written. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 230.877,
+  "tokens": 88785,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 6
+}

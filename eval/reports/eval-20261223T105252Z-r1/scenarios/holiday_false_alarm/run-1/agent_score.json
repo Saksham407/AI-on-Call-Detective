@@ -1,0 +1,52 @@
+{
+  "actual_failure_domain": "data_quality",
+  "actual_severity": "info",
+  "actual_verdict": "false_alarm",
+  "actual_verdict_class": "false_alarm_no_incident",
+  "citation_count": 15,
+  "citation_validity": 1.0,
+  "claim_count": 10,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "3 independent source type(s) cited: config, logs, sql_select (evidence: ev:sql_select:a762cdb80d2d151c, ev:config:eddf9279ea22ee2c, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "No incident: no causal timing assertion is required.",
+      "Direct confirming query evidence is present (ev:sql_select:a762cdb80d2d151c, ev:config:eddf9279ea22ee2c, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "False alarm guard passed: layer counts reconcile, latest runs and quality checks are healthy, and cited evidence explains the expected volume change."
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\holiday_false_alarm\\run-1\\agent_diagnosis.json",
+  "duration_ms": 237227.821,
+  "error": null,
+  "expected_failure_domain": null,
+  "expected_root_cause": "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm.",
+  "expected_verdict_class": "false_alarm_no_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3684,
+  "root_cause_text": "No incident: the 2026-12-18 NOVA_POST/express shipment_volume of 1 is an expected carrier-holiday reduction, and the count reconciles across source, staging, and mart (source=1 staging=1 mart=1 reconciles=True). Calendar configuration states lower shipment volume is expected for this date, and failed checks/error logs are empty. | NOVA_POST/express shipment volume | Expected reduced shipment volume on a calendar-declared carrier holiday; no pipeline or source-data failure. | Regional carrier holiday on 2026-12-18",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 2,
+  "time_seconds": 237.936,
+  "tokens": 115144,
+  "tool_calls": 17,
+  "trace_path": "scenarios\\holiday_false_alarm\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 15
+}

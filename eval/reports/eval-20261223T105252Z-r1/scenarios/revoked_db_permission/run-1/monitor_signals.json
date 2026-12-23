@@ -1,0 +1,50 @@
+[
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "expected_status": "succeeded",
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "observed_status": "failed",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "message": "ingestion job ing-20261223T110305Z-0d99d72f finished with status failed.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:cd8225d673d678af",
+    "incident_id": "mon-ing_20261223t110305z_0d99d72f-job_failure",
+    "ingested_at": "2026-12-23T11:03:05.958647Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "job_failure",
+      "run_id": "ing-20261223T110305Z-0d99d72f",
+      "status": "failed"
+    },
+    "name": "pipeline.job_failure",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T11:03:05.958647Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261223T110305Z-0d99d72f"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-23T11:03:05.930514Z",
+    "unit": "count",
+    "value": 1.0
+  }
+]

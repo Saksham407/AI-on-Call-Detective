@@ -1,0 +1,34 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: KeyError: 'service_tier'",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"error_type\": \"KeyError\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"error\": \"'service_tier'\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"service_level\": \"standard\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "schema_contract",
+  "root_cause": {
+    "component": "ingestion",
+    "mechanism": "After raw logs were written, ingestion attempted to process/mask shipment records and raised KeyError: 'service_tier' before loading records into the raw schema.",
+    "summary": "The ingestion run failed with a KeyError for 'service_tier' because the raw carrier shipment records contain 'service_level' instead of the expected 'service_tier' field.",
+    "trigger": "Carrier shipment payload schema mismatch: expected field 'service_tier' was absent; records expose 'service_level'."
+  },
+  "severity": "critical",
+  "tokens": 7222,
+  "verdict": "confirmed"
+}

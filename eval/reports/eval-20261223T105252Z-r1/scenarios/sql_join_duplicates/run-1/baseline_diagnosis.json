@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_shipment_reconciliation",
+      "source": "ops.pipeline_logs event ingestion_failed for run ing-20261223T105824Z-09bc8f94"
+    },
+    {
+      "quote": "\"failed_critical\": [\"summary_shipment_reconciliation\"]",
+      "source": "ops.pipeline_logs quality_metrics_recorded context for run ing-20261223T105824Z-09bc8f94"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks.summary_populated"
+    },
+    {
+      "quote": "\"error\": \"critical data quality failures: summary_shipment_reconciliation\"",
+      "source": "artifacts/pipeline_status.json error"
+    },
+    {
+      "quote": "\"failed_count\": 1",
+      "source": "ops.pipeline_logs quality_metrics_recorded context for run ing-20261223T105824Z-09bc8f94"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json status"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "logistics-pipeline / ingestion data quality gate (ops.data_quality_metrics, marts.daily_delivery_summary)",
+    "mechanism": "The quality metrics step recorded one failed critical check, summary_shipment_reconciliation, and the ingestion job aborted with RuntimeError after transforms had completed; pipeline status was marked failed with summary_populated false.",
+    "summary": "Ingestion run failed because the critical data quality check summary_shipment_reconciliation detected a failure and raised a RuntimeError, leaving the daily delivery summary unpopulated.",
+    "trigger": "Critical reconciliation mismatch between shipment data and the summary output during run ing-20261223T105824Z-09bc8f94."
+  },
+  "severity": "critical",
+  "tokens": 8054,
+  "verdict": "confirmed"
+}

@@ -1,0 +1,46 @@
+{
+  "citations": [
+    {
+      "quote": "carrier API returned 429; retrying after backoff",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=carrier_api_retry"
+    },
+    {
+      "quote": "\"retry_after_seconds\": 1.0",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=carrier_api_retry"
+    },
+    {
+      "quote": "\"retry_events\": 3",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=carrier_data_fetched"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=ingestion_completed"
+    },
+    {
+      "quote": "\"duration_ms\": 4851.94",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=ingestion_completed"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs run_id=ing-20261223T110612Z-4ce257f9 event=quality_metrics_recorded"
+    },
+    {
+      "quote": "\"status\": \"succeeded\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "ingestion run ing-20261223T110612Z-4ce257f9 recorded 3 carrier API retry events.",
+      "source": "metadata.symptom"
+    }
+  ],
+  "failure_domain": "api_rate_limit_dependency",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion -> carrier API (/v1/scans)",
+    "mechanism": "Downstream carrier API rate limiting (HTTP 429) triggered the retry path; attempts succeeded after backoff and the run finished with full data volume (11069 scans, 2191 shipments) and zero failed quality metrics.",
+    "summary": "Carrier API /v1/scans returned HTTP 429 three times during ingestion run ing-20261223T110612Z-4ce257f9; the client backed off 1s per retry and the fetch completed successfully, so the only impact was a longer run (4851.94 ms vs 1769.8 ms on the prior run).",
+    "trigger": "Transient carrier API throttling during the scan fetch phase of the 11:06:12Z ingestion run."
+  },
+  "severity": "low",
+  "tokens": 8653,
+  "verdict": "confirmed"
+}

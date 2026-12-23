@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "simulated network connectivity failure: connection refused",
+      "source": "ops.pipeline_logs event carrier_api_connectivity_failed run_id ing-20261223T113345Z-d632c07d"
+    },
+    {
+      "quote": "carrier API health check failed",
+      "source": "ops.pipeline_logs event ingestion_failed run_id ing-20261223T113345Z-d632c07d"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: carrier API health check failed",
+      "source": "ops.pipeline_logs event ingestion_failed run_id ing-20261223T113345Z-d632c07d"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "auth_permissions_connectivity",
+  "root_cause": {
+    "component": "ingestion / carrier API connectivity",
+    "mechanism": "Carrier API /health request failed with ConnectionRefusedError, so the health check returned unhealthy and ingestion raised RuntimeError: carrier API health check failed.",
+    "summary": "The ingestion run failed because its carrier API health check encountered a connection-refused connectivity error, causing a RuntimeError and aborting ingestion.",
+    "trigger": "Connection refused during carrier API health check for run ing-20261223T113345Z-d632c07d."
+  },
+  "severity": "critical",
+  "tokens": 6857,
+  "verdict": "confirmed"
+}

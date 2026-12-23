@@ -1,0 +1,54 @@
+{
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 21,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, git_history, run_history, sql_select (evidence: ev:sql_select:c7ad1c480d1cb465, ev:config:c1c9206580ab570a, ev:git_history:2a04bc0df6676aa4, ev:git_diff:3b335848322a839e, ev:sql_select:b6d4f810b61bc9c9).",
+      "Timing fit: cause onset 2026-12-23T11:10:29+00:00 precedes symptom time 2026-12-23T11:10:47.476554+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:c7ad1c480d1cb465, ev:config:c1c9206580ab570a, ev:sql_select:b6d4f810b61bc9c9).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\bad_config_value\\run-1\\agent_diagnosis.json",
+  "duration_ms": 200340.676,
+  "error": null,
+  "expected_failure_domain": "infrastructure_config_change",
+  "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.75,
+  "root_cause_text": "The failed quality check was caused by the recent config/pipeline.yaml change raising quality.min_summary_rows from 100 to 50000. The run produced summary_populated=252.0, below the new threshold=50000.0, so the check failed and the ingestion job ended failed. | config/pipeline.yaml | A tightened quality threshold made a previously acceptable summary_populated value of 252.0 fail against threshold 50000.0. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 201.607,
+  "tokens": 98739,
+  "tool_calls": 16,
+  "trace_path": "scenarios\\bad_config_value\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 21
+}

@@ -1,0 +1,201 @@
+[
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "expected_status": "succeeded",
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "observed_status": "failed",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "message": "ingestion job ing-20261223T105824Z-09bc8f94 finished with status failed.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:465484b0889dce30",
+    "incident_id": "mon-ing_20261223t105824z_09bc8f94-job_failure",
+    "ingested_at": "2026-12-23T10:58:26.902655Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "job_failure",
+      "run_id": "ing-20261223T105824Z-09bc8f94",
+      "status": "failed"
+    },
+    "name": "pipeline.job_failure",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T10:58:26.902655Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261223T105824Z-09bc8f94"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-23T10:58:26.859649Z",
+    "unit": "count",
+    "value": 1.0
+  },
+  {
+    "asset": "ops.data_quality_metrics",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "failed_metrics": [
+        "summary_shipment_reconciliation"
+      ],
+      "message": "1 data quality metrics failed for run ing-20261223T105824Z-09bc8f94: summary_shipment_reconciliation.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:478293ba9af6d0c8",
+    "incident_id": "mon-ing_20261223t105824z_09bc8f94-data_quality_failures",
+    "ingested_at": "2026-12-23T10:58:26.902655Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "data_quality_failures",
+      "run_id": "ing-20261223T105824Z-09bc8f94",
+      "status": "failed"
+    },
+    "name": "pipeline.data_quality_failures",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T10:58:26.902655Z",
+      "locator": "ops.data_quality_metrics?run_id=ing-20261223T105824Z-09bc8f94&passed=false"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-23T10:58:26.859649Z",
+    "unit": "metrics",
+    "value": 1.0
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 0.05,
+        "values": [
+          0.0,
+          0.2308,
+          0.0
+        ],
+        "weekday": "Saturday"
+      },
+      "deviation": {
+        "absolute_delta": 0.4444,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.4,
+        "threshold_z": 3.0,
+        "z_score": 8.888
+      },
+      "message": "delivery.exception_rate for ORBIT_FREIGHT/express on 2026-12-19 (Saturday) was 0.4444, compared with same-weekday baseline median 0.0 (delta 0.4444, z 8.89).",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:8d345f8faeb39f0e",
+    "incident_id": "mon-2026-12-19-orbit_freight-express-exception_rate",
+    "ingested_at": "2026-12-23T10:58:26.902655Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "ORBIT_FREIGHT",
+      "metric": "exception_rate",
+      "service_level": "express",
+      "summary_date": "2026-12-19",
+      "weekday": "Saturday"
+    },
+    "name": "delivery.exception_rate",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T10:58:26.902655Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-19&carrier=ORBIT_FREIGHT&service_level=express"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-19T00:00:00Z",
+    "unit": "ratio",
+    "value": 0.4444
+  },
+  {
+    "asset": "marts.daily_delivery_summary",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 3,
+        "mad": 0.0,
+        "median": 1.0,
+        "method": "same_weekday_median_mad",
+        "samples": 3,
+        "scale": 0.06,
+        "values": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "weekday": "Tuesday"
+      },
+      "deviation": {
+        "absolute_delta": -0.3548,
+        "direction": "lower_is_bad",
+        "threshold_abs": 0.3,
+        "threshold_z": 3.0,
+        "z_score": -5.9133
+      },
+      "message": "delivery.on_time_rate for NOVA_POST/freight on 2026-12-15 (Tuesday) was 0.6452, compared with same-weekday baseline median 1.0 (delta -0.3548, z -5.91).",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:e4be0fd93b7300de",
+    "incident_id": "mon-2026-12-15-nova_post-freight-on_time_rate",
+    "ingested_at": "2026-12-23T10:58:26.902655Z",
+    "kind": "metric",
+    "labels": {
+      "carrier": "NOVA_POST",
+      "metric": "on_time_rate",
+      "service_level": "freight",
+      "summary_date": "2026-12-15",
+      "weekday": "Tuesday"
+    },
+    "name": "delivery.on_time_rate",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-23T10:58:26.902655Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-15&carrier=NOVA_POST&service_level=freight"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-15T00:00:00Z",
+    "unit": "ratio",
+    "value": 0.6452
+  }
+]

@@ -1,0 +1,59 @@
+{
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 25,
+  "citation_validity": 1.0,
+  "claim_count": 10,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "4 independent source type(s) cited: config, git_diff, git_history, sql_select (evidence: ev:config:3cab78d4d38eb1c0, ev:sql_select:2d19640a4383972c, ev:git_history:5b81982c27948f97, ev:git_diff:b116a49d4cf01ba7, ev:git_history:7e014446916154da).",
+      "Timing fit: cause onset 2026-12-23T10:57:55+00:00 precedes symptom time 2026-12-23T10:58:26.859649+00:00.",
+      "Direct confirming query evidence is present (ev:config:3cab78d4d38eb1c0, ev:sql_select:2d19640a4383972c).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\sql_join_duplicates\\run-1\\agent_diagnosis.json",
+  "duration_ms": 226426.901,
+  "error": null,
+  "expected_failure_domain": "sql_transformation",
+  "expected_root_cause": "The daily summary query joined shipments directly to scan events, fanning out one shipment across multiple rows and inflating summary shipment counts so reconciliation against staging failed.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": true,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate",
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.25,
+  "root_cause_text": "The ingestion job failed because the summary_shipment_reconciliation quality check evaluated to metric_value=0.0 against threshold=1.0. Configuration settings for this check in config/pipeline.yaml were introduced by commit d3746667e962a2659f15ab83da13cf9be7d11745, and the prior transformation commit fails identically, so the quality-check configuration change is the probable cause. Previous setting values and source-versus-summary counts could not be confirmed from the supplied evidence. | pipeline configuration and quality thresholds | A configuration change to quality-check settings made summary_shipment_reconciliation evaluate to metric_value=0.0, failing the quality gate and aborting the ingestion run. | Commit d3746667e962a2659f15ab83da13cf9be7d11745 introducing config/pipeline.yaml settings",
+  "run": 1,
+  "signal_grouping_ok": false,
+  "signal_grouping_score": 0.5,
+  "signal_groups_count": 1,
+  "time_seconds": 227.321,
+  "tokens": 120232,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\sql_join_duplicates\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 25
+}
