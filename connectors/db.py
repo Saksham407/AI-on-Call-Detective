@@ -58,7 +58,45 @@ def _placeholder(conn):
 
 
 def _escape_percent(sql):
-    return re.sub(r"(?<!%)%(?![s%])", "%%", sql)
+    out = []
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            out.append(char)
+            index += 1
+            while index < length:
+                inner = sql[index]
+                if inner == "'":
+                    if index + 1 < length and sql[index + 1] == "'":
+                        out.append("''")
+                        index += 2
+                        continue
+                    out.append(inner)
+                    index += 1
+                    break
+                if inner == "%":
+                    out.append("%%")
+                else:
+                    out.append(inner)
+                index += 1
+            continue
+        if char == "%":
+            if index + 1 < length and sql[index + 1] == "s":
+                out.append("%s")
+                index += 2
+                continue
+            if index + 1 < length and sql[index + 1] == "%":
+                out.append("%%")
+                index += 2
+                continue
+            out.append("%%")
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
 
 
 def configure_session(conn, timeout_ms):

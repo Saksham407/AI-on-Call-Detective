@@ -145,6 +145,7 @@ class ReadOnlyGuardTests(unittest.TestCase):
                 "lineage",
                 "service_health",
                 "past_incidents",
+                "permissions",
             },
         )
 

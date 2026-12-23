@@ -16,6 +16,7 @@ from connectors.lineage import LineageConnector
 from connectors.logs import LogsConnector
 from connectors.metrics import MetricsConnector
 from connectors.past_incidents import PastIncidentsConnector
+from connectors.permissions import PermissionsConnector
 from connectors.registry import (
     CONNECTORS,
     CONNECTOR_CLASSES,
@@ -51,6 +52,7 @@ __all__ = [
     "LogsConnector",
     "MetricsConnector",
     "PastIncidentsConnector",
+    "PermissionsConnector",
     "PathAccessError",
     "PathTraversalError",
     "REGISTRY",

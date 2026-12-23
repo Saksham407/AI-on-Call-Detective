@@ -315,6 +315,13 @@ class IncidentAgent:
                     "service_filter_relaxed",
                     "services_returned",
                     "source",
+                    "requested_tables",
+                    "extracted_tables",
+                    "roles",
+                    "tables",
+                    "missing_privileges",
+                    "summary",
+                    "note",
                 ):
                     if key in content:
                         summary[key] = content.get(key)
@@ -400,13 +407,90 @@ class IncidentAgent:
             ],
         }
 
-    def _tool_history_digest(self, limit=2):
+    def _schema_digest(self):
+        evidence_id = self.bootstrap_evidence_ids.get("schema_catalog")
+        data = self._evidence_content(evidence_id) if evidence_id else None
+        if not isinstance(data, dict):
+            for evidence in self._evidence_list():
+                if evidence.get("source") != "schema":
+                    continue
+                data = self._evidence_content(evidence.get("id"))
+                if isinstance(data, dict):
+                    break
+        if not isinstance(data, dict):
+            return {"available": False, "tables": []}
+        records = data.get("records") if isinstance(data.get("records"), list) else []
+        tables = {}
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            schema = record.get("table_schema") or record.get("schema")
+            table = record.get("table_name") or record.get("table")
+            if not table and isinstance(record.get("name"), str) and "." in record["name"]:
+                schema, table = record["name"].split(".", 1)
+            if not schema or not table:
+                continue
+            key = f"{schema}.{table}"
+            entry = tables.setdefault(key, {"table": key, "columns": []})
+            columns = record.get("columns")
+            if isinstance(columns, list):
+                for column in columns[:80]:
+                    if not isinstance(column, dict):
+                        continue
+                    name = column.get("column_name") or column.get("name")
+                    dtype = column.get("data_type") or column.get("type") or ""
+                    if name:
+                        label = f"{name} {dtype}".strip()
+                        if label not in entry["columns"]:
+                            entry["columns"].append(label)
+            else:
+                name = record.get("column_name") or record.get("name")
+                dtype = record.get("data_type") or record.get("type") or ""
+                if name:
+                    label = f"{name} {dtype}".strip()
+                    if label not in entry["columns"]:
+                        entry["columns"].append(label)
+        table_list = [
+            {"table": key, "columns": value["columns"][:25]}
+            for key, value in sorted(tables.items())
+        ][:40]
+        return {
+            "available": bool(data.get("available", True)),
+            "source": data.get("source"),
+            "tables": table_list,
+        }
+
+    def _sql_select_contract(self):
+        if "sql_select" not in self.connector_registry:
+            return None
+        return {
+            "tool": "sql_select",
+            "arguments": {
+                "sql": "single SELECT or WITH query; use fully qualified schema.table names",
+                "params": "optional ordered list of values for %s placeholders in sql",
+                "limit": "optional integer 1..500 maximum rows",
+                "timeout_ms": "optional integer 100..30000 milliseconds",
+            },
+            "example": {
+                "sql": "SELECT column FROM schema.table WHERE key = %s",
+                "params": ["value"],
+                "limit": 10,
+            },
+            "notes": [
+                "Use only real table and column names from schema_catalog.",
+                "Pass wildcard patterns as params (for example [\"%term%\"]) with sql LIKE %s; avoid literal % characters in sql.",
+                "Only SELECT/WITH queries are allowed; do not pass unknown argument names.",
+            ],
+        }
+
+    def _tool_history_digest(self, limit=4):
         return [
             {
                 "tool": item.get("tool"),
-                "arguments": _shrink(item.get("arguments") or {}, max_string=100),
+                "arguments": _shrink(item.get("arguments") or {}, max_string=160),
                 "status": item.get("status"),
                 "evidence_id": item.get("evidence_id"),
+                "error_type": item.get("error_type"),
                 "error": item.get("error"),
             }
             for item in self.tool_call_history[-limit:]
@@ -1028,6 +1112,7 @@ class IncidentAgent:
             ("git_history", "git_history", {"limit": 5}),
             ("git_diff", "git_diff", {"commit": "HEAD"}),
             ("config", "config", {"name": "pipeline.yaml"}),
+            ("schema_catalog", "schema", {"source": "auto", "limit": 500}),
             (
                 "source_date_range",
                 "sql_select",
@@ -1076,9 +1161,16 @@ class IncidentAgent:
                         f"SOURCE_DATA_RANGE [{evidence_id}]: {parsed.get('start')}..{parsed.get('end')} "
                         f"rows={parsed.get('rows')}"
                     )
-            compact = self._compact_content(
-                evidence.get("masked_content", evidence.get("content")), max_chars=150
-            )
+            if purpose == "schema_catalog":
+                digest = self._schema_digest()
+                table_names = [item.get("table") for item in digest.get("tables", [])]
+                compact = (
+                    f"tables={table_names[:30]} source={digest.get('source')}"
+                )
+            else:
+                compact = self._compact_content(
+                    evidence.get("masked_content", evidence.get("content")), max_chars=150
+                )
             bootstrap_map.setdefault(purpose, f"{purpose} [{evidence_id}]: {compact}")
             self._emit(
                 "GATHER",
@@ -1160,6 +1252,7 @@ class IncidentAgent:
         )
         for key in (
             "source_date_range",
+            "schema_catalog",
             "failed_checks",
             "error_logs",
             "config",
@@ -1265,7 +1358,8 @@ class IncidentAgent:
                     "tool": name,
                     "arguments": _shrink(arguments or {}, max_string=300),
                     "status": "error",
-                    "error": type(exc).__name__,
+                    "error_type": type(exc).__name__,
+                    "error": redact_text(str(exc))[:500],
                 }
             )
             raise AgentToolError(
@@ -1290,7 +1384,8 @@ class IncidentAgent:
                     "tool": name,
                     "arguments": _shrink(arguments or {}, max_string=300),
                     "status": "error",
-                    "error": type(exc).__name__,
+                    "error_type": type(exc).__name__,
+                    "error": redact_text(str(exc))[:500],
                 }
             )
             raise AgentToolError(f"{name} failed: {type(exc).__name__}: {redact_text(str(exc))[:300]}") from exc
@@ -1704,6 +1799,14 @@ class IncidentAgent:
                         "errors": [redact_text(str(item))[:300] for item in getattr(cause, "errors", [])],
                     },
                 )
+                if exc.state in ("PLAN_TESTS", "EVALUATE"):
+                    self.stopped_reason = f"{exc.state.lower()}_model_failed"
+                    self.planned_tool = None
+                    self._add_summary(
+                        f"{exc.state} model output failed; continuing to DIAGNOSE with gathered evidence"
+                    )
+                    self.state = AgentState.DIAGNOSE
+                    continue
                 return self._fail_safe_diagnosis(
                     f"{exc.state} model output invalid after retry",
                     failed_state=exc.state,
@@ -1880,6 +1983,8 @@ class IncidentAgent:
                 "timeline": self._timeline_digest(),
                 "running_summary": self._running_summary_text(),
                 "previous_tool_calls": self._tool_history_digest(),
+                "schema_catalog": self._schema_digest(),
+                "sql_select_contract": self._sql_select_contract(),
                 "limits": {
                     "tool_calls_used": self.tool_calls,
                     "max_tool_calls": self.settings.max_tool_calls,
@@ -2049,6 +2154,9 @@ class IncidentAgent:
         except ToolCallLimitExceeded:
             raise
         except Exception as exc:
+            self._add_summary(
+                f"GATHER {tool_name} failed: {redact_text(str(exc))[:300]}"
+            )
             self._emit(
                 "GATHER",
                 state="GATHER",
@@ -2084,6 +2192,8 @@ class IncidentAgent:
                 "timeline": self._timeline_digest(),
                 "running_summary": self._running_summary_text(),
                 "previous_tool_calls": self._tool_history_digest(),
+                "schema_catalog": self._schema_digest(),
+                "sql_select_contract": self._sql_select_contract(),
                 "limits": {
                     "tool_calls_used": self.tool_calls,
                     "max_tool_calls": self.settings.max_tool_calls,
@@ -2189,7 +2299,7 @@ class IncidentAgent:
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
                 "evidence": self._evidence_excerpts(
-                    max_chars=250, only_new=True
+                    max_chars=250, only_new=False
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "lineage": self._lineage_digest(),

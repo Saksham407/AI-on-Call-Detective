@@ -25,7 +25,7 @@ def test_operational_monitor_emits_generic_failure_quality_retry_latency_signals
     config = get_config()
     context = {
         "latest_ingestion_run": {
-            "run_id": "ing-fault-1",
+            "run_id": "ing-failure-1",
             "status": "failed",
             "started_at": "2026-12-20T01:00:00Z",
             "finished_at": "2026-12-20T01:00:08Z",
@@ -53,4 +53,4 @@ def test_operational_monitor_emits_generic_failure_quality_retry_latency_signals
         assert signal["attributes"]["severity"] in ("warning", "critical")
         assert "baseline" in signal["attributes"]
         assert "deviation" in signal["attributes"]
-        assert signal["labels"]["run_id"] == "ing-fault-1"
+        assert signal["labels"]["run_id"] == "ing-failure-1"

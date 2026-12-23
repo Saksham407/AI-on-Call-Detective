@@ -38,18 +38,6 @@ synthetic:
     delay_probability: 0.08
   holiday_volume_factors: {}
 
-fault_injection:
-  enabled: false
-  date: "2026-12-18"
-  carrier: ORBIT_FREIGHT
-  service_levels:
-    - standard
-    - express
-    - freight
-  exception_probability: 0.62
-  delay_probability: 0.55
-  volume_multiplier: 1.00
-
 carrier_api:
   host: 0.0.0.0
   port: 8000

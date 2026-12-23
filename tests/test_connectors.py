@@ -65,6 +65,7 @@ class ConnectorInterfaceTests(unittest.TestCase):
             "lineage",
             "service_health",
             "past_incidents",
+            "permissions",
         }
         descriptors = list_connectors()
         names = {item["name"] for item in descriptors}

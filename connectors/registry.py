@@ -5,6 +5,7 @@ from connectors.lineage import LineageConnector
 from connectors.logs import LogsConnector
 from connectors.metrics import MetricsConnector
 from connectors.past_incidents import PastIncidentsConnector
+from connectors.permissions import PermissionsConnector
 from connectors.run_history import RunHistoryConnector
 from connectors.schema import SchemaConnector
 from connectors.service_health import ServiceHealthConnector
@@ -22,6 +23,7 @@ CONNECTOR_CLASSES = {
     "lineage": LineageConnector,
     "service_health": ServiceHealthConnector,
     "past_incidents": PastIncidentsConnector,
+    "permissions": PermissionsConnector,
 }
 
 REGISTRY = CONNECTOR_CLASSES

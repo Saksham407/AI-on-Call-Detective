@@ -17,8 +17,8 @@ this repository are fake and exist only to test masking and secret handling.
 - `ingestion/app/monitor.py` + `monitor_core.py`: weekday-aware monitor comparing each
   metric against prior same-weekday observations (median/MAD), emitting Signal JSON to
   stdout, `artifacts/signals.jsonl`, and `ops.monitor_signals`.
-- `config/pipeline.yaml`: synthetic seed/date range, fault injection settings
-  (disabled by default), quality thresholds, monitor metric thresholds, paths, schedule.
+- `config/pipeline.yaml`: synthetic seed/date range, quality thresholds, monitor
+  metric thresholds, paths, schedule.
 - `config/masking_fixtures.yaml`: intentionally fake personal data and fake secrets
   for masking tests (never real values).
 - `docs/lineage.yaml`: dataset and field lineage.
@@ -63,8 +63,7 @@ docker compose down -v
 ## What the pipeline does
 
 1. Synthetic dataset is generated deterministically from seed `20261217`, 28 days
-   ending `2026-12-20`, with weekday volume factors. The clean baseline has no injected
-   faults; `fault_injection.enabled` is `false` by default.
+   ending `2026-12-20`, with weekday volume factors. The clean baseline is healthy.
 2. Ingestion fetches paginated shipments and scans from the carrier API using
    `CARRIER_API_TOKEN`.
 3. Fake PII (names, emails, phones, addresses) and fake secrets (carrier tokens,
@@ -79,16 +78,6 @@ docker compose down -v
    Signal JSON only when a metric leaves its baseline. A clean baseline emits 0 signals.
 7. Run history, DQ metrics, logs, health rows, and signal rows are stored in the `ops`
    schema.
-
-### Fault injection
-
-Anomalies are introduced only by explicit fault injection, never by the clean baseline.
-Enable it with `FAULT_INJECTION_ENABLED=true` for the carrier API and pipeline (for
-example in `.env`), recreate containers (`docker compose down` then
-`docker compose up -d --build --wait`). The configured fault disrupts
-`ORBIT_FREIGHT` on `2026-12-18` across its service levels and produces anomaly Signals.
-Return to `FAULT_INJECTION_ENABLED=false` and recreate/reset to restore the healthy
-baseline with 0 signals.
 
 ## Tables
 
@@ -112,8 +101,8 @@ variables only (`CARRIER_API_TOKEN`, `POSTGRES_PASSWORD`, `DATABASE_URL`,
   baseline state.
 - Ingestion run history succeeded and all critical data quality metrics passed.
 - The clean baseline emits 0 monitor signals and an empty `artifacts/signals.jsonl`;
-  enabling fault injection in-memory produces weekday-aware signals only for the fault
-  date and carrier.
+  weekday-aware baseline evaluation produces signals only for anomalous metric
+  deviations.
 - Database tables and structured logs contain no unmasked fake PII or secrets, while
   intentional raw fake logs under `artifacts/raw/` and `config/masking_fixtures.yaml`
   keep fake values for masking tests. The carrier API still requires auth and serves

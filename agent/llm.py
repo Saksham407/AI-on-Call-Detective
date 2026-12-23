@@ -80,10 +80,48 @@ def _coerce_usage(usage, content):
     return TokenUsage(completion_tokens=tokens, total_tokens=tokens)
 
 
+def _response_body(response):
+    try:
+        return str(response.text or "")[:500]
+    except Exception:
+        return ""
+
+
+def _unsupported_param(body, name):
+    lowered = body.lower()
+    token = name.lower()
+    return token in lowered and any(
+        phrase in lowered
+        for phrase in (
+            "unsupported",
+            "not supported",
+            "unknown field",
+            "unrecognized",
+            "invalid field",
+            "not allowed",
+            "does not support",
+        )
+    )
+
+
 class OpenAICompatibleClient:
     def __init__(self, settings, post=None):
         self.settings = settings
         self.post = post or requests.post
+        self._json_mode_supported = True
+
+    def _post_payload(self, url, headers, payload):
+        try:
+            return self.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=self.settings.request_timeout_seconds,
+            )
+        except requests.RequestException as exc:
+            raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
+        except Exception as exc:
+            raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
 
     def chat(
         self,
@@ -107,8 +145,12 @@ class OpenAICompatibleClient:
             "seed": self.settings.seed if seed is None else seed,
             "max_tokens": self.settings.max_tokens if max_tokens is None else max_tokens,
             "stream": False,
-            "response_format": response_format or {"type": "json_object"},
         }
+        requested_format = (
+            {"type": "json_object"} if response_format is None else response_format
+        )
+        if requested_format and self._json_mode_supported:
+            payload["response_format"] = requested_format
         if self.settings.reasoning_effort:
             payload["reasoning_effort"] = self.settings.reasoning_effort
         headers = {
@@ -116,46 +158,40 @@ class OpenAICompatibleClient:
             "Content-Type": "application/json",
         }
         started = time.perf_counter()
-        try:
-            response = self.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=self.settings.request_timeout_seconds,
-            )
-        except requests.RequestException as exc:
-            raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
-        except Exception as exc:
-            raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
-        if getattr(response, "status_code", 200) >= 400 and "reasoning_effort" in payload:
-            body = ""
-            try:
-                body = response.text[:500]
-            except Exception:
-                pass
-            lowered = body.lower()
-            if getattr(response, "status_code", 200) == 400 and (
-                "reasoning_effort" in lowered
-                or "unknown field" in lowered
-                or "unrecognized" in lowered
+        response = self._post_payload(url, headers, payload)
+        for _ in range(3):
+            status = getattr(response, "status_code", 200)
+            if status < 400:
+                break
+            body = _response_body(response)
+            changed = False
+            if status == 400 and "reasoning_effort" in payload and (
+                _unsupported_param(body, "reasoning_effort")
+                or "unknown field" in body.lower()
+                or "unrecognized" in body.lower()
             ):
                 payload.pop("reasoning_effort", None)
-                try:
-                    response = self.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                        timeout=self.settings.request_timeout_seconds,
-                    )
-                except Exception as exc:
-                    raise LLMRequestError(f"LLM request failed: {type(exc).__name__}") from exc
+                changed = True
+            if (
+                status == 400
+                and "response_format" in payload
+                and (
+                    _unsupported_param(body, "response_format")
+                    or _unsupported_param(body, "json_object")
+                    or "response_format" in body.lower()
+                    or "json mode" in body.lower()
+                    or "json_object" in body.lower()
+                )
+            ):
+                payload.pop("response_format", None)
+                self._json_mode_supported = False
+                changed = True
+            if not changed:
+                break
+            response = self._post_payload(url, headers, payload)
         latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if getattr(response, "status_code", 200) >= 400:
-            body = ""
-            try:
-                body = response.text[:300]
-            except Exception:
-                pass
+            body = _response_body(response)[:300]
             raise LLMRequestError(
                 f"LLM HTTP {response.status_code}: {redact_text(body)}"
             )
@@ -310,6 +346,53 @@ class ValidatingLLM:
         self.recorder = recorder
         self.on_attempt = on_attempt
 
+    @staticmethod
+    def _shorten_text(text, max_chars):
+        value = " ".join(str(text or "").split())
+        if max_chars is None or len(value) <= max_chars:
+            return value
+        marker = " ...[shortened]... "
+        remaining = max(240, int(max_chars) - len(marker))
+        head = max(120, remaining * 3 // 5)
+        tail = max(120, remaining - head)
+        return value[:head] + marker + value[-tail:]
+
+    def _shorter_messages(self, messages, attempt, error):
+        original = [item for item in (messages or []) if isinstance(item, dict)]
+        total_chars = sum(len(str(item.get("content") or "")) for item in original)
+        fraction = 0.55 if attempt == 0 else 0.35
+        budget = max(1200, min(9000, int(total_chars * fraction)))
+        system_messages = [item for item in original if item.get("role") == "system"]
+        other_messages = [item for item in original if item.get("role") != "system"]
+        if not other_messages:
+            other_messages = [{"role": "user", "content": ""}]
+        system_chars = sum(len(str(item.get("content") or "")) for item in system_messages)
+        available = max(400, budget - min(system_chars, 1500))
+        per_message = max(240, available // len(other_messages))
+        shortened = []
+        for item in system_messages:
+            content = str(item.get("content") or "")
+            shortened.append(
+                {
+                    "role": item.get("role"),
+                    "content": self._shorten_text(content, min(len(content), 1500)),
+                }
+            )
+        for item in other_messages:
+            shortened.append(
+                {
+                    "role": item.get("role") or "user",
+                    "content": self._shorten_text(item.get("content"), per_message),
+                }
+            )
+        note = (
+            "\n\nPrevious response was invalid: "
+            f"{str(error or 'malformed JSON')[:300]}. "
+            "Return only one concise JSON object in the required shape."
+        )
+        shortened[-1]["content"] = str(shortened[-1].get("content") or "") + note
+        return shortened
+
     def generate(
         self,
         state,
@@ -329,8 +412,11 @@ class ValidatingLLM:
         errors = []
         model_name = self.settings.model
         current_messages = list(messages)
-        last_content = ""
         for attempt in range(max_attempts):
+            if attempt > 0:
+                current_messages = self._shorter_messages(
+                    messages, attempt - 1, errors[-1] if errors else ""
+                )
             response = None
             attempt_error = None
             try:
@@ -339,16 +425,26 @@ class ValidatingLLM:
                     "temperature": self.settings.temperature,
                     "seed": self.settings.seed,
                     "max_tokens": call_max_tokens,
+                    "response_format": {"type": "json_object"},
                 }
-                if hasattr(self.client, "chat"):
-                    response = self.client.chat(current_messages, **kwargs)
-                elif callable(self.client):
-                    response = self.client(current_messages, **kwargs)
-                else:
+                call = (
+                    self.client.chat
+                    if hasattr(self.client, "chat")
+                    else self.client
+                    if callable(self.client)
+                    else None
+                )
+                if call is None:
                     raise LLMRequestError("LLM client has no chat method")
+                try:
+                    response = call(current_messages, **kwargs)
+                except TypeError as exc:
+                    if "response_format" not in str(exc):
+                        raise
+                    kwargs.pop("response_format", None)
+                    response = call(current_messages, **kwargs)
                 if not isinstance(response, LLMResponse):
                     response = self._coerce_response(response)
-                last_content = response.content
                 model_name = response.model or model_name
                 total_usage = total_usage + response.usage
                 total_latency += float(response.latency_ms or 0.0)
@@ -404,19 +500,6 @@ class ValidatingLLM:
             errors.append(attempt_error or "unknown validation error")
             if self.on_attempt is not None:
                 self.on_attempt(state, log_item)
-            if attempt < max_attempts - 1:
-                current_messages = list(messages)
-                if last_content:
-                    current_messages.append({"role": "assistant", "content": last_content})
-                current_messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your previous response failed validation: "
-                            f"{attempt_error}. Return only a corrected JSON object matching the required schema."
-                        ),
-                    }
-                )
         raise LLMValidationError(
             f"model output failed validation after {max_attempts} attempts",
             attempts=attempt_log,

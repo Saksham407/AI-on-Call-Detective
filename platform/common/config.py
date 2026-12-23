@@ -26,14 +26,6 @@ def load_config():
     path = find_config_path()
     with path.open("r", encoding="utf-8") as handle:
         data = yaml.safe_load(handle)
-    fault_flag = os.environ.get("FAULT_INJECTION_ENABLED")
-    if fault_flag is not None:
-        data.setdefault("fault_injection", {})["enabled"] = fault_flag.strip().lower() in (
-            "1",
-            "true",
-            "yes",
-            "on",
-        )
     data["_config_path"] = str(path)
     return data
 

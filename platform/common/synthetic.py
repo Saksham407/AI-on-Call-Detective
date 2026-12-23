@@ -63,20 +63,6 @@ def parse_date(value):
     return date.fromisoformat(str(value))
 
 
-def _matches_fault(fault, ship_date, carrier, service_level):
-    if not fault or not bool(fault.get("enabled", False)):
-        return False
-    fault_date = fault.get("date")
-    if fault_date and parse_date(fault_date) != ship_date:
-        return False
-    if fault.get("carrier") and fault["carrier"] != carrier:
-        return False
-    levels = fault.get("service_levels")
-    if levels and service_level not in levels:
-        return False
-    return True
-
-
 def generate_dataset(config):
     synthetic = config["synthetic"]
     seed = int(synthetic.get("seed", 20261217))
@@ -100,7 +86,6 @@ def generate_dataset(config):
     normal_exception_probability = float(normal.get("exception_probability", 0.05))
     normal_delay_probability = float(normal.get("delay_probability", 0.08))
     holiday_factors = synthetic.get("holiday_volume_factors") or {}
-    fault = config.get("fault_injection") or {}
 
     rng = random.Random(seed)
     shipments = []
@@ -116,18 +101,14 @@ def generate_dataset(config):
             for service_level, service_cfg in service_configs.items():
                 base_count = int(service_cfg.get("base_count", 8))
                 promised_hours = int(service_cfg.get("promised_hours", 48))
-                is_anomaly = _matches_fault(fault, ship_date, carrier, service_level)
                 holiday_factor = float(holiday_factors.get(ship_date.isoformat(), 1.0))
-                volume_factor = (
-                    float(fault.get("volume_multiplier", 1.0)) if is_anomaly else holiday_factor
-                )
                 count = max(
                     1,
                     round(
                         base_count
                         * weekday_factor
                         * carrier_factor
-                        * volume_factor
+                        * holiday_factor
                         * rng.uniform(0.90, 1.10)
                     ),
                 )
@@ -149,22 +130,10 @@ def generate_dataset(config):
                     ) + timedelta(seconds=rng.randint(0, 10 * 3600))
                     promised_delivery_at = shipped_at + timedelta(hours=promised_hours)
 
-                    exception_probability = (
-                        float(fault.get("exception_probability", 0.62))
-                        if is_anomaly
-                        else normal_exception_probability
-                    )
-                    delay_probability = (
-                        float(fault.get("delay_probability", 0.55))
-                        if is_anomaly
-                        else normal_delay_probability
-                    )
-                    has_exception = rng.random() < exception_probability
-                    delayed = rng.random() < delay_probability
+                    has_exception = rng.random() < normal_exception_probability
+                    delayed = rng.random() < normal_delay_probability
                     if delayed:
                         extra_delay = rng.uniform(4, 24)
-                        if is_anomaly:
-                            extra_delay += rng.uniform(16, 36)
                         actual_hours = promised_hours + extra_delay
                     else:
                         actual_hours = max(4.0, promised_hours - rng.uniform(1.5, 9.0))
@@ -210,17 +179,14 @@ def generate_dataset(config):
                         ),
                     ]
                     if has_exception:
-                        if is_anomaly:
-                            exception_note = "HUB_SORT_FAILURE conveyor outage at sorting hub"
-                        else:
-                            exception_note = rng.choice(
-                                [
-                                    "MECHANICAL_DELAY at sorting hub",
-                                    "WEATHER_HOLD at regional hub",
-                                    "MISSED_LINEHAUL connection",
-                                    "ADDRESS_REVIEW pending confirmation",
-                                ]
-                            )
+                        exception_note = rng.choice(
+                            [
+                                "MECHANICAL_DELAY at sorting hub",
+                                "WEATHER_HOLD at regional hub",
+                                "MISSED_LINEHAUL connection",
+                                "ADDRESS_REVIEW pending confirmation",
+                            ]
+                        )
                         raw_events.append(
                             (
                                 "EXCEPTION",

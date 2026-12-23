@@ -123,7 +123,6 @@ def test_summary_table_is_populated_and_healthy(config, db):
     )[0]
     assert null_summary_dates == 0
 
-    assert config["fault_injection"]["enabled"] is False
 
 
 def test_clean_monitor_emits_zero_signals(config, db):
@@ -176,7 +175,7 @@ def test_clean_monitor_emits_zero_signals(config, db):
     assert result["signals_emitted"] == 0
 
 
-def test_weekday_baseline_and_fault_injection_unit(config, db):
+def test_weekday_baseline_and_anomaly_detection_unit(config, db):
     rows = _all(
         db,
         """
@@ -201,12 +200,20 @@ def test_weekday_baseline_and_fault_injection_unit(config, db):
     ]
     assert compute_signals(config, clean_rows)["signals_emitted"] == 0
 
-    fault_config = copy.deepcopy(config)
-    fault_config["fault_injection"]["enabled"] = True
-    fault = fault_config["fault_injection"]
-    dataset = generate_dataset(fault_config)
-    fault_rows = _summarize_dataset(dataset)
-    result = compute_signals(fault_config, fault_rows)
+    target_date = date(2026, 12, 18)
+    target_carrier = "ORBIT_FREIGHT"
+    anomaly_rows = copy.deepcopy(clean_rows)
+    for row in anomaly_rows:
+        if (
+            row["summary_date"] == target_date
+            and row["carrier"] == target_carrier
+            and row["service_level"] == "standard"
+        ):
+            row["total_shipments"] = max(int(row["total_shipments"]), 20)
+            row["on_time_rate"] = 0.15
+            row["exception_rate"] = 0.85
+            row["avg_delivery_hours"] = float(row["avg_delivery_hours"]) + 40.0
+    result = compute_signals(config, anomaly_rows)
 
     assert result["signals_emitted"] > 0
     names = {signal["name"] for signal in result["signals"]}
@@ -214,8 +221,8 @@ def test_weekday_baseline_and_fault_injection_unit(config, db):
     assert "delivery.exception_rate" in names
     assert "delivery.avg_delivery_hours" in names
     for signal in result["signals"]:
-        assert signal["labels"]["summary_date"] == fault["date"]
-        assert signal["labels"]["carrier"] == fault["carrier"]
+        assert signal["labels"]["summary_date"] == target_date.isoformat()
+        assert signal["labels"]["carrier"] == target_carrier
         assert signal["labels"]["weekday"] == "Friday"
         assert signal["attributes"]["baseline"]["method"] == "same_weekday_median_mad"
         assert signal["attributes"]["baseline"]["samples"] == config["monitor"]["min_baseline_samples"]
