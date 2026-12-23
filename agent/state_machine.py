@@ -13,6 +13,16 @@ from agent.accuracy import (
     verify_root_cause_numbers,
 )
 from agent.config import AgentSettings
+from agent.confidence import (
+    DIRECT_QUERY_SOURCES,
+    ConfidenceFeatures,
+    compute_confidence,
+)
+from agent.config_roles import (
+    collect_env_values,
+    extract_role_candidates,
+    indicates_permission_failure,
+)
 from agent.llm import (
     LLMValidationError,
     OpenAICompatibleClient,
@@ -44,6 +54,7 @@ from agent.schemas import (
     RejectedHypothesis,
     RootCause,
     Severity,
+    SkepticOutput,
     TriageOutput,
     Verdict,
     TokenUsage,
@@ -51,6 +62,17 @@ from agent.schemas import (
 )
 from agent.timeline import build_timeline, parse_timestamp
 from agent.trace import TraceWriter, utc_now
+from agent.verifier import (
+    apply_skeptic_findings,
+    apply_verified_quotes,
+    collect_cited_evidence,
+    collect_direct_evidence_ids,
+    collect_hypothesis_contradictions,
+    evaluate_timing,
+    hypothesis_rival_counts,
+    prune_unsupported_claims,
+    verify_diagnosis_output,
+)
 from connectors import ConnectorContext, all_connectors
 from safety.masking import redact_text, sanitize_payload
 from safety.untrusted import wrap_untrusted
@@ -193,6 +215,8 @@ class IncidentAgent:
         self.rule_trace = None
         self.setting_history = []
         self.git_repo_check = None
+        self.database_role_confirmation = None
+        self.permission_role_checked = False
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -1082,6 +1106,398 @@ class IncidentAgent:
             f"repo={item.get('repo')} {evidence_ids}"
         )
 
+    def _permission_involved(self):
+        texts = []
+        if self.incident is not None:
+            texts.append(str(getattr(self.incident, "symptom", "") or ""))
+            texts.append(
+                json.dumps(
+                    getattr(self.incident, "metadata", {}) or {},
+                    default=str,
+                    sort_keys=True,
+                )
+            )
+        for evidence in self.evidence_store.values():
+            content = evidence.get("masked_content", evidence.get("content"))
+            texts.append(json.dumps(content, default=str, sort_keys=True)[:20000])
+            texts.append(
+                json.dumps(
+                    evidence.get("arguments") or {}, default=str, sort_keys=True
+                )[:2000]
+            )
+        for item in self.tool_call_history:
+            texts.append(str(item.get("error") or ""))
+        return any(indicates_permission_failure(text) for text in texts)
+
+    def _failed_job_name(self):
+        for evidence_id in self.evidence_order:
+            evidence = self.evidence_store.get(evidence_id) or {}
+            if evidence.get("source") != "run_history":
+                continue
+            content = evidence.get("masked_content", evidence.get("content"))
+            if not isinstance(content, dict):
+                continue
+            records = content.get("records")
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if isinstance(record, dict) and record.get("pipeline_name"):
+                    return str(record["pipeline_name"])
+        return "ingestion"
+
+    def _config_docs_from_evidence(self):
+        docs = []
+        seen_paths = set()
+        for evidence_id in self.evidence_order:
+            evidence = self.evidence_store.get(evidence_id) or {}
+            if evidence.get("source") != "config":
+                continue
+            content = evidence.get("masked_content")
+            if not isinstance(content, dict) or content.get("directory"):
+                continue
+            data = content.get("data")
+            if data is None:
+                continue
+            path = (
+                content.get("path")
+                or (evidence.get("arguments") or {}).get("path")
+                or (evidence.get("arguments") or {}).get("name")
+                or "config"
+            )
+            docs.append(
+                {
+                    "evidence_id": evidence_id,
+                    "source_path": str(path).replace("\\", "/"),
+                    "data": data,
+                }
+            )
+            seen_paths.add(str(path).replace("\\", "/"))
+        return docs, seen_paths
+
+    def _fetch_bootstrap_config(self, purpose, arguments):
+        if "config" not in self.connector_registry:
+            return None
+        try:
+            evidence, latency_ms = self._call_tool("config", arguments)
+        except ToolCallLimitExceeded:
+            return None
+        except Exception as exc:
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="error",
+                decision_summary=f"Bootstrap evidence failed: {purpose}",
+                tool_call={"tool": "config", "arguments": arguments, "status": "error"},
+                tokens=TokenUsage(),
+                latency_ms=0.0,
+                model=None,
+                error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                attributes={"bootstrap": True, "purpose": purpose},
+            )
+            return None
+        self._emit(
+            "GATHER",
+            state="GATHER",
+            status="ok",
+            decision_summary=f"Bootstrap evidence: {purpose}",
+            tool_call={
+                "tool": "config",
+                "arguments": arguments,
+                "status": "ok",
+                "evidence_id": evidence.get("id"),
+                "latency_ms": latency_ms,
+            },
+            evidence_id=evidence.get("id"),
+            evidence_ids=[evidence.get("id")],
+            evidence=evidence,
+            tokens=TokenUsage(),
+            latency_ms=latency_ms,
+            model=None,
+            attributes={"bootstrap": True, "purpose": purpose},
+        )
+        return evidence
+
+    def _role_confirmation_line(self):
+        confirmation = self.database_role_confirmation
+        if not confirmation:
+            return ""
+        role = confirmation.get("role")
+        if not role:
+            paths = confirmation.get("config_paths") or []
+            return (
+                "DATABASE_ROLE_CONFIG: failed job database role not found in accessible "
+                f"configuration ({paths[:5]}); do not guess the role from unrelated roles."
+            )
+        line = (
+            f"DATABASE_ROLE_CONFIG [{confirmation.get('config_evidence_id')}]: "
+            f"failed job database role={role} confirmed from "
+            f"{confirmation.get('config_path')} key={confirmation.get('config_key')}"
+        )
+        related = confirmation.get("related_evidence_ids") or []
+        if related:
+            line += f" related={related}"
+        permissions_id = confirmation.get("permissions_evidence_id")
+        if permissions_id:
+            missing = confirmation.get("missing_privileges") or []
+            if missing:
+                parts = []
+                for item in missing[:5]:
+                    privileges = ",".join(str(name) for name in item.get("missing_privileges") or [])
+                    parts.append(f"{item.get('table')} missing {privileges}")
+                line += (
+                    f"; permissions [{permissions_id}] for role {role}: "
+                    + "; ".join(parts)
+                )
+            else:
+                tables = confirmation.get("tables_checked") or []
+                if tables:
+                    line += (
+                        f"; permissions [{permissions_id}] for role {role}: no missing "
+                        f"privileges on {tables[:5]}"
+                    )
+                else:
+                    line += (
+                        f"; permissions [{permissions_id}] returned no table rows for role {role}"
+                    )
+        return line[:700]
+
+    def _database_role_digest(self):
+        confirmation = self.database_role_confirmation
+        if not confirmation:
+            return None
+        return {
+            "role": confirmation.get("role"),
+            "config_path": confirmation.get("config_path"),
+            "config_key": confirmation.get("config_key"),
+            "config_evidence_id": confirmation.get("config_evidence_id"),
+            "related_evidence_ids": confirmation.get("related_evidence_ids") or [],
+            "permissions_evidence_id": confirmation.get("permissions_evidence_id"),
+            "missing_privileges": confirmation.get("missing_privileges") or [],
+            "pipeline_name": confirmation.get("pipeline_name"),
+        }
+
+    def _confirm_database_role_from_config(self):
+        if self.permission_role_checked:
+            return self.database_role_confirmation
+        if not self._permission_involved():
+            return None
+        self.permission_role_checked = True
+        job_name = self._failed_job_name()
+        docs, seen_paths = self._config_docs_from_evidence()
+        if not docs and "config" in self.connector_registry:
+            evidence = self._fetch_bootstrap_config(
+                "database_role_config", {"name": "pipeline.yaml"}
+            )
+            if evidence:
+                docs, seen_paths = self._config_docs_from_evidence()
+        env_values, env_sources = collect_env_values(docs, job_name=job_name)
+        candidates = extract_role_candidates(
+            docs,
+            job_name=job_name,
+            env_values=env_values,
+            env_sources=env_sources,
+        )
+        top_score = candidates[0]["score"] if candidates else 0
+        has_service_config = any(
+            isinstance(doc.get("data"), dict)
+            and isinstance(doc["data"].get("services"), dict)
+            for doc in docs
+        )
+        if (
+            top_score < 130
+            and not has_service_config
+            and "config" in self.connector_registry
+        ):
+            compose_evidence = self._fetch_bootstrap_config(
+                "database_role_config", {"path": "docker-compose.yml"}
+            )
+            if compose_evidence:
+                docs, seen_paths = self._config_docs_from_evidence()
+                env_values, env_sources = collect_env_values(docs, job_name=job_name)
+                candidates = extract_role_candidates(
+                    docs,
+                    job_name=job_name,
+                    env_values=env_values,
+                    env_sources=env_sources,
+                )
+                top_score = candidates[0]["score"] if candidates else 0
+        if top_score < 125 and "config" in self.connector_registry:
+            listing = self._fetch_bootstrap_config(
+                "database_role_config_list", {"path": "."}
+            )
+            listing_content = (listing or {}).get("masked_content") or {}
+            files = listing_content.get("files") if isinstance(listing_content, dict) else []
+            fetched = False
+            for filename in files or []:
+                name = str(filename)
+                lower = name.lower()
+                if not lower.endswith((".yaml", ".yml", ".json", ".toml", ".ini", ".conf", ".txt")):
+                    continue
+                if any(path.endswith("/" + name) or path == name or path == "config/" + name for path in seen_paths):
+                    continue
+                evidence = self._fetch_bootstrap_config(
+                    "database_role_config", {"name": name}
+                )
+                if evidence:
+                    fetched = True
+                    seen_paths.add("config/" + name)
+            if fetched:
+                docs, seen_paths = self._config_docs_from_evidence()
+                env_values, env_sources = collect_env_values(docs, job_name=job_name)
+                candidates = extract_role_candidates(
+                    docs,
+                    job_name=job_name,
+                    env_values=env_values,
+                    env_sources=env_sources,
+                )
+        if not candidates:
+            self.database_role_confirmation = {
+                "role": None,
+                "pipeline_name": job_name,
+                "config_paths": sorted(seen_paths),
+            }
+            line = self._role_confirmation_line()
+            if line:
+                self._add_summary(line)
+            return self.database_role_confirmation
+        chosen = candidates[0]
+        confirmation = {
+            "role": chosen["role"],
+            "config_path": chosen.get("config_path"),
+            "config_key": chosen.get("config_key"),
+            "config_evidence_id": chosen.get("evidence_id"),
+            "related_evidence_ids": [
+                item
+                for item in chosen.get("related_evidence_ids") or []
+                if item in self.evidence_store
+            ],
+            "source": chosen.get("source"),
+            "pipeline_name": job_name,
+        }
+        if "permissions" in self.connector_registry:
+            arguments = {"roles": [chosen["role"]], "limit": 200}
+            try:
+                evidence, latency_ms = self._call_tool("permissions", arguments)
+            except ToolCallLimitExceeded:
+                evidence = None
+            except Exception as exc:
+                evidence = None
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary="Bootstrap role permission inspection failed",
+                    tool_call={
+                        "tool": "permissions",
+                        "arguments": arguments,
+                        "status": "error",
+                    },
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={
+                        "type": type(exc).__name__,
+                        "message": redact_text(str(exc))[:300],
+                    },
+                    attributes={"bootstrap": True, "purpose": "database_role_permissions"},
+                )
+            if evidence is not None:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="ok",
+                    decision_summary="Bootstrap evidence: database_role_permissions",
+                    tool_call={
+                        "tool": "permissions",
+                        "arguments": arguments,
+                        "status": "ok",
+                        "evidence_id": evidence.get("id"),
+                        "latency_ms": latency_ms,
+                    },
+                    evidence_id=evidence.get("id"),
+                    evidence_ids=[evidence.get("id")],
+                    evidence=evidence,
+                    tokens=TokenUsage(),
+                    latency_ms=latency_ms,
+                    model=None,
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": "database_role_permissions",
+                        "role": chosen["role"],
+                    },
+                )
+                content = evidence.get("masked_content") or {}
+                records = content.get("records") if isinstance(content, dict) else []
+                role_records = [
+                    item
+                    for item in records or []
+                    if isinstance(item, dict) and item.get("role") == chosen["role"]
+                ]
+                confirmation["permissions_evidence_id"] = evidence.get("id")
+                confirmation["tables_checked"] = sorted(
+                    {item.get("table") for item in role_records if item.get("table")}
+                )
+                confirmation["missing_privileges"] = [
+                    {
+                        "table": item.get("table"),
+                        "missing_privileges": item.get("missing_privileges") or [],
+                    }
+                    for item in role_records
+                    if item.get("missing_privileges")
+                ][:10]
+        self.database_role_confirmation = confirmation
+        line = self._role_confirmation_line()
+        if line:
+            self._add_summary(line)
+        return confirmation
+
+    def _augment_root_cause_with_role(self, root_cause):
+        confirmation = self.database_role_confirmation or {}
+        role = confirmation.get("role")
+        if not role:
+            return root_cause
+        evidence_ids = list(root_cause.evidence_ids)
+        for evidence_id in (
+            [confirmation.get("config_evidence_id")]
+            + list(confirmation.get("related_evidence_ids") or [])
+            + [confirmation.get("permissions_evidence_id")]
+        ):
+            if (
+                evidence_id
+                and evidence_id in self.evidence_store
+                and evidence_id not in evidence_ids
+            ):
+                evidence_ids.append(evidence_id)
+        combined = " ".join(
+            str(value or "")
+            for value in (
+                root_cause.summary,
+                root_cause.component,
+                root_cause.mechanism,
+                root_cause.trigger,
+            )
+        )
+        summary = root_cause.summary
+        if role.lower() not in combined.lower():
+            source = confirmation.get("config_path") or "configuration"
+            summary = summary.rstrip()
+            if summary and not summary.endswith("."):
+                summary += "."
+            summary = (
+                f"{summary} The failed job uses database role {role}, confirmed from {source}."
+            ).strip()
+        updated = root_cause.model_copy(
+            update={"summary": summary, "evidence_ids": evidence_ids}
+        )
+        verify_root_cause_numbers(
+            updated,
+            self.evidence_store,
+            updated.evidence_ids,
+            failed_checks=self._failed_check_records(),
+            settings=(self.rule_trace or {}).get("settings") or [],
+        )
+        return updated
+
     def _bootstrap_standard_evidence(self):
         run_id = self._extract_run_id()
         self.bootstrap_evidence_ids = {}
@@ -1236,12 +1652,19 @@ class IncidentAgent:
                     model=None,
                     attributes={"bootstrap": True, "purpose": "source_date_range"},
                 )
+        try:
+            self._confirm_database_role_from_config()
+        except Exception:
+            pass
         rule_data = self._rule_trace_data()
         self.rule_trace = rule_data
         rule_trace = rule_data.get("summary")
         self.setting_history = self._find_setting_introductions(rule_data)
         git_check = self.git_repo_check or self._git_repo_check()
         ordered = []
+        role_line = self._role_confirmation_line()
+        if role_line:
+            ordered.append(role_line)
         if rule_trace:
             ordered.append(rule_trace)
         for item in self.setting_history:
@@ -1442,6 +1865,10 @@ class IncidentAgent:
                     {item.get("tool") for item in self.tool_call_history if item.get("tool")}
                 ),
                 related_hypothesis_ids=[item.id for item in self.hypotheses],
+                how_to_get=(
+                    "Fix the failing model or tool output, then run a direct confirming "
+                    "query and cite an exact quote or value."
+                ),
             )
         ]
         rejected = []
@@ -1633,12 +2060,278 @@ class IncidentAgent:
             settings=(self.rule_trace or {}).get("settings") or [],
         )
 
+    def _prepare_diagnose_output(self, output):
+        try:
+            augmented = self._augment_root_cause_with_role(output.root_cause)
+        except Exception:
+            augmented = output.root_cause
+        if augmented is not output.root_cause and augmented != output.root_cause:
+            return output.model_copy(update={"root_cause": augmented})
+        return output
+
+    def _merge_missing_evidence(self, existing, skeptic_output, decision, attempted_sources):
+        merged = []
+        seen = set()
+
+        def add(item):
+            description = str(getattr(item, "description", "") or "").strip()
+            key = description.lower()
+            if key and key in seen:
+                return
+            if key:
+                seen.add(key)
+            how_to_get = str(getattr(item, "how_to_get", "") or "").strip()
+            sources = list(getattr(item, "attempted_sources", []) or [])
+            if not how_to_get:
+                source_text = ", ".join(sources or attempted_sources) or "a direct source query"
+                how_to_get = (
+                    f"Collect evidence from {source_text} and cite an exact quote or value."
+                )
+            if not sources:
+                sources = list(attempted_sources)
+            merged.append(
+                item.model_copy(
+                    update={"how_to_get": how_to_get, "attempted_sources": sources}
+                )
+            )
+
+        for item in existing or []:
+            add(item)
+        if skeptic_output is not None:
+            for item in getattr(skeptic_output, "missing_evidence", []) or []:
+                add(item)
+        if decision and decision.get("inconclusive"):
+            for gap in decision.get("missing_reasons") or []:
+                add(
+                    MissingEvidence(
+                        description=gap["description"],
+                        importance=gap.get("importance", "high"),
+                        would_change_verdict=gap.get("would_change_verdict", True),
+                        attempted_sources=list(gap.get("attempted_sources") or []),
+                        related_hypothesis_ids=[],
+                        how_to_get=gap.get("how_to_get") or "",
+                    )
+                )
+            if not merged:
+                add(
+                    MissingEvidence(
+                        description="No verified evidence chain supports the diagnosis.",
+                        importance="high",
+                        would_change_verdict=True,
+                        attempted_sources=list(attempted_sources),
+                        related_hypothesis_ids=[],
+                        how_to_get="Run a direct confirming query and cite an exact quote or value.",
+                    )
+                )
+        return merged
+
+    def _finalize_verified_output(self, output, report, skeptic_output=None):
+        timing_ok, timing_note, _cause_time, _symptom_time = evaluate_timing(
+            output, self.incident
+        )
+        cited_ids = collect_cited_evidence(output)
+        source_types = []
+        source_evidence_ids = []
+        attempted_sources = {
+            str(item.get("tool"))
+            for item in self.tool_call_history
+            if item.get("tool")
+        }
+        for evidence_id in cited_ids:
+            evidence = self.evidence_store.get(evidence_id) or {}
+            source = str(evidence.get("source") or "").strip().lower()
+            if source and source not in source_types:
+                source_types.append(source)
+            if source:
+                attempted_sources.add(source)
+            if evidence_id not in source_evidence_ids:
+                source_evidence_ids.append(evidence_id)
+        direct_ids = collect_direct_evidence_ids(
+            output, report, self.evidence_store, DIRECT_QUERY_SOURCES
+        )
+        refuted, total = hypothesis_rival_counts(
+            self.hypotheses, output.rejected_hypotheses
+        )
+        contradiction_notes = list(report.contradiction_notes)
+        open_contradictions = int(report.open_contradictions)
+        for note in collect_hypothesis_contradictions(self.hypotheses):
+            if note not in contradiction_notes:
+                contradiction_notes.append(note)
+                open_contradictions += 1
+        rejected_evidence_ids = []
+        for item in output.rejected_hypotheses:
+            for evidence_id in item.contradicting_evidence_ids:
+                if evidence_id not in rejected_evidence_ids:
+                    rejected_evidence_ids.append(evidence_id)
+        for hypothesis in self.hypotheses:
+            if hypothesis.status in (
+                HypothesisStatus.refuted,
+                HypothesisStatus.rejected,
+            ):
+                for evidence_id in hypothesis.contradicting_evidence_ids:
+                    if evidence_id not in rejected_evidence_ids:
+                        rejected_evidence_ids.append(evidence_id)
+        requested_inconclusive = bool(
+            output.verdict == Verdict.inconclusive
+            or report.root_unsupported
+            or report.unknown_evidence_ids
+            or (
+                not timing_ok
+                and output.verdict != Verdict.no_incident
+            )
+        )
+        if (
+            output.verdict in (Verdict.confirmed, Verdict.probable)
+            and not output.affected_assets
+        ):
+            requested_inconclusive = True
+        features = ConfidenceFeatures(
+            source_types=source_types,
+            timing_fit=timing_ok,
+            direct_confirming_query=bool(direct_ids),
+            rivals_refuted=refuted,
+            total_rivals=total,
+            open_contradictions=open_contradictions,
+            verified_claims=report.verified_claims,
+            unverified_claims=report.unverified_claims,
+            no_incident=(output.verdict == Verdict.no_incident),
+            requested_inconclusive=requested_inconclusive,
+            timing_note=timing_note,
+            source_evidence_ids=source_evidence_ids,
+            direct_evidence_ids=direct_ids,
+            rejected_evidence_ids=rejected_evidence_ids[:5],
+            contradiction_notes=contradiction_notes,
+        )
+        decision = compute_confidence(features)
+        if (
+            output.verdict in (Verdict.confirmed, Verdict.probable)
+            and not output.affected_assets
+        ):
+            decision["inconclusive"] = True
+            decision["level"] = "low"
+            decision["score"] = min(0.3, decision["score"])
+            decision["force_reasons"].append("no_verified_affected_asset")
+            decision["missing_reasons"].append(
+                {
+                    "description": "No affected asset claim survived evidence verification.",
+                    "importance": "high",
+                    "would_change_verdict": True,
+                    "attempted_sources": sorted(attempted_sources),
+                    "how_to_get": "Query the affected reporting or warehouse asset and cite an exact value or quote.",
+                }
+            )
+        if report.root_unsupported:
+            decision["inconclusive"] = True
+            decision["level"] = "low"
+            decision["score"] = min(0.3, decision["score"])
+            decision["force_reasons"].append("root_cause_unverified")
+            decision["missing_reasons"].append(
+                {
+                    "description": "The root-cause claim lacks a quote or value that appears in its cited evidence.",
+                    "importance": "high",
+                    "would_change_verdict": True,
+                    "attempted_sources": sorted(attempted_sources),
+                    "how_to_get": "Collect direct evidence containing the root-cause value or quote, or re-run DIAGNOSE after resolving verification feedback.",
+                }
+            )
+        if decision["inconclusive"] or output.verdict == Verdict.inconclusive:
+            final_verdict = Verdict.inconclusive
+            report.open_contradictions = max(
+                report.open_contradictions, open_contradictions
+            )
+        else:
+            final_verdict = output.verdict
+        missing = self._merge_missing_evidence(
+            output.missing_evidence,
+            skeptic_output,
+            decision,
+            sorted(attempted_sources),
+        )
+        confidence = Confidence(
+            level=ConfidenceLevel(decision["level"]),
+            score=float(decision["score"]),
+            reasons=list(decision["reasons"]),
+        )
+        updated = output.model_copy(
+            update={
+                "verdict": final_verdict,
+                "confidence": confidence,
+                "missing_evidence": missing,
+            }
+        )
+        return updated, decision
+
+    def _skeptic_context(self, output, report):
+        return wrap_untrusted(
+            {
+                "incident": _shrink(
+                    self.incident.model_dump(mode="json"), max_string=240
+                ),
+                "proposed_diagnosis": output.model_dump(mode="json"),
+                "verification_report": report.to_dict(),
+                "evidence": self._evidence_excerpts(
+                    max_chars=250, only_new=False, mark_sent=False
+                ),
+                "known_evidence_ids": self._known_evidence_ids(),
+                "database_role_confirmation": self._database_role_digest(),
+                "source_data_range": self.source_data_range,
+                "bootstrap_summary": self.bootstrap_summary,
+            }
+        )
+
+    def _run_skeptic(self, output, report):
+        context = self._skeptic_context(output, report)
+        try:
+            result = self._call_model(
+                "SKEPTIC",
+                "skeptic",
+                {
+                    "context_json": json.dumps(
+                        context, indent=2, sort_keys=True, default=str
+                    )
+                },
+                SkepticOutput,
+                is_diagnosis=True,
+            )
+        except (TokenBudgetExceeded, ModelCallFailed, TokenBudgetReserveReached) as exc:
+            self._emit(
+                "SKEPTIC",
+                state="DIAGNOSE",
+                status="fallback",
+                decision_summary="Skeptic model call failed; keeping deterministic verification results.",
+                tokens=getattr(getattr(exc, "cause", None), "usage", TokenUsage()),
+                latency_ms=getattr(getattr(exc, "cause", None), "latency_ms", 0.0),
+                model=getattr(
+                    getattr(exc, "cause", None), "model", self.settings.model
+                ),
+                error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                attributes={"skeptic_attempted": True, "skeptic_call_failed": True},
+            )
+            return None
+        self._emit(
+            "SKEPTIC",
+            state="DIAGNOSE",
+            status="ok",
+            decision_summary=result.value.assessment
+            or "Skeptic review completed.",
+            tokens=result.usage,
+            latency_ms=result.latency_ms,
+            model=result.model,
+            attributes={
+                "skeptic_verdict": result.value.verdict,
+                "contradictions": len(result.value.contradictions),
+                "unsupported_claims": len(result.value.unsupported_claims),
+                "missing_evidence": len(result.value.missing_evidence),
+                "attempts": result.attempts,
+                "fresh_context": True,
+            },
+        )
+        return result.value
+
     def _build_diagnosis(self, output, model_name, latency_ms, attempts):
         now = self._now()
-        timeline = output.timeline or self._timeline()
-        timeline_dicts = [entry.model_dump(mode="json") for entry in timeline]
-        if timeline_dicts:
-            timeline = [entry for entry in timeline]
+        timeline = list(output.timeline)
+        if timeline:
             timeline.sort(key=lambda entry: (entry.timestamp, entry.description))
         evidence_ids = list(self.evidence_order)
         rejected = list(output.rejected_hypotheses)
@@ -1663,6 +2356,7 @@ class IncidentAgent:
         if onset is None:
             onset = timeline[0].timestamp if timeline else now
         root_cause = output.root_cause.model_copy(update={"onset_at": onset})
+        root_cause = self._augment_root_cause_with_role(root_cause)
         diagnosis = Diagnosis(
             incident_id=self.incident.incident_id,
             trace_id=self.trace.trace_id,
@@ -1764,6 +2458,8 @@ class IncidentAgent:
         self.rule_trace = None
         self.setting_history = []
         self.git_repo_check = None
+        self.database_role_confirmation = None
+        self.permission_role_checked = False
         try:
             self._bootstrap_standard_evidence()
         except ToolCallLimitExceeded:
@@ -1868,6 +2564,7 @@ class IncidentAgent:
                 "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "database_role_confirmation": self._database_role_digest(),
                 "running_summary": self._running_summary_text(),
                 "known_evidence_ids": self._known_evidence_ids(),
             }
@@ -1905,6 +2602,7 @@ class IncidentAgent:
                 "connectors": self._connector_descriptors(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "database_role_confirmation": self._database_role_digest(),
                 "running_summary": self._running_summary_text(),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "evidence": self._evidence_excerpts(
@@ -1946,6 +2644,10 @@ class IncidentAgent:
         self.state = AgentState.PLAN_TESTS
 
     def _step_plan_tests(self):
+        try:
+            self._confirm_database_role_from_config()
+        except Exception:
+            pass
         if self.tool_calls >= self.settings.max_tool_calls:
             self.stopped_reason = "tool_call_limit"
             self._emit(
@@ -1975,6 +2677,7 @@ class IncidentAgent:
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
                     max_chars=250, only_new=True, mark_sent=True
                 ),
@@ -2177,6 +2880,10 @@ class IncidentAgent:
         self.state = AgentState.EVALUATE
 
     def _step_evaluate(self):
+        try:
+            self._confirm_database_role_from_config()
+        except Exception:
+            pass
         context = wrap_untrusted(
             {
                 "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
@@ -2184,6 +2891,7 @@ class IncidentAgent:
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
                 "bootstrap_summary": self.bootstrap_summary,
+                "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
                     max_chars=250, only_new=True, mark_sent=True
                 ),
@@ -2283,6 +2991,10 @@ class IncidentAgent:
             self.state = AgentState.PLAN_TESTS
 
     def _step_diagnose(self):
+        try:
+            self._confirm_database_role_from_config()
+        except Exception:
+            pass
         if self.tokens_used >= self.settings.token_budget:
             return self._fail_safe_diagnosis(
                 "token budget exhausted before diagnosis",
@@ -2291,33 +3003,33 @@ class IncidentAgent:
             )
         if not self.stopped_reason:
             self.stopped_reason = "forced_diagnosis"
-        context = wrap_untrusted(
-            {
-                "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
-                "triage": self._triage_digest(),
-                "hypotheses": self._hypotheses_digest(),
-                "source_data_range": self.source_data_range,
-                "bootstrap_summary": self.bootstrap_summary,
-                "evidence": self._evidence_excerpts(
-                    max_chars=250, only_new=False
-                ),
-                "known_evidence_ids": self._known_evidence_ids(),
-                "lineage": self._lineage_digest(),
-                "timeline": self._timeline_digest(),
-                "running_summary": self._running_summary_text(),
-                "previous_tool_calls": self._tool_history_digest(),
-                "stop_reason": self.stopped_reason,
-                "limits": {
-                    "tool_calls_used": self.tool_calls,
-                    "max_tool_calls": self.settings.max_tool_calls,
-                    "tokens_used": self.tokens_used,
-                    "token_budget": self.settings.token_budget,
-                    "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
-                    "rounds_used": self.rounds,
-                    "max_rounds": self.settings.max_rounds,
-                },
-            }
-        )
+        base_context = {
+            "incident": _shrink(self.incident.model_dump(mode="json"), max_string=240),
+            "triage": self._triage_digest(),
+            "hypotheses": self._hypotheses_digest(),
+            "source_data_range": self.source_data_range,
+            "bootstrap_summary": self.bootstrap_summary,
+            "database_role_confirmation": self._database_role_digest(),
+            "evidence": self._evidence_excerpts(
+                max_chars=250, only_new=False
+            ),
+            "known_evidence_ids": self._known_evidence_ids(),
+            "lineage": self._lineage_digest(),
+            "timeline": self._timeline_digest(),
+            "running_summary": self._running_summary_text(),
+            "previous_tool_calls": self._tool_history_digest(),
+            "stop_reason": self.stopped_reason,
+            "limits": {
+                "tool_calls_used": self.tool_calls,
+                "max_tool_calls": self.settings.max_tool_calls,
+                "tokens_used": self.tokens_used,
+                "token_budget": self.settings.token_budget,
+                "diagnosis_reserve_tokens": self.settings.diagnosis_reserve_tokens,
+                "rounds_used": self.rounds,
+                "max_rounds": self.settings.max_rounds,
+            },
+        }
+        context = wrap_untrusted(base_context)
         try:
             result = self._call_model(
                 "DIAGNOSE",
@@ -2367,12 +3079,148 @@ class IncidentAgent:
                 error=exc,
                 stop_reason="model_validation_failed",
             )
+        diagnose_usage = result.usage
+        final_model_result = result
+        diagnose_attempts = result.attempts
+        output = self._prepare_diagnose_output(result.value)
+        report = verify_diagnosis_output(
+            output, self.evidence_store, incident=self.incident
+        )
+        retry_used = False
+        if report.needs_retry:
+            retry_used = True
+            feedback_context = wrap_untrusted(
+                {
+                    **base_context,
+                    "verifier_feedback": report.to_dict(),
+                    "verifier_instruction": (
+                        "The deterministic verifier found unsupported or timing-invalid claims. "
+                        "Return a corrected diagnosis using only existing evidence ids, exact "
+                        "evidence quotes or values, and a cause that precedes the symptom."
+                    ),
+                }
+            )
+            try:
+                retry_result = self._call_model(
+                    "DIAGNOSE",
+                    "diagnose",
+                    {
+                        "context_json": json.dumps(
+                            feedback_context, indent=2, sort_keys=True, default=str
+                        )
+                    },
+                    DiagnoseOutput,
+                    extra_validator=self._validate_diagnose_output,
+                    is_diagnosis=True,
+                )
+                diagnose_usage = diagnose_usage + retry_result.usage
+                diagnose_attempts += retry_result.attempts
+                final_model_result = retry_result
+                output = self._prepare_diagnose_output(retry_result.value)
+                report = verify_diagnosis_output(
+                    output, self.evidence_store, incident=self.incident
+                )
+            except TokenBudgetExceeded as exc:
+                self._emit(
+                    "VERIFY",
+                    state="DIAGNOSE",
+                    status="fallback",
+                    decision_summary="Verifier requested one DIAGNOSE retry, but token budget was exhausted.",
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                    attributes={"retry_requested": True, "retry_used": False},
+                )
+            except ModelCallFailed as exc:
+                self._emit(
+                    "VERIFY",
+                    state="DIAGNOSE",
+                    status="fallback",
+                    decision_summary="Verifier requested one DIAGNOSE retry, but the retry failed validation.",
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                    attributes={"retry_requested": True, "retry_used": False},
+                )
+        output = apply_verified_quotes(output, report)
+        if any(claim.status == "unsupported" for claim in report.claims):
+            output = prune_unsupported_claims(output, report)
+        if report.root_unsupported and output.verdict != Verdict.inconclusive:
+            sanitized_root = RootCause(
+                summary="Root cause claim was not supported by verified evidence.",
+                component="unknown",
+                mechanism="unsupported root-cause claim removed",
+                trigger="unknown",
+                onset_at=output.root_cause.onset_at,
+                evidence_ids=[],
+                evidence_quote="",
+            )
+            output = output.model_copy(
+                update={"root_cause": sanitized_root, "verdict": Verdict.inconclusive}
+            )
+        self._emit(
+            "VERIFY",
+            state="DIAGNOSE",
+            status="ok"
+            if (
+                report.timing_ok
+                and not report.unknown_evidence_ids
+                and report.unverified_claims == 0
+            )
+            else "warning",
+            decision_summary=(
+                f"Plain-code verifier checked {len(report.claims)} claims: "
+                f"{report.verified_claims} verified, {report.unverified_claims} unsupported, "
+                f"{len(report.pruned)} pruned, timing_ok={report.timing_ok}."
+            ),
+            evidence_ids=list(self.evidence_order),
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            attributes={
+                "retry_used": retry_used,
+                "verified_claims": report.verified_claims,
+                "unverified_claims": report.unverified_claims,
+                "unknown_evidence_ids": report.unknown_evidence_ids,
+                "timing_ok": report.timing_ok,
+                "timing_message": report.timing_message,
+                "cause_time": report.cause_time,
+                "symptom_time": report.symptom_time,
+                "pruned": report.pruned,
+                "open_contradictions": report.open_contradictions,
+            },
+        )
+        skeptic = self._run_skeptic(output, report)
+        if skeptic is not None:
+            output = apply_skeptic_findings(output, report, skeptic)
+        output, confidence_decision = self._finalize_verified_output(
+            output, report, skeptic_output=skeptic
+        )
+        self._emit(
+            "CONFIDENCE",
+            state="DIAGNOSE",
+            status="ok" if not confidence_decision["inconclusive"] else "warning",
+            decision_summary=(
+                f"Code-computed confidence={confidence_decision['level']} "
+                f"score={confidence_decision['score']:.2f}; "
+                f"inconclusive={confidence_decision['inconclusive']}."
+            ),
+            evidence_ids=list(self.evidence_order),
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            attributes={
+                "confidence_level": confidence_decision["level"],
+                "confidence_score": confidence_decision["score"],
+                "confidence_features": confidence_decision["features"],
+                "inconclusive": confidence_decision["inconclusive"],
+                "force_reasons": confidence_decision["force_reasons"],
+                "open_contradictions": report.open_contradictions,
+                "skeptic_verdict": getattr(skeptic, "verdict", None) if skeptic else None,
+            },
+        )
         try:
             diagnosis = self._build_diagnosis(
-                result.value,
-                result.model,
-                result.latency_ms,
-                result.attempts,
+                output,
+                final_model_result.model,
+                final_model_result.latency_ms,
+                diagnose_attempts,
             )
         except (ValueError, ValidationError) as exc:
             self._emit(
@@ -2380,9 +3228,9 @@ class IncidentAgent:
                 state="DIAGNOSE",
                 status="fallback",
                 decision_summary="Synthesized diagnosis failed invariants; failing safely.",
-                tokens=result.usage,
-                latency_ms=result.latency_ms,
-                model=result.model,
+                tokens=diagnose_usage,
+                latency_ms=final_model_result.latency_ms,
+                model=final_model_result.model,
                 error={"type": type(exc).__name__, "message": redact_text(str(exc))[:500]},
             )
             return self._fail_safe_diagnosis(
@@ -2396,18 +3244,25 @@ class IncidentAgent:
             state="DIAGNOSE",
             status="ok",
             decision_summary=(
-                result.value.decision_summary
-                or result.value.root_cause.summary
+                output.decision_summary
+                or output.root_cause.summary
                 or "Diagnosis synthesized."
             ),
-            tokens=result.usage,
-            latency_ms=result.latency_ms,
-            model=result.model,
+            tokens=diagnose_usage,
+            latency_ms=final_model_result.latency_ms,
+            model=final_model_result.model,
             evidence_ids=list(self.evidence_order),
             attributes={
-                "attempts": result.attempts,
+                "attempts": diagnose_attempts,
                 "verdict": diagnosis.verdict.value,
                 "confidence": diagnosis.confidence.score,
+                "confidence_level": diagnosis.confidence.level.value,
+                "confidence_features": confidence_decision["features"],
+                "verification_retry_used": retry_used,
+                "pruned_claims": list(report.pruned),
+                "skeptic_verdict": getattr(skeptic, "verdict", None) if skeptic else None,
+                "open_contradictions": report.open_contradictions,
+                "inconclusive": confidence_decision["inconclusive"],
                 "stop_reason": self.stopped_reason,
             },
         )

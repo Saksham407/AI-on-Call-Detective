@@ -11,6 +11,7 @@ Requirements:
 - Give every hypothesis a unique short id.
 - Keep statements, predictions, and disproof concise; output is token-capped.
 - Do not reference evidence that has not been collected.
+- If a permission failure is involved, include hypotheses that distinguish the configured database role used by the failed job from wrong-role configuration and from unrelated inspection roles.
 
 Return JSON with this shape:
 {

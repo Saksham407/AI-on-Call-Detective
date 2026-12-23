@@ -275,6 +275,7 @@ def diagnose_response():
             "trigger": "unknown",
             "onset_at": "2026-01-01T00:00:05Z",
             "evidence_ids": [LOGS_EVIDENCE_ID],
+            "evidence_quote": "job failed",
         },
         "causal_chain": [
             {
@@ -284,6 +285,7 @@ def diagnose_response():
                 "mechanism": "failed ingestion job",
                 "at": "2026-01-01T00:00:05Z",
                 "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "job failed",
             }
         ],
         "timeline": [
@@ -294,6 +296,7 @@ def diagnose_response():
                 "service": "orders",
                 "asset": "raw.orders",
                 "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "job started",
             },
             {
                 "timestamp": "2026-01-01T00:00:05Z",
@@ -302,6 +305,7 @@ def diagnose_response():
                 "service": "orders",
                 "asset": "raw.orders",
                 "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "job failed",
             },
         ],
         "affected_assets": [
@@ -311,6 +315,7 @@ def diagnose_response():
                 "impact": "reporting totals dropped",
                 "first_seen": "2026-01-01T00:00:05Z",
                 "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "job failed",
             }
         ],
         "confidence": {
@@ -327,6 +332,7 @@ def diagnose_response():
                 "reason_rejected": "Logs support an ingestion failure instead.",
                 "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
                 "score_at_rejection": 0.1,
+                "evidence_quote": "job failed",
             },
             {
                 "hypothesis_id": "hyp-no",
@@ -336,10 +342,22 @@ def diagnose_response():
                 "reason_rejected": "A failed job is observed.",
                 "contradicting_evidence_ids": [LOGS_EVIDENCE_ID],
                 "score_at_rejection": 0.05,
+                "evidence_quote": "job failed",
             },
         ],
         "missing_evidence": [],
         "decision_summary": "Probable ingestion failure in orders.",
+    }
+
+
+def skeptic_response():
+    return {
+        "assessment": "No contradiction found in the cited logs evidence.",
+        "verdict": "uncontradicted",
+        "contradictions": [],
+        "unsupported_claims": [],
+        "missing_evidence": [],
+        "residual_uncertainty": [],
     }
 
 
@@ -350,6 +368,7 @@ def success_responses():
         plan_response(),
         evaluate_response(),
         diagnose_response(),
+        skeptic_response(),
     ]
 
 
@@ -481,7 +500,7 @@ def bootstrap_connectors():
         ),
         "logs": FlexibleFakeConnector(
             "logs",
-            lambda args: evidence("logs", {"records": [{"level": "ERROR", "message": "failed"}]}, args, LOGS_EVIDENCE_ID),
+            lambda args: evidence("logs", {"records": [{"level": "ERROR", "message": "job failed"}]}, args, LOGS_EVIDENCE_ID),
         ),
         "git_history": FlexibleFakeConnector(
             "git_history",
@@ -527,8 +546,8 @@ class AgentStateMachineTests(unittest.TestCase):
             self.assertTrue(any(item.is_no_incident for item in result.hypotheses))
             self.assertEqual(result.stopped_reason, "hypotheses_separated")
             self.assertEqual(result.tool_calls, 2)
-            self.assertEqual(client.calls, 5)
-            self.assertEqual(result.tokens_used, 150)
+            self.assertEqual(client.calls, 6)
+            self.assertEqual(result.tokens_used, 180)
             steps = [event.step for event in result.trace_events]
             for expected in (
                 "TRIAGE",
@@ -635,7 +654,7 @@ class AgentStateMachineTests(unittest.TestCase):
             )
             result = agent.run(incident_context())
             self.assertEqual(result.diagnosis.verdict, Verdict.probable)
-            self.assertEqual(client.calls, 6)
+            self.assertEqual(client.calls, 7)
             triage_event = next(event for event in result.trace_events if event.step == "TRIAGE")
             self.assertEqual(triage_event.attributes.get("attempts"), 2)
 
@@ -750,6 +769,7 @@ class AgentStateMachineTests(unittest.TestCase):
                     plan_response(),
                     active_eval,
                     diagnose_response(),
+                    skeptic_response(),
                 ]
             )
             agent = IncidentAgent(
@@ -771,7 +791,12 @@ class AgentStateMachineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             client = FakeClient(
-                [triage_response(), hypotheses_response(), inconclusive_response()]
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    inconclusive_response(),
+                    skeptic_response(),
+                ]
             )
             agent = IncidentAgent(
                 settings=make_settings(
@@ -785,8 +810,8 @@ class AgentStateMachineTests(unittest.TestCase):
             self.assertEqual(result.stopped_reason, "token_budget_reserved")
             self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
             self.assertEqual(result.tool_calls, 0)
-            self.assertEqual(client.calls, 3)
-            self.assertEqual(result.tokens_used, 90)
+            self.assertEqual(client.calls, 4)
+            self.assertEqual(result.tokens_used, 120)
             steps = [(event.step, event.status) for event in result.trace_events]
             self.assertIn(("PLAN_TESTS", "skipped"), steps)
             self.assertIn(("DIAGNOSE", "ok"), steps)
@@ -863,6 +888,296 @@ class AgentStateMachineTests(unittest.TestCase):
             self.assertEqual(len(evaluate_events), 2)
             self.assertFalse(evaluate_events[0].attributes["stop_condition_met"])
             self.assertTrue(evaluate_events[1].attributes["stop_condition_met"])
+
+    def test_role_confirmation_from_config_evidence(self):
+        def permission_evidence(name, data, arguments, evidence_id):
+            return {
+                "id": evidence_id,
+                "source": name,
+                "arguments": arguments or {},
+                "timestamp": "2026-01-01T00:00:00Z",
+                "content": {"trust": "untrusted", "untrusted": True, "data": data},
+                "masked_content": data,
+                "sha256": "5" * 64,
+            }
+
+        def connectors():
+            logs_data = {
+                "records": [
+                    {
+                        "ts": "2026-01-01T00:00:05Z",
+                        "service": "orders",
+                        "level": "ERROR",
+                        "event": "ingestion_failed",
+                        "message": "permission denied for table shipments",
+                        "context": {"error_type": "InsufficientPrivilege"},
+                    }
+                ]
+            }
+            config_data = {
+                "path": "config/pipeline.yaml",
+                "format": "yaml",
+                "data": {
+                    "database": {"dsn_env": "DATABASE_URL", "role": "agent_ro"},
+                    "quality": {"min_rows": 10},
+                },
+            }
+            return {
+                "logs": FlexibleFakeConnector(
+                    "logs",
+                    lambda args: permission_evidence(
+                        "logs", logs_data, args, LOGS_EVIDENCE_ID
+                    ),
+                ),
+                "lineage": FlexibleFakeConnector(
+                    "lineage", lambda args: fake_lineage_evidence()
+                ),
+                "config": FlexibleFakeConnector(
+                    "config",
+                    lambda args: permission_evidence(
+                        "config", config_data, args, "ev:config:role"
+                    ),
+                ),
+            }
+
+        response = diagnose_response()
+        response["root_cause"].update(
+            {
+                "summary": "Permission denied while the ingestion job writes table data.",
+                "component": "orders",
+                "mechanism": "database role lacks table privileges",
+                "evidence_ids": [LOGS_EVIDENCE_ID, "ev:config:role"],
+                "evidence_quote": "permission denied for table shipments",
+            }
+        )
+        response["causal_chain"][0].update(
+            {
+                "claim": "permission denied for table shipments",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "permission denied for table shipments",
+            }
+        )
+        for entry in response["timeline"]:
+            entry["evidence_quote"] = "permission denied for table shipments"
+            entry["description"] = "permission denied for table shipments"
+        response["affected_assets"][0].update(
+            {
+                "impact": "shipment load failed with permission denied",
+                "evidence_quote": "permission denied for table shipments",
+            }
+        )
+        for rejected in response["rejected_hypotheses"]:
+            rejected["evidence_quote"] = "permission denied for table shipments"
+            rejected["reason_rejected"] = "permission denied for table shipments"
+        response["confidence"] = {
+            "level": "high",
+            "score": 0.99,
+            "reasons": ["model claims high confidence"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    response,
+                    skeptic_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(agent.database_role_confirmation["role"], "agent_ro")
+            self.assertEqual(
+                agent.database_role_confirmation["config_evidence_id"],
+                "ev:config:role",
+            )
+            self.assertIn("DATABASE_ROLE_CONFIG", agent.bootstrap_summary)
+            self.assertIn("agent_ro", result.diagnosis.root_cause.summary)
+            self.assertIn(
+                "ev:config:role", result.diagnosis.root_cause.evidence_ids
+            )
+            self.assertNotEqual(result.diagnosis.confidence.level.value, "high")
+            self.assertLessEqual(result.diagnosis.confidence.score, 0.79)
+            steps = [event.step for event in result.trace_events]
+            self.assertIn("VERIFY", steps)
+            self.assertIn("SKEPTIC", steps)
+            skeptic_calls = [
+                call
+                for call in client.message_log
+                if "adversarial skeptic" in call[1]["content"].lower()
+            ]
+            self.assertEqual(len(skeptic_calls), 1)
+            self.assertEqual(len(skeptic_calls[0]), 2)
+            self.assertIn("verification_report", skeptic_calls[0][1]["content"])
+            self.assertIn("proposed_diagnosis", skeptic_calls[0][1]["content"])
+
+    def test_verifier_sends_unsupported_root_back_once(self):
+        bad = diagnose_response()
+        bad["root_cause"]["evidence_quote"] = "fabricated quote not in logs"
+        good = diagnose_response()
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    bad,
+                    good,
+                    skeptic_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(client.calls, 7)
+            verify_event = next(
+                event for event in result.trace_events if event.step == "VERIFY"
+            )
+            self.assertTrue(verify_event.attributes["retry_used"])
+            self.assertEqual(
+                result.diagnosis.root_cause.evidence_quote, "job failed"
+            )
+
+    def test_verifier_removes_unsupported_non_root_claims(self):
+        response = diagnose_response()
+        response["causal_chain"].append(
+            {
+                "step": 2,
+                "claim": "The reporting cache was stale.",
+                "component": "cache",
+                "mechanism": "stale cache",
+                "at": "2026-01-01T00:00:06Z",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "cache stale quote not in logs",
+            }
+        )
+        response["timeline"].append(
+            {
+                "timestamp": "2026-01-01T00:00:06Z",
+                "phase": "propagation",
+                "description": "cache stale propagated",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "cache stale quote not in logs",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    response,
+                    skeptic_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.probable)
+            self.assertEqual(len(result.diagnosis.causal_chain), 1)
+            self.assertEqual(len(result.diagnosis.timeline), 2)
+            verify_event = next(
+                event for event in result.trace_events if event.step == "VERIFY"
+            )
+            self.assertIn("causal_step[1]", verify_event.attributes["pruned"])
+            self.assertIn("timeline_entry[2]", verify_event.attributes["pruned"])
+
+    def test_skeptic_contradictions_force_inconclusive_and_how_to_get(self):
+        skeptic = skeptic_response()
+        skeptic["verdict"] = "challenged"
+        skeptic["contradictions"] = [
+            {
+                "target": "root_cause",
+                "objection": "logs conflict with the reported cause",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+            },
+            {
+                "target": "affected_assets[0]",
+                "objection": "lineage points to a different asset",
+                "evidence_ids": [LINEAGE_EVIDENCE_ID],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    diagnose_response(),
+                    skeptic,
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
+            self.assertEqual(result.diagnosis.confidence.level.value, "low")
+            self.assertLessEqual(result.diagnosis.confidence.score, 0.30)
+            self.assertTrue(result.diagnosis.missing_evidence)
+            self.assertTrue(
+                all(item.how_to_get for item in result.diagnosis.missing_evidence)
+            )
+            self.assertTrue(
+                any(
+                    "contradiction" in item.description.lower()
+                    for item in result.diagnosis.missing_evidence
+                )
+            )
+            skeptic_event = next(
+                event for event in result.trace_events if event.step == "SKEPTIC"
+            )
+            self.assertTrue(skeptic_event.attributes["fresh_context"])
+            self.assertEqual(skeptic_event.attributes["contradictions"], 2)
+
+    def test_inconclusive_missing_evidence_includes_how_to_get(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage_response(),
+                    hypotheses_response(),
+                    plan_response(),
+                    evaluate_response(),
+                    inconclusive_response(),
+                    skeptic_response(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict, Verdict.inconclusive)
+            self.assertTrue(result.diagnosis.missing_evidence)
+            self.assertTrue(
+                all(item.how_to_get for item in result.diagnosis.missing_evidence)
+            )
+            self.assertTrue(
+                all(item.attempted_sources for item in result.diagnosis.missing_evidence)
+            )
 
 
 class OpenAICompatibleClientTests(unittest.TestCase):

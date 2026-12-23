@@ -443,6 +443,18 @@ class RootCause(BaseModel):
     trigger: str = "unknown"
     onset_at: datetime | None = None
     evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_quote(cls, data):
+        if isinstance(data, dict):
+            value = dict(data)
+            for alias in ("quote", "excerpt", "source_quote", "evidence_value"):
+                if alias in value and "evidence_quote" not in value:
+                    value["evidence_quote"] = value[alias]
+            return value
+        return data
 
     @field_validator("onset_at", mode="before")
     @classmethod
@@ -457,6 +469,18 @@ class CausalStep(BaseModel):
     mechanism: str
     at: datetime | None = None
     evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_quote(cls, data):
+        if isinstance(data, dict):
+            value = dict(data)
+            for alias in ("quote", "excerpt", "source_quote", "evidence_value"):
+                if alias in value and "evidence_quote" not in value:
+                    value["evidence_quote"] = value[alias]
+            return value
+        return data
 
     @field_validator("at", mode="before")
     @classmethod
@@ -471,6 +495,7 @@ class TimelineEntry(BaseModel):
     service: str | None = None
     asset: str | None = None
     evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -478,6 +503,9 @@ class TimelineEntry(BaseModel):
         if not isinstance(data, dict):
             return data
         value = dict(data)
+        for alias in ("quote", "excerpt", "source_quote", "evidence_value"):
+            if alias in value and "evidence_quote" not in value:
+                value["evidence_quote"] = value[alias]
         if "time" in value and "timestamp" not in value:
             value["timestamp"] = value["time"]
         if isinstance(value.get("phase"), str):
@@ -508,6 +536,18 @@ class AffectedAsset(BaseModel):
     impact: str
     first_seen: datetime | None = None
     evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_quote(cls, data):
+        if isinstance(data, dict):
+            value = dict(data)
+            for alias in ("quote", "excerpt", "source_quote", "evidence_value"):
+                if alias in value and "evidence_quote" not in value:
+                    value["evidence_quote"] = value[alias]
+            return value
+        return data
 
     @field_validator("first_seen", mode="before")
     @classmethod
@@ -529,6 +569,18 @@ class RejectedHypothesis(BaseModel):
     reason_rejected: str
     contradicting_evidence_ids: list[str] = Field(default_factory=list)
     score_at_rejection: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence_quote: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_quote(cls, data):
+        if isinstance(data, dict):
+            value = dict(data)
+            for alias in ("quote", "excerpt", "source_quote", "evidence_value"):
+                if alias in value and "evidence_quote" not in value:
+                    value["evidence_quote"] = value[alias]
+            return value
+        return data
 
 
 class MissingEvidence(BaseModel):
@@ -537,6 +589,18 @@ class MissingEvidence(BaseModel):
     would_change_verdict: bool
     attempted_sources: list[str] = Field(default_factory=list)
     related_hypothesis_ids: list[str] = Field(default_factory=list)
+    how_to_get: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_how_to_get(cls, data):
+        if isinstance(data, dict):
+            value = dict(data)
+            for alias in ("how_to_obtain", "next_step", "remediation", "how"):
+                if alias in value and "how_to_get" not in value:
+                    value["how_to_get"] = value[alias]
+            return value
+        return data
 
 
 class DiagnoseOutput(BaseModel):
@@ -575,6 +639,135 @@ class DiagnoseOutput(BaseModel):
             }
         if value.get("verdict") == "insufficient_evidence":
             value["verdict"] = "inconclusive"
+        return value
+
+
+class SkepticChallenge(BaseModel):
+    target: str = ""
+    claim: str = ""
+    objection: str = ""
+    reason: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+    severity: str = "unsupported"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if isinstance(data, str):
+            return {"objection": data, "reason": data}
+        if not isinstance(data, dict):
+            return {"objection": str(data)}
+        value = dict(data)
+        for alias in ("path", "claim_id", "target_claim", "field", "location"):
+            if alias in value and "target" not in value:
+                value["target"] = value[alias]
+        for alias in ("issue", "message", "description", "problem", "explanation"):
+            if alias in value and "objection" not in value:
+                value["objection"] = value[alias]
+        if not value.get("objection") and value.get("reason"):
+            value["objection"] = value["reason"]
+        if not value.get("reason") and value.get("objection"):
+            value["reason"] = value["objection"]
+        if not value.get("claim") and value.get("objection"):
+            value["claim"] = value["objection"]
+        evidence_ids = value.get("evidence_ids")
+        if evidence_ids is None:
+            evidence_ids = value.get("evidence_id")
+        if isinstance(evidence_ids, str):
+            value["evidence_ids"] = [evidence_ids]
+        elif evidence_ids is not None:
+            value["evidence_ids"] = list(evidence_ids)
+        return value
+
+
+class SkepticOutput(BaseModel):
+    assessment: str = ""
+    verdict: str = "unresolved"
+    contradictions: list[SkepticChallenge] = Field(default_factory=list)
+    unsupported_claims: list[SkepticChallenge] = Field(default_factory=list)
+    missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    residual_uncertainty: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return {"assessment": str(data or "")}
+        value = dict(data)
+        for alias in ("summary", "skeptic_summary", "conclusion"):
+            if alias in value and "assessment" not in value:
+                value["assessment"] = value[alias]
+        for alias in ("objections", "counter_evidence", "counterexamples", "conflicts"):
+            if "contradictions" not in value and alias in value:
+                value["contradictions"] = value[alias]
+        for alias in ("flaws", "issues", "refuted_claims", "weak_claims"):
+            if "unsupported_claims" not in value and alias in value:
+                value["unsupported_claims"] = value[alias]
+        if "verdict" not in value and "supported" in value:
+            value["verdict"] = "uncontradicted" if value.get("supported") else "refuted"
+        for key in ("contradictions", "unsupported_claims"):
+            items = value.get(key)
+            if items is None:
+                continue
+            if isinstance(items, str):
+                items = [items]
+            elif isinstance(items, dict):
+                mapped = []
+                for target, objection in items.items():
+                    if isinstance(objection, dict):
+                        item = dict(objection)
+                        item.setdefault("target", target)
+                    else:
+                        item = {"target": target, "objection": str(objection)}
+                    mapped.append(item)
+                items = mapped
+            value[key] = list(items or [])
+        extra_challenges = value.pop("challenges", None)
+        if isinstance(extra_challenges, (str, dict)):
+            extra_challenges = [extra_challenges]
+        for item in extra_challenges or []:
+            severity = ""
+            if isinstance(item, dict):
+                severity = str(item.get("severity") or item.get("type") or "").lower()
+            target_key = (
+                "contradictions"
+                if "contradict" in severity
+                else "unsupported_claims"
+            )
+            bucket = value.setdefault(target_key, [])
+            if isinstance(bucket, list):
+                bucket.append(item)
+        gaps = value.get("missing_evidence")
+        if isinstance(gaps, str):
+            gaps = [gaps]
+        normalized_gaps = []
+        for item in gaps or []:
+            if isinstance(item, str):
+                normalized_gaps.append(
+                    {
+                        "description": item,
+                        "importance": "medium",
+                        "would_change_verdict": True,
+                        "attempted_sources": [],
+                        "related_hypothesis_ids": [],
+                        "how_to_get": "",
+                    }
+                )
+            elif isinstance(item, dict):
+                gap = dict(item)
+                gap.setdefault("importance", "medium")
+                gap.setdefault("would_change_verdict", True)
+                if not gap.get("description"):
+                    for alias in ("text", "gap", "item", "what"):
+                        if gap.get(alias):
+                            gap["description"] = gap[alias]
+                            break
+                normalized_gaps.append(gap)
+        if gaps is not None:
+            value["missing_evidence"] = normalized_gaps
+        uncertainty = value.get("residual_uncertainty")
+        if isinstance(uncertainty, str):
+            value["residual_uncertainty"] = [uncertainty]
         return value
 
 

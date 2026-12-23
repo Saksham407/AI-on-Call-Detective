@@ -5,8 +5,11 @@ $context_json
 
 Requirements:
 - Use only evidence ids present in the supplied evidence list.
+- Every root_cause, causal_chain, timeline, affected_assets, and rejected_hypotheses claim must include evidence_quote: a short exact quote or numeric value copied from one of its cited evidence records.
+- The asserted cause must precede the symptom in the timeline.
 - For failed checks, explain where the rule or threshold is defined and whether it changed recently; cite evidence ids.
 - For any setting or code involved, report when its current value was introduced (commit and previous value) or state what could not be checked; cite evidence ids.
+- If a permission failure is involved, state the database role the failed job used as confirmed from configuration evidence and cite that config evidence id; distinguish it from other roles inspected.
 - Every number in root_cause must match the cited evidence and refer to the same quantity as the failed check.
 - Do not include timestamps or derived numbers in root_cause text unless they appear in cited evidence.
 - Keep root_cause.summary to at most three sentences, causal_chain to at most four steps, timeline to at most six entries, affected_assets to at most three, confidence.reasons to at most three, and rejected_hypotheses to at most four; output is token-capped.
@@ -29,7 +32,8 @@ Return JSON with this shape:
     "mechanism": "failure mechanism",
     "trigger": "initiating event or unknown",
     "onset_at": "RFC3339 timestamp or null",
-    "evidence_ids": []
+    "evidence_ids": [],
+    "evidence_quote": "short exact quote or value that appears in cited evidence"
   },
   "causal_chain": [
     {
@@ -38,7 +42,8 @@ Return JSON with this shape:
       "component": "component",
       "mechanism": "mechanism",
       "at": "RFC3339 timestamp or null",
-      "evidence_ids": []
+      "evidence_ids": [],
+      "evidence_quote": "short exact quote or value that appears in cited evidence"
     }
   ],
   "timeline": [
@@ -48,7 +53,8 @@ Return JSON with this shape:
       "description": "what happened",
       "service": "optional service",
       "asset": "optional asset",
-      "evidence_ids": []
+      "evidence_ids": [],
+      "evidence_quote": "short exact quote or value that appears in cited evidence"
     }
   ],
   "affected_assets": [
@@ -57,7 +63,8 @@ Return JSON with this shape:
       "service": "optional service",
       "impact": "observed impact",
       "first_seen": "RFC3339 timestamp or null",
-      "evidence_ids": []
+      "evidence_ids": [],
+      "evidence_quote": "short exact quote or value that appears in cited evidence"
     }
   ],
   "confidence": {
@@ -73,7 +80,8 @@ Return JSON with this shape:
       "component": "component",
       "reason_rejected": "factual reason",
       "contradicting_evidence_ids": [],
-      "score_at_rejection": 0.0
+      "score_at_rejection": 0.0,
+      "evidence_quote": "short exact quote or value that appears in cited evidence"
     }
   ],
   "missing_evidence": [
@@ -82,7 +90,8 @@ Return JSON with this shape:
       "importance": "high | medium | low",
       "would_change_verdict": true,
       "attempted_sources": ["tool names"],
-      "related_hypothesis_ids": []
+      "related_hypothesis_ids": [],
+      "how_to_get": "concrete source or query that would obtain this evidence"
     }
   ],
   "decision_summary": "short summary of the diagnosis decision"

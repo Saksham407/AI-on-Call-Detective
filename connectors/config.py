@@ -1,5 +1,10 @@
 from connectors.base import ArgumentError, Connector
-from safety.paths import read_text_readonly, safe_list_dir
+from safety.paths import (
+    PathAccessError,
+    read_text_readonly,
+    resolve_safe_path,
+    safe_list_dir,
+)
 
 try:
     import yaml
@@ -9,7 +14,10 @@ except ImportError:
 
 class ConfigConnector(Connector):
     name = "config"
-    description = "Read masked platform configuration files under platform/config."
+    description = (
+        "Read masked platform configuration files under platform/config, "
+        "including docker-compose.yml."
+    )
     primary_argument = "name"
     argument_schema = {
         "type": "object",
@@ -29,31 +37,56 @@ class ConfigConnector(Connector):
         elif path_arg is None:
             path_arg = name_arg
         allowed_root = (self.context.platform_root / "config").resolve()
-        try:
-            target = self._platform_path(path_arg, "config", allow_directory=True)
-        except FileNotFoundError:
-            files = safe_list_dir(
-                allowed_root,
-                allowed_root=allowed_root,
-                workspace_root=self.context.workspace_root,
-                limit=100,
-            ) if allowed_root.is_dir() else []
-            return {
-                "available": False,
-                "path": path_arg,
-                "files": [item.name for item in files],
-            }
+        platform_root = self.context.platform_root.resolve()
+        normalized = str(path_arg).replace("\\", "/")
+        if normalized.startswith("./"):
+            normalized = normalized[2:]
+        if normalized in {"docker-compose.yml", "docker-compose.yaml"}:
+            try:
+                target = resolve_safe_path(
+                    path_arg,
+                    allowed_root=platform_root,
+                    base_dirs=[platform_root, self.context.workspace_root],
+                    workspace_root=self.context.workspace_root,
+                    allow_directory=False,
+                )
+            except FileNotFoundError:
+                return {
+                    "available": False,
+                    "path": path_arg,
+                    "files": [],
+                }
+            relative = target.relative_to(platform_root).as_posix()
+            if relative not in {"docker-compose.yml", "docker-compose.yaml"}:
+                raise PathAccessError("path is not allowed")
+            list_root = platform_root
+        else:
+            try:
+                target = self._platform_path(path_arg, "config", allow_directory=True)
+            except FileNotFoundError:
+                files = safe_list_dir(
+                    allowed_root,
+                    allowed_root=allowed_root,
+                    workspace_root=self.context.workspace_root,
+                    limit=100,
+                ) if allowed_root.is_dir() else []
+                return {
+                    "available": False,
+                    "path": path_arg,
+                    "files": [item.name for item in files],
+                }
+            list_root = allowed_root
         if target.is_dir():
             files = safe_list_dir(
                 target,
-                allowed_root=allowed_root,
+                allowed_root=list_root,
                 workspace_root=self.context.workspace_root,
                 limit=100,
             )
             return {
                 "available": True,
                 "directory": True,
-                "path": target.relative_to(self.context.platform_root.resolve()).as_posix(),
+                "path": target.relative_to(platform_root).as_posix(),
                 "files": [item.name for item in files],
             }
         text, truncated = read_text_readonly(target, max_bytes=262144)
