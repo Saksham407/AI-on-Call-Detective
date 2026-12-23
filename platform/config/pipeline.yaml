@@ -36,7 +36,8 @@ synthetic:
   normal:
     exception_probability: 0.05
     delay_probability: 0.08
-  holiday_volume_factors: {}
+  holiday_volume_factors:
+    "2026-12-18": 0.10
 
 carrier_api:
   host: 0.0.0.0
