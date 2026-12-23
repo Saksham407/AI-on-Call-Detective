@@ -184,10 +184,47 @@ def _root_compose_mode():
 def _up_services():
     configured = [item for item in os.environ.get("FAULT_UP_SERVICES", "").split() if item]
     if configured:
-        return configured
-    if _root_compose_mode():
-        return ["postgres", "carrier-api", "pipeline", "agent-api", "ui"]
-    return []
+        services = list(configured)
+    elif _root_compose_mode():
+        services = ["postgres", "carrier-api", "pipeline", "agent-api", "ui"]
+    else:
+        services = []
+    if _root_compose_mode() and "runtime-init" not in services:
+        services.append("runtime-init")
+    return services
+
+
+def wait_runtime_init(timeout=120):
+    if not _root_compose_mode():
+        return
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        ids = docker("ps", "-a", "-q", "runtime-init", check=False).stdout.strip().splitlines()
+        if not ids:
+            return
+        inspect = run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{.State.Status}}|{{.State.ExitCode}}",
+                ids[0],
+            ],
+            check=False,
+        ).stdout.strip()
+        status, _, exit_code = inspect.partition("|")
+        if status == "exited":
+            if exit_code not in ("", "0"):
+                logs = run(["docker", "logs", "--tail", "60", ids[0]], check=False).stdout
+                raise RuntimeError(
+                    f"runtime-init failed with exit code {exit_code}\n{logs.strip()}"
+                )
+            return
+        if status in ("running", "created", "restarting"):
+            time.sleep(0.5)
+            continue
+        return
+    raise RuntimeError("runtime-init did not finish in time")
 
 
 def patch_file(relative_path, old, new):
@@ -236,6 +273,9 @@ def _remove_readonly(func, path, _exc):
 
 
 def remove_runtime_repo():
+    lock = RUNTIME_REPO.parent / ".init_platform_repo.lock"
+    if lock.exists():
+        lock.unlink()
     if RUNTIME_REPO.exists():
         shutil.rmtree(RUNTIME_REPO, onexc=_remove_readonly)
 
@@ -393,6 +433,7 @@ def reset():
     checkpoint_runtime_repo()
     up_services = _up_services()
     docker("up", "-d", "--build", "--wait", *up_services, timeout=600)
+    wait_runtime_init()
     state = wait_pipeline_settled(timeout=60)
     print(f"baseline ready: pipeline={state}")
 

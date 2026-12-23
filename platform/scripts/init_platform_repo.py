@@ -1,10 +1,14 @@
+import os
 import shutil
+import socket
 import subprocess
+import time
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = SOURCE.parent
 TARGET = PROJECT_ROOT / "runtime" / "platform-repo"
+LOCK = PROJECT_ROOT / "runtime" / ".init_platform_repo.lock"
 
 IGNORED_NAMES = {".git", ".env", "__pycache__", ".pytest_cache"}
 TIPS_RELATIVE = Path("docs") / "operations_tips.md"
@@ -116,7 +120,36 @@ def commit_if_staged(message):
     return False
 
 
-def main():
+def acquire_lock(timeout=120, stale_after=30):
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + timeout
+    while True:
+        try:
+            handle = os.open(str(LOCK), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(handle, f"{os.getpid()} {socket.gethostname()}".encode("utf-8"))
+            os.close(handle)
+            return
+        except FileExistsError:
+            try:
+                age = time.time() - LOCK.stat().st_mtime
+                if age > stale_after:
+                    LOCK.unlink()
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError(f"timed out waiting for lock {LOCK}")
+            time.sleep(0.1)
+
+
+def release_lock():
+    try:
+        LOCK.unlink()
+    except OSError:
+        pass
+
+
+def sync_and_commit():
     fresh = ensure_repo()
     sync_files(skip_tips=fresh)
     committed = []
@@ -145,6 +178,14 @@ def main():
     print(log)
     if not committed:
         print("runtime platform repository already up to date")
+
+
+def main():
+    acquire_lock()
+    try:
+        sync_and_commit()
+    finally:
+        release_lock()
 
 
 if __name__ == "__main__":
