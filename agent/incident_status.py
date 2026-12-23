@@ -323,16 +323,17 @@ def detect_failed_runs(
         if not _is_job_failure_signal(record):
             continue
         evidence_id = record.get("evidence_id")
-        evidence = evidence_store.get(evidence_id)
-        if evidence is not None:
-            add(
-                _detail_for_record(
-                    evidence,
-                    str(evidence.get("source") or "metrics"),
-                    record,
-                    "job_failure_signal",
-                )
+        evidence = evidence_store.get(evidence_id) if evidence_id else None
+        if evidence is None:
+            evidence = {"id": evidence_id, "source": "signal"}
+        add(
+            _detail_for_record(
+                evidence,
+                str(evidence.get("source") or "signal"),
+                record,
+                "job_failure_signal",
             )
+        )
     if not details and incident is not None:
         metadata = getattr(incident, "metadata", {}) or {}
         if isinstance(metadata, dict):

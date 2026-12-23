@@ -521,6 +521,15 @@ def _verdict_class(value):
     return "inconclusive"
 
 
+def _incident_status_class(value):
+    text = str(value or "").strip().lower()
+    if text == "real_incident":
+        return "confirmed_incident"
+    if text == "false_alarm":
+        return "false_alarm_no_incident"
+    return "inconclusive"
+
+
 def _expected_class(ground_truth):
     return str(ground_truth.get("expected_verdict") or "").strip()
 
@@ -718,14 +727,25 @@ def _grouped_signal_names(diagnosis, trace_events):
     return names, groups_count
 
 
-def _score_common(expected, actual_verdict, actual_domain, actual_root_text):
+def _score_common(
+    expected,
+    actual_verdict,
+    actual_domain,
+    actual_root_text,
+    actual_incident_status=None,
+    use_incident_status=False,
+):
     expected_class = _expected_class(expected)
-    actual_class = _verdict_class(actual_verdict)
-    detection_correct = expected_class == actual_class
+    actual_verdict_class = _verdict_class(actual_verdict)
+    if use_incident_status:
+        actual_detection_class = _incident_status_class(actual_incident_status)
+    else:
+        actual_detection_class = actual_verdict_class
+    detection_correct = expected_class == actual_detection_class
     expected_domain = _normalize_domain(expected.get("failure_domain"))
     actual_domain_norm = _normalize_domain(actual_domain)
     if expected_domain is None:
-        failure_domain_match = actual_class == "false_alarm_no_incident"
+        failure_domain_match = actual_verdict_class == "false_alarm_no_incident"
     else:
         failure_domain_match = actual_domain_norm == expected_domain
     root_score, root_match = _root_cause_match(
@@ -733,7 +753,9 @@ def _score_common(expected, actual_verdict, actual_domain, actual_root_text):
     )
     return {
         "expected_verdict_class": expected_class,
-        "actual_verdict_class": actual_class,
+        "actual_verdict_class": actual_verdict_class,
+        "actual_incident_status": actual_incident_status,
+        "actual_detection_class": actual_detection_class,
         "detection_correct": detection_correct,
         "expected_failure_domain": expected_domain,
         "actual_failure_domain": actual_domain_norm,
@@ -769,7 +791,12 @@ def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None
     root = diagnosis.get("root_cause") if isinstance(diagnosis.get("root_cause"), dict) else {}
     root_text = _root_cause_text(root)
     common = _score_common(
-        expected, diagnosis.get("verdict"), diagnosis.get("failure_domain"), root_text
+        expected,
+        diagnosis.get("verdict"),
+        diagnosis.get("failure_domain"),
+        root_text,
+        actual_incident_status=diagnosis.get("incident_status"),
+        use_incident_status=True,
     )
     evidence_map = {
         str(item.get("id")): item
@@ -1226,10 +1253,12 @@ def _build_markdown(report):
         f"- Model: {report.get('model')}",
         f"- Prompt version: {report.get('prompt_version')}",
         f"- Scenarios: {len(report['scenario_order'])}",
-        "",
-        "## Results",
-        "",
     ]
+    if report.get("rescore_notes"):
+        lines.extend(["", "## Rescore notes", ""])
+        for note in report["rescore_notes"]:
+            lines.append(f"- {note}")
+    lines.extend(["", "## Results", ""])
     lines.extend(_build_table(report))
     lines.extend(["", "## Harness and failure notes", ""])
     any_notes = False
@@ -1283,8 +1312,12 @@ def _build_markdown(report):
             if not runs:
                 continue
             sample = runs[0]
+            status_text = ""
+            if method == "agent":
+                status_text = f"incident_status=`{sample.get('actual_incident_status')}`, "
             lines.append(
                 f"- {method}: verdict=`{sample.get('actual_verdict')}`, "
+                f"{status_text}"
                 f"domain=`{sample.get('actual_failure_domain')}`, "
                 f"root_cause=`{_safe_text(sample.get('root_cause_text'), 400)}`"
             )
@@ -1293,7 +1326,7 @@ def _build_markdown(report):
         [
             "## Scoring notes",
             "",
-            "- Detection accuracy: confirmed/probable count as confirmed incident; no_incident/false_alarm count as false alarm; inconclusive is a miss.",
+            "- Detection accuracy: agent uses `incident_status` (`real_incident` counts as confirmed incident, `false_alarm` as false alarm, `unsure` is a miss); baseline uses verdict (confirmed/probable count as confirmed incident; no_incident/false_alarm count as false alarm; inconclusive is a miss).",
             "- Root cause match: significant-token coverage of the ground-truth root cause at threshold 0.45; score is also reported.",
             "- Failure domain: ground-truth aliases normalized through the `FailureDomain` enum; `none` is satisfied by a false-alarm/no-incident verdict.",
             "- Citation validity: fraction of cited evidence ids that resolve in embedded evidence (baseline: fraction of citations whose quote appears in the masked dump).",
