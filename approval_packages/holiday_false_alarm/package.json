@@ -1,0 +1,424 @@
+{
+  "package_version": "1.0",
+  "incident_type": "holiday_false_alarm",
+  "incident_type_name": "Holiday false alarm: delivery.shipment_volume drop",
+  "level_status": "Level 1: diagnosis only, pending human review",
+  "remediation_implemented": false,
+  "remediation_status": "not implemented",
+  "remediation_note": "Remediation is not implemented. This package is diagnosis-only and requires human review before any action.",
+  "selection": {
+    "rule": "latest saved real diagnosis.json for this incident type in traces/",
+    "selected_run": "traces/live-20261223T080212Z",
+    "generated_at": "2026-12-23T08:04:24.228621Z"
+  },
+  "trace_path": "traces/live-20261223T080212Z/trace.jsonl",
+  "diagnosis_path": "traces/live-20261223T080212Z/diagnosis.json",
+  "incident_path": "traces/live-20261223T080212Z/incident.json",
+  "model_responses_path": "traces/live-20261223T080212Z/model_responses.jsonl",
+  "incident": {
+    "incident_id": "mon-2026-12-18-orbit_freight-express-shipment_volume",
+    "symptom": "delivery.shipment_volume for ORBIT_FREIGHT/express on 2026-12-18 (Friday) was 1.0, compared with same-weekday baseline median 9.0 (delta -8.0, z -4.44).",
+    "services": [
+      "logistics-pipeline"
+    ],
+    "assets": [
+      "marts.daily_delivery_summary"
+    ],
+    "severity": "medium",
+    "window": {
+      "start": "2026-12-18T00:00:00Z",
+      "end": "2026-12-23T08:10:00Z"
+    }
+  },
+  "verdict": "false_alarm",
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, logs, run_history, sql_select (evidence: ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:run_history:ef2d30ad5626dcf2, ev:sql_select:5a6772f228dbc270, ev:sql_select:a4f39544bc0efac8).",
+      "No incident: no causal timing assertion is required.",
+      "Direct confirming query evidence is present (ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:run_history:ef2d30ad5626dcf2, ev:sql_select:5a6772f228dbc270, ev:logs:3616429402f1ec37).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:logs:3616429402f1ec37, ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:git_diff:7b52b348860df727, ev:run_history:ef2d30ad5626dcf2).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "False alarm guard passed: layer counts reconcile, latest runs and quality checks are healthy, and cited evidence explains the expected volume change."
+    ],
+    "score": 1.0
+  },
+  "root_cause": {
+    "component": "ORBIT_FREIGHT/express (delivery.shipment_volume)",
+    "evidence_ids": [
+      "ev:config:eddf9279ea22ee2c",
+      "ev:sql_select:1828cf53eebe0e88",
+      "ev:run_history:ef2d30ad5626dcf2",
+      "ev:sql_select:5a6772f228dbc270"
+    ],
+    "evidence_quote": "Lower shipment volume is expected for this date.",
+    "mechanism": "Declared Regional carrier holiday reduces genuine pickup and sorting activity, producing a benign volume dip below the same-weekday baseline.",
+    "onset_at": "2026-12-18T00:00:00Z",
+    "summary": "The observed low shipment volume for ORBIT_FREIGHT/express is expected holiday behavior: config/calendar.yaml declares 2026-12-18 as a Regional carrier holiday with lower expected volume. Source, staging, and mart counts reconcile and pipeline runs and quality checks are healthy, so no data or pipeline failure occurred.",
+    "trigger": "Declared holiday in config/calendar.yaml for 2026-12-18"
+  },
+  "evidence_refs": [
+    {
+      "id": "ev:run_history:ef2d30ad5626dcf2",
+      "source": "run_history",
+      "timestamp": "2026-12-23T08:02:13.234Z",
+      "sha256": "ef2d30ad5626dcf2f414d75711ce123047fc29333d48356c200da6c589eddbe9"
+    },
+    {
+      "id": "ev:sql_select:20439675b781d02e",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T08:02:13.253Z",
+      "sha256": "20439675b781d02e193837898cdeef8861feac2cba7e3cf5c70c993deb6dece2"
+    },
+    {
+      "id": "ev:logs:3616429402f1ec37",
+      "source": "logs",
+      "timestamp": "2026-12-23T08:02:13.271Z",
+      "sha256": "3616429402f1ec379d4ebf4a31b45ae87cf593b7a7d05490f4ea4235a821f0fb"
+    },
+    {
+      "id": "ev:git_history:cff7348e8a7b012d",
+      "source": "git_history",
+      "timestamp": "2026-12-23T08:02:13.308Z",
+      "sha256": "cff7348e8a7b012d6c4d576b169287ffa7cc7bdf80135a5f3f209b693913293e"
+    },
+    {
+      "id": "ev:git_diff:7b52b348860df727",
+      "source": "git_diff",
+      "timestamp": "2026-12-23T08:02:13.382Z",
+      "sha256": "7b52b348860df727916b3a39f80c265b0d3329d2a81b5335a3523c2bd068baf5"
+    },
+    {
+      "id": "ev:config:aefa6e847c1313d5",
+      "source": "config",
+      "timestamp": "2026-12-23T08:02:13.395Z",
+      "sha256": "aefa6e847c1313d5e59dab3a83ccf14a6d05a46de395ca10156051a7a7fcb76e"
+    },
+    {
+      "id": "ev:schema:2c09617a2486ba9d",
+      "source": "schema",
+      "timestamp": "2026-12-23T08:02:13.509Z",
+      "sha256": "2c09617a2486ba9dd9f829a37310d73d441eae8b821f23dcb4989df400159373"
+    },
+    {
+      "id": "ev:sql_select:ffeed9bd710b3be1",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T08:02:13.531Z",
+      "sha256": "ffeed9bd710b3be1465a9d5d78ba0d2a5762dfc965c61d2668f335bab7743cf1"
+    },
+    {
+      "id": "ev:metrics:392d15501a2d1dc5",
+      "source": "metrics",
+      "timestamp": "2026-12-23T08:02:13.570Z",
+      "sha256": "392d15501a2d1dc5553215d17ab916c27862da8ef1707a2e9a1c9cf38984c6ed"
+    },
+    {
+      "id": "ev:sql_select:1828cf53eebe0e88",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T08:02:13.654Z",
+      "sha256": "1828cf53eebe0e88db553a31d41091c1e3dd04f0949850d579eb5e66526d9696"
+    },
+    {
+      "id": "ev:sql_select:5a6772f228dbc270",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T08:02:13.687Z",
+      "sha256": "5a6772f228dbc2708d58bdb4a436bcdc37718f5d3da46eb55587f5d850a2218c"
+    },
+    {
+      "id": "ev:config:afd9c263e3e06fac",
+      "source": "config",
+      "timestamp": "2026-12-23T08:02:13.693Z",
+      "sha256": "afd9c263e3e06facccceee502fe907d6131d8cbe4695d0b13bc1b365e9ff7eb5"
+    },
+    {
+      "id": "ev:config:eddf9279ea22ee2c",
+      "source": "config",
+      "timestamp": "2026-12-23T08:02:13.698Z",
+      "sha256": "eddf9279ea22ee2cc722a00cbe3b5d79a5f3b629c06ef73ade0261a244712a5c"
+    },
+    {
+      "id": "ev:lineage:e70cad435863ef9e",
+      "source": "lineage",
+      "timestamp": "2026-12-23T08:02:57.741Z",
+      "sha256": "e70cad435863ef9eaa04c3bf0a7cbd1750a0e27fc4a2d5066bc8747014751812"
+    },
+    {
+      "id": "ev:sql_select:a4f39544bc0efac8",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T08:02:57.794Z",
+      "sha256": "a4f39544bc0efac8e564c21160a3fb5a1e97553809aaa69c4771b94ffec97fa7"
+    }
+  ],
+  "evidence_note": "Full masked evidence snapshots are in the linked diagnosis.json.",
+  "missing_evidence": [],
+  "rejected_hypotheses": [
+    {
+      "component": "raw.scan_events / raw.shipments ingestion for ORBIT_FREIGHT/express",
+      "contradicting_evidence_ids": [
+        "ev:logs:3616429402f1ec37",
+        "ev:config:eddf9279ea22ee2c",
+        "ev:sql_select:1828cf53eebe0e88"
+      ],
+      "evidence_quote": "\"row_count\": 0",
+      "failure_domain": "data_pipeline",
+      "hypothesis_id": "hyp-2-source-regression",
+      "reason_rejected": "No ingestion gap: error logs have 0 rows, the drop is consistent with a declared holiday, and counts reconcile across layers.",
+      "score_at_rejection": 0.12,
+      "statement": "An upstream ingestion or source-data anomaly reduced raw shipment records for ORBIT_FREIGHT/express on 2026-12-18, which propagated to staging and mart."
+    },
+    {
+      "component": "logistics-pipeline transformation logic / marts.daily_delivery_summary",
+      "contradicting_evidence_ids": [
+        "ev:sql_select:1828cf53eebe0e88",
+        "ev:git_diff:7b52b348860df727"
+      ],
+      "evidence_quote": "shipment_count",
+      "failure_domain": "application_code",
+      "hypothesis_id": "hyp-3-pipeline-filter",
+      "reason_rejected": "Raw, staging, and mart counts reconcile, and no relevant pipeline config change is shown in the diff.",
+      "score_at_rejection": 0.05,
+      "statement": "Transformation or business-rule filtering in logistics-pipeline incorrectly dropped ORBIT_FREIGHT/express records before the mart."
+    },
+    {
+      "component": "delivery.shipment_volume monitoring baseline for ORBIT_FREIGHT/express",
+      "contradicting_evidence_ids": [
+        "ev:config:eddf9279ea22ee2c",
+        "ev:run_history:ef2d30ad5626dcf2"
+      ],
+      "evidence_quote": "Lower shipment volume is expected for this date.",
+      "failure_domain": "infrastructure_config_change",
+      "hypothesis_id": "hyp-4-baseline-miscalibration",
+      "reason_rejected": "The baseline deviation is explained by the declared holiday, and no recent baseline setting change was traced.",
+      "score_at_rejection": 0.18,
+      "statement": "The monitoring baseline or threshold is miscalibrated for holiday/seasonal days, flagging a normal holiday dip as an anomaly."
+    }
+  ],
+  "diagnosis": {
+    "schema_version": "1.0",
+    "incident_id": "mon-2026-12-18-orbit_freight-express-shipment_volume",
+    "trace_id": "trc-20261223T080213Z-da4a1c48",
+    "generated_at": "2026-12-23T08:04:24.228621Z",
+    "verdict": "false_alarm",
+    "severity": "info",
+    "failure_domain": "data_pipeline",
+    "confidence": {
+      "level": "high",
+      "reasons": [
+        "5 independent source type(s) cited: config, git_diff, logs, run_history, sql_select (evidence: ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:run_history:ef2d30ad5626dcf2, ev:sql_select:5a6772f228dbc270, ev:sql_select:a4f39544bc0efac8).",
+        "No incident: no causal timing assertion is required.",
+        "Direct confirming query evidence is present (ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:run_history:ef2d30ad5626dcf2, ev:sql_select:5a6772f228dbc270, ev:logs:3616429402f1ec37).",
+        "Rivals refuted: 3/3 competing hypotheses rejected (ev:logs:3616429402f1ec37, ev:config:eddf9279ea22ee2c, ev:sql_select:1828cf53eebe0e88, ev:git_diff:7b52b348860df727, ev:run_history:ef2d30ad5626dcf2).",
+        "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+        "False alarm guard passed: layer counts reconcile, latest runs and quality checks are healthy, and cited evidence explains the expected volume change."
+      ],
+      "score": 1.0
+    },
+    "root_cause": {
+      "component": "ORBIT_FREIGHT/express (delivery.shipment_volume)",
+      "evidence_ids": [
+        "ev:config:eddf9279ea22ee2c",
+        "ev:sql_select:1828cf53eebe0e88",
+        "ev:run_history:ef2d30ad5626dcf2",
+        "ev:sql_select:5a6772f228dbc270"
+      ],
+      "evidence_quote": "Lower shipment volume is expected for this date.",
+      "mechanism": "Declared Regional carrier holiday reduces genuine pickup and sorting activity, producing a benign volume dip below the same-weekday baseline.",
+      "onset_at": "2026-12-18T00:00:00Z",
+      "summary": "The observed low shipment volume for ORBIT_FREIGHT/express is expected holiday behavior: config/calendar.yaml declares 2026-12-18 as a Regional carrier holiday with lower expected volume. Source, staging, and mart counts reconcile and pipeline runs and quality checks are healthy, so no data or pipeline failure occurred.",
+      "trigger": "Declared holiday in config/calendar.yaml for 2026-12-18"
+    },
+    "missing_evidence": [],
+    "rejected_hypotheses": [
+      {
+        "component": "raw.scan_events / raw.shipments ingestion for ORBIT_FREIGHT/express",
+        "contradicting_evidence_ids": [
+          "ev:logs:3616429402f1ec37",
+          "ev:config:eddf9279ea22ee2c",
+          "ev:sql_select:1828cf53eebe0e88"
+        ],
+        "evidence_quote": "\"row_count\": 0",
+        "failure_domain": "data_pipeline",
+        "hypothesis_id": "hyp-2-source-regression",
+        "reason_rejected": "No ingestion gap: error logs have 0 rows, the drop is consistent with a declared holiday, and counts reconcile across layers.",
+        "score_at_rejection": 0.12,
+        "statement": "An upstream ingestion or source-data anomaly reduced raw shipment records for ORBIT_FREIGHT/express on 2026-12-18, which propagated to staging and mart."
+      },
+      {
+        "component": "logistics-pipeline transformation logic / marts.daily_delivery_summary",
+        "contradicting_evidence_ids": [
+          "ev:sql_select:1828cf53eebe0e88",
+          "ev:git_diff:7b52b348860df727"
+        ],
+        "evidence_quote": "shipment_count",
+        "failure_domain": "application_code",
+        "hypothesis_id": "hyp-3-pipeline-filter",
+        "reason_rejected": "Raw, staging, and mart counts reconcile, and no relevant pipeline config change is shown in the diff.",
+        "score_at_rejection": 0.05,
+        "statement": "Transformation or business-rule filtering in logistics-pipeline incorrectly dropped ORBIT_FREIGHT/express records before the mart."
+      },
+      {
+        "component": "delivery.shipment_volume monitoring baseline for ORBIT_FREIGHT/express",
+        "contradicting_evidence_ids": [
+          "ev:config:eddf9279ea22ee2c",
+          "ev:run_history:ef2d30ad5626dcf2"
+        ],
+        "evidence_quote": "Lower shipment volume is expected for this date.",
+        "failure_domain": "infrastructure_config_change",
+        "hypothesis_id": "hyp-4-baseline-miscalibration",
+        "reason_rejected": "The baseline deviation is explained by the declared holiday, and no recent baseline setting change was traced.",
+        "score_at_rejection": 0.18,
+        "statement": "The monitoring baseline or threshold is miscalibrated for holiday/seasonal days, flagging a normal holiday dip as an anomaly."
+      }
+    ],
+    "timeline": [
+      {
+        "asset": "config/calendar.yaml",
+        "description": "Declared Regional carrier holiday in config/calendar.yaml expects lower shipment volume.",
+        "evidence_ids": [
+          "ev:config:eddf9279ea22ee2c"
+        ],
+        "evidence_quote": "Lower shipment volume is expected for this date.",
+        "phase": "onset",
+        "service": null,
+        "timestamp": "2026-12-18T00:00:00Z"
+      },
+      {
+        "asset": null,
+        "description": "Pipeline runs for the monitor window are recorded as succeeded.",
+        "evidence_ids": [
+          "ev:run_history:ef2d30ad5626dcf2"
+        ],
+        "evidence_quote": "\"status\": \"succeeded\"",
+        "phase": "detection",
+        "service": "logistics-pipeline",
+        "timestamp": "2026-12-23T08:02:13.234000Z"
+      },
+      {
+        "asset": "marts.daily_delivery_summary",
+        "description": "Reconciled shipment counts across source, staging, and mart confirm no data loss.",
+        "evidence_ids": [
+          "ev:sql_select:1828cf53eebe0e88"
+        ],
+        "evidence_quote": "shipment_count",
+        "phase": "detection",
+        "service": null,
+        "timestamp": "2026-12-23T08:02:13.654000Z"
+      },
+      {
+        "asset": null,
+        "description": "Quality checks show healthy results.",
+        "evidence_ids": [
+          "ev:sql_select:5a6772f228dbc270"
+        ],
+        "evidence_quote": "\"row_count\": 16",
+        "phase": "detection",
+        "service": "logistics-pipeline",
+        "timestamp": "2026-12-23T08:02:13.687000Z"
+      }
+    ],
+    "window": {
+      "end": "2026-12-23T08:10:00Z",
+      "start": "2026-12-18T00:00:00Z"
+    },
+    "impact": {
+      "affected_asset_count": 3,
+      "business_impact": "low",
+      "business_impact_level": "low",
+      "data_loss_risk": "none",
+      "downstream_impact": [
+        "ops.data_quality_metrics",
+        "ops.monitor_signals",
+        "marts.daily_delivery_summary"
+      ],
+      "downstream_spread": 3,
+      "first_affected_component": "marts.daily_delivery_summary",
+      "ongoing": false,
+      "severity": "info",
+      "severity_policy_version": "1.0",
+      "severity_reasons": [
+        "Severity policy version 1.0.",
+        "Business impact level: low (+1 points).",
+        "No SLA breach reported.",
+        "Downstream spread: 3 component(s).",
+        "Affected assets: 3 (+2 points, cap 2).",
+        "Data loss risk: none (+0 points).",
+        "Ongoing: False (+0 points).",
+        "Computed severity SEV3 (medium) from score 3.",
+        "Confirmed false alarm: severity set to lowest tier SEV4."
+      ],
+      "severity_score": 0.0,
+      "severity_tier": "SEV4",
+      "sla_breach": false,
+      "upstream_impact": [
+        "carrier-api:/v1/shipments",
+        "raw.shipments",
+        "staging.stg_shipments",
+        "staging.stg_scan_events",
+        "raw.scan_events",
+        "carrier-api:/v1/scans"
+      ]
+    },
+    "affected_assets": [
+      {
+        "asset": "marts.daily_delivery_summary",
+        "evidence_ids": [
+          "ev:config:eddf9279ea22ee2c",
+          "ev:sql_select:1828cf53eebe0e88"
+        ],
+        "evidence_quote": "Lower shipment volume is expected for this date.",
+        "first_seen": "2026-12-18T00:00:00Z",
+        "impact": "No adverse impact; volume dip is expected holiday behavior and counts reconcile across layers.",
+        "service": "logistics-pipeline"
+      }
+    ],
+    "causal_chain": [
+      {
+        "at": "2026-12-18T00:00:00Z",
+        "claim": "config/calendar.yaml declares 2026-12-18 as a Regional carrier holiday with lower expected shipment volume.",
+        "component": "config/calendar.yaml",
+        "evidence_ids": [
+          "ev:config:eddf9279ea22ee2c"
+        ],
+        "evidence_quote": "Lower shipment volume is expected for this date.",
+        "mechanism": "Declared holiday",
+        "step": 1
+      },
+      {
+        "at": "2026-12-18T00:00:00Z",
+        "claim": "The holiday reduces genuine shipment volume for ORBIT_FREIGHT/express, yielding the observed low count.",
+        "component": "ORBIT_FREIGHT/express",
+        "evidence_ids": [
+          "ev:config:eddf9279ea22ee2c",
+          "ev:sql_select:a4f39544bc0efac8"
+        ],
+        "evidence_quote": "Lower shipment volume is expected for this date.",
+        "mechanism": "Holiday-reduced pickup and sorting",
+        "step": 2
+      },
+      {
+        "at": null,
+        "claim": "Source, staging, and mart shipment counts reconcile, indicating no pipeline drop or data loss.",
+        "component": "marts.daily_delivery_summary",
+        "evidence_ids": [
+          "ev:sql_select:1828cf53eebe0e88"
+        ],
+        "evidence_quote": "shipment_count",
+        "mechanism": "Cross-layer reconciliation",
+        "step": 3
+      },
+      {
+        "at": null,
+        "claim": "Pipeline runs succeeded and quality checks are healthy, confirming no operational failure.",
+        "component": "logistics-pipeline",
+        "evidence_ids": [
+          "ev:run_history:ef2d30ad5626dcf2",
+          "ev:sql_select:5a6772f228dbc270"
+        ],
+        "evidence_quote": "\"status\": \"succeeded\"",
+        "mechanism": "Health checks",
+        "step": 4
+      }
+    ],
+    "severity_tier": "SEV4"
+  }
+}

@@ -1,0 +1,409 @@
+{
+  "package_version": "1.0",
+  "incident_type": "revoked_db_permission",
+  "incident_type_name": "Revoked database permission: ingestion permission denied on raw.shipments",
+  "level_status": "Level 1: diagnosis only, pending human review",
+  "remediation_implemented": false,
+  "remediation_status": "not implemented",
+  "remediation_note": "Remediation is not implemented. This package is diagnosis-only and requires human review before any action.",
+  "selection": {
+    "rule": "latest saved real diagnosis.json for this incident type in traces/",
+    "selected_run": "traces/live-run-20261223T031303Z",
+    "generated_at": "2026-12-23T03:16:47.886831Z"
+  },
+  "trace_path": "traces/live-run-20261223T031303Z/trace.jsonl",
+  "diagnosis_path": "traces/live-run-20261223T031303Z/diagnosis.json",
+  "incident_path": "traces/live-run-20261223T031303Z/incident.json",
+  "model_responses_path": "traces/live-run-20261223T031303Z/model_responses.jsonl",
+  "incident": {
+    "incident_id": "mon-ing_20261223t031302z_d9efee7c-job_failure",
+    "symptom": "pipeline.job_failure severity=critical value=1.0 message=ingestion job ing-20261223T031302Z-d9efee7c finished with status failed.",
+    "services": [
+      "logistics-pipeline"
+    ],
+    "assets": [
+      "ops.pipeline_runs"
+    ],
+    "severity": null,
+    "window": {
+      "end": "2026-12-23T03:18:03Z",
+      "start": "2026-12-23T03:03:03Z"
+    }
+  },
+  "verdict": "probable",
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "Error log, run row, and permissions inspection all point to denied privileges on raw.shipments (ev:logs:fcf07c9904e0d12b, ev:sql_select:255efaec60763e0a, ev:permissions:a02e789960eaf3ef).",
+      "The database role actually used by run ing-20261223T031302Z-d9efee7c was not established, so the link between the run and the inspected role agent_ro is inferred (evidence gap; hyp-2 remains active).",
+      "No commit touching pipeline code or configuration exists in the retrieved history: the only diff touches docs/operations_tips.md, and grant-rule history for raw.shipments could not be checked (ev:git_diff:87ea5a94c10e568b, ev:git_history:b764c6b7904b4a71)."
+    ],
+    "score": 0.65
+  },
+  "root_cause": {
+    "component": "ingestion database role / raw.shipments",
+    "evidence_ids": [
+      "ev:sql_select:255efaec60763e0a",
+      "ev:logs:fcf07c9904e0d12b",
+      "ev:logs:b4a30be13373e2a6",
+      "ev:permissions:a02e789960eaf3ef"
+    ],
+    "mechanism": "Ingestion connection lacks privileges on raw.shipments, so the write/read fails with InsufficientPrivilege before staging/marts refresh, and no data quality metrics are recorded for the run",
+    "onset_at": "2026-12-23T03:13:03.190429Z",
+    "summary": "The ingestion run ing-20261223T031302Z-d9efee7c failed with error_message \"permission denied for table shipments\", recorded in ops.pipeline_runs and echoed as an ingestion_failed ERROR with error_type InsufficientPrivilege. Permissions inspection of raw.shipments shows role agent_ro missing the listed privileges (INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER) on that table, matching the denied access. The exact database role bound to this run could not be confirmed, so the mechanism is supported but not fully proven.",
+    "trigger": "Privilege revocation or role membership change on raw.shipments"
+  },
+  "evidence_refs": [
+    {
+      "id": "ev:run_history:642d1d5f53db9c4b",
+      "source": "run_history",
+      "timestamp": "2026-12-23T03:13:58.035Z",
+      "sha256": "642d1d5f53db9c4b0f1f43c0648474c9c9e517d3e27c9d10591a406b90f577f9"
+    },
+    {
+      "id": "ev:sql_select:20439675b781d02e",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T03:13:58.055Z",
+      "sha256": "20439675b781d02e193837898cdeef8861feac2cba7e3cf5c70c993deb6dece2"
+    },
+    {
+      "id": "ev:logs:fcf07c9904e0d12b",
+      "source": "logs",
+      "timestamp": "2026-12-23T03:13:58.075Z",
+      "sha256": "fcf07c9904e0d12b70e93206a1cb9ca9f8812a4ef298e57e5e15f85f5a8ff514"
+    },
+    {
+      "id": "ev:git_history:b764c6b7904b4a71",
+      "source": "git_history",
+      "timestamp": "2026-12-23T03:13:58.118Z",
+      "sha256": "b764c6b7904b4a716145b2b45ba57fb104cb1ecdb5d8285f6a64f863559cbbec"
+    },
+    {
+      "id": "ev:git_diff:87ea5a94c10e568b",
+      "source": "git_diff",
+      "timestamp": "2026-12-23T03:13:58.191Z",
+      "sha256": "87ea5a94c10e568ba64413ef5b34d66b711e2ab6008ef4565659eefbfc67c9e2"
+    },
+    {
+      "id": "ev:config:ee3779fe1cfbd10d",
+      "source": "config",
+      "timestamp": "2026-12-23T03:13:58.203Z",
+      "sha256": "ee3779fe1cfbd10dad2c0939351b861bb993ebecac028bcfe655afad31da8e3f"
+    },
+    {
+      "id": "ev:schema:2c09617a2486ba9d",
+      "source": "schema",
+      "timestamp": "2026-12-23T03:13:58.317Z",
+      "sha256": "2c09617a2486ba9dd9f829a37310d73d441eae8b821f23dcb4989df400159373"
+    },
+    {
+      "id": "ev:sql_select:1986199cc3b77601",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T03:13:58.336Z",
+      "sha256": "1986199cc3b776015c1d5d7677898f1290b32643aa5707456ef68a57a35c0344"
+    },
+    {
+      "id": "ev:lineage:e70cad435863ef9e",
+      "source": "lineage",
+      "timestamp": "2026-12-23T03:14:18.012Z",
+      "sha256": "e70cad435863ef9eaa04c3bf0a7cbd1750a0e27fc4a2d5066bc8747014751812"
+    },
+    {
+      "id": "ev:permissions:a02e789960eaf3ef",
+      "source": "permissions",
+      "timestamp": "2026-12-23T03:14:18.041Z",
+      "sha256": "a02e789960eaf3efb253fe126050c31c1e774c3b46e93e7e51559abf008b88c0"
+    },
+    {
+      "id": "ev:sql_select:255efaec60763e0a",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T03:15:03.241Z",
+      "sha256": "255efaec60763e0a96653e7d8803056a228045204116de8e10b8608d4a2a8978"
+    },
+    {
+      "id": "ev:sql_select:d5615984067462ca",
+      "source": "sql_select",
+      "timestamp": "2026-12-23T03:15:50.867Z",
+      "sha256": "d5615984067462ca281a9ac6464a4c6d39aa856e4a5797560cac357eb36619d6"
+    },
+    {
+      "id": "ev:logs:b4a30be13373e2a6",
+      "source": "logs",
+      "timestamp": "2026-12-23T03:16:12.796Z",
+      "sha256": "b4a30be13373e2a6c7ec297973a5aab4fea0f1b24ea9d931e60cd4ae524f4abf"
+    }
+  ],
+  "evidence_note": "Full masked evidence snapshots are in the linked diagnosis.json.",
+  "missing_evidence": [
+    {
+      "attempted_sources": [
+        "sql_select",
+        "config",
+        "permissions",
+        "run_history"
+      ],
+      "description": "Identity of the database role/DSN actually used by run ing-20261223T031302Z-d9efee7c, to bind the failed run to the inspected role agent_ro.",
+      "importance": "high",
+      "related_hypothesis_ids": [
+        "hyp-1",
+        "hyp-2"
+      ],
+      "would_change_verdict": true
+    },
+    {
+      "attempted_sources": [
+        "git_history",
+        "git_diff",
+        "permissions",
+        "config"
+      ],
+      "description": "Grant history for role agent_ro on raw.shipments (when privileges were revoked) and whether any pipeline configuration value changed; git history shows only 5 commits and the HEAD diff touches docs/operations_tips.md only.",
+      "importance": "high",
+      "related_hypothesis_ids": [
+        "hyp-1",
+        "hyp-2"
+      ],
+      "would_change_verdict": true
+    },
+    {
+      "attempted_sources": [
+        "sql_select"
+      ],
+      "description": "Baseline config_version and prior successful ingestion run for logistics-pipeline to compare against config_version 1.0.0; the pipeline_runs query for logistics-pipeline returned 0 rows.",
+      "importance": "medium",
+      "related_hypothesis_ids": [
+        "hyp-2"
+      ],
+      "would_change_verdict": false
+    },
+    {
+      "attempted_sources": [
+        "sql_select",
+        "git_history"
+      ],
+      "description": "Definition and recent changes of the data-quality rule/threshold: ops.data_quality_metrics returned 0 rows for this run, so no failing check or threshold is recorded.",
+      "importance": "low",
+      "related_hypothesis_ids": [],
+      "would_change_verdict": false
+    }
+  ],
+  "rejected_hypotheses": [
+    {
+      "component": "warehouse raw.shipments table",
+      "contradicting_evidence_ids": [
+        "ev:permissions:a02e789960eaf3ef"
+      ],
+      "failure_domain": "infrastructure",
+      "hypothesis_id": "hyp-3",
+      "reason_rejected": "Permissions inspection reports explicit missing-privilege entries for role agent_ro on raw.shipments rather than a missing or recreated object; no DDL or ownership evidence supports recreation.",
+      "score_at_rejection": 0.05,
+      "statement": "The warehouse object raw.shipments was recreated or its ownership changed, dropping inherited grants for the ingestion role."
+    },
+    {
+      "component": "monitoring / ops.pipeline_runs",
+      "contradicting_evidence_ids": [
+        "ev:logs:fcf07c9904e0d12b",
+        "ev:permissions:a02e789960eaf3ef",
+        "ev:sql_select:255efaec60763e0a"
+      ],
+      "failure_domain": "unknown",
+      "hypothesis_id": "hyp-4",
+      "reason_rejected": "The run row shows status failed with error_message \"permission denied for table shipments\", the log for the same run is an InsufficientPrivilege ingestion_failed ERROR, and permissions inspection confirms missing privileges; the failure is genuine.",
+      "score_at_rejection": 0.03,
+      "statement": "No real incident occurred: the monitor signal is a false or stale job-failure record and the ingestion failure did not affect data delivery."
+    }
+  ],
+  "diagnosis": {
+    "schema_version": "1.0",
+    "incident_id": "mon-ing_20261223t031302z_d9efee7c-job_failure",
+    "trace_id": "trc-20261223T031357Z-df2c4798",
+    "generated_at": "2026-12-23T03:16:47.886831Z",
+    "verdict": "probable",
+    "severity": "critical",
+    "failure_domain": "security",
+    "confidence": {
+      "level": "medium",
+      "reasons": [
+        "Error log, run row, and permissions inspection all point to denied privileges on raw.shipments (ev:logs:fcf07c9904e0d12b, ev:sql_select:255efaec60763e0a, ev:permissions:a02e789960eaf3ef).",
+        "The database role actually used by run ing-20261223T031302Z-d9efee7c was not established, so the link between the run and the inspected role agent_ro is inferred (evidence gap; hyp-2 remains active).",
+        "No commit touching pipeline code or configuration exists in the retrieved history: the only diff touches docs/operations_tips.md, and grant-rule history for raw.shipments could not be checked (ev:git_diff:87ea5a94c10e568b, ev:git_history:b764c6b7904b4a71)."
+      ],
+      "score": 0.65
+    },
+    "root_cause": {
+      "component": "ingestion database role / raw.shipments",
+      "evidence_ids": [
+        "ev:sql_select:255efaec60763e0a",
+        "ev:logs:fcf07c9904e0d12b",
+        "ev:logs:b4a30be13373e2a6",
+        "ev:permissions:a02e789960eaf3ef"
+      ],
+      "mechanism": "Ingestion connection lacks privileges on raw.shipments, so the write/read fails with InsufficientPrivilege before staging/marts refresh, and no data quality metrics are recorded for the run",
+      "onset_at": "2026-12-23T03:13:03.190429Z",
+      "summary": "The ingestion run ing-20261223T031302Z-d9efee7c failed with error_message \"permission denied for table shipments\", recorded in ops.pipeline_runs and echoed as an ingestion_failed ERROR with error_type InsufficientPrivilege. Permissions inspection of raw.shipments shows role agent_ro missing the listed privileges (INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER) on that table, matching the denied access. The exact database role bound to this run could not be confirmed, so the mechanism is supported but not fully proven.",
+      "trigger": "Privilege revocation or role membership change on raw.shipments"
+    },
+    "missing_evidence": [
+      {
+        "attempted_sources": [
+          "sql_select",
+          "config",
+          "permissions",
+          "run_history"
+        ],
+        "description": "Identity of the database role/DSN actually used by run ing-20261223T031302Z-d9efee7c, to bind the failed run to the inspected role agent_ro.",
+        "importance": "high",
+        "related_hypothesis_ids": [
+          "hyp-1",
+          "hyp-2"
+        ],
+        "would_change_verdict": true
+      },
+      {
+        "attempted_sources": [
+          "git_history",
+          "git_diff",
+          "permissions",
+          "config"
+        ],
+        "description": "Grant history for role agent_ro on raw.shipments (when privileges were revoked) and whether any pipeline configuration value changed; git history shows only 5 commits and the HEAD diff touches docs/operations_tips.md only.",
+        "importance": "high",
+        "related_hypothesis_ids": [
+          "hyp-1",
+          "hyp-2"
+        ],
+        "would_change_verdict": true
+      },
+      {
+        "attempted_sources": [
+          "sql_select"
+        ],
+        "description": "Baseline config_version and prior successful ingestion run for logistics-pipeline to compare against config_version 1.0.0; the pipeline_runs query for logistics-pipeline returned 0 rows.",
+        "importance": "medium",
+        "related_hypothesis_ids": [
+          "hyp-2"
+        ],
+        "would_change_verdict": false
+      },
+      {
+        "attempted_sources": [
+          "sql_select",
+          "git_history"
+        ],
+        "description": "Definition and recent changes of the data-quality rule/threshold: ops.data_quality_metrics returned 0 rows for this run, so no failing check or threshold is recorded.",
+        "importance": "low",
+        "related_hypothesis_ids": [],
+        "would_change_verdict": false
+      }
+    ],
+    "rejected_hypotheses": [
+      {
+        "component": "warehouse raw.shipments table",
+        "contradicting_evidence_ids": [
+          "ev:permissions:a02e789960eaf3ef"
+        ],
+        "failure_domain": "infrastructure",
+        "hypothesis_id": "hyp-3",
+        "reason_rejected": "Permissions inspection reports explicit missing-privilege entries for role agent_ro on raw.shipments rather than a missing or recreated object; no DDL or ownership evidence supports recreation.",
+        "score_at_rejection": 0.05,
+        "statement": "The warehouse object raw.shipments was recreated or its ownership changed, dropping inherited grants for the ingestion role."
+      },
+      {
+        "component": "monitoring / ops.pipeline_runs",
+        "contradicting_evidence_ids": [
+          "ev:logs:fcf07c9904e0d12b",
+          "ev:permissions:a02e789960eaf3ef",
+          "ev:sql_select:255efaec60763e0a"
+        ],
+        "failure_domain": "unknown",
+        "hypothesis_id": "hyp-4",
+        "reason_rejected": "The run row shows status failed with error_message \"permission denied for table shipments\", the log for the same run is an InsufficientPrivilege ingestion_failed ERROR, and permissions inspection confirms missing privileges; the failure is genuine.",
+        "score_at_rejection": 0.03,
+        "statement": "No real incident occurred: the monitor signal is a false or stale job-failure record and the ingestion failure did not affect data delivery."
+      }
+    ],
+    "timeline": [
+      {
+        "asset": "ops.pipeline_runs",
+        "description": "Ingestion run ing-20261223T031302Z-d9efee7c finished with status failed (config_version 1.0.0) and error_message \"permission denied for table shipments\"; duration_ms 894.09.",
+        "evidence_ids": [
+          "ev:sql_select:255efaec60763e0a",
+          "ev:run_history:642d1d5f53db9c4b"
+        ],
+        "phase": "detection",
+        "service": "logistics-pipeline",
+        "timestamp": "2026-12-23T03:13:03.190429Z"
+      },
+      {
+        "asset": "raw.shipments",
+        "description": "Permissions inspection of raw.shipments shows role agent_ro lacking INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER on the table.",
+        "evidence_ids": [
+          "ev:permissions:a02e789960eaf3ef"
+        ],
+        "phase": "detection",
+        "service": null,
+        "timestamp": "2026-12-23T03:14:18.041000Z"
+      }
+    ],
+    "window": {
+      "end": "2026-12-23T03:18:03Z",
+      "start": "2026-12-23T03:03:03Z"
+    },
+    "affected_assets": [
+      {
+        "asset": "raw.shipments",
+        "evidence_ids": [
+          "ev:permissions:a02e789960eaf3ef",
+          "ev:logs:fcf07c9904e0d12b"
+        ],
+        "first_seen": "2026-12-23T03:13:03.190429Z",
+        "impact": "Ingestion write/read denied with InsufficientPrivilege for the failed run",
+        "service": "logistics-pipeline"
+      },
+      {
+        "asset": "ops.pipeline_runs",
+        "evidence_ids": [
+          "ev:sql_select:255efaec60763e0a"
+        ],
+        "first_seen": "2026-12-23T03:13:03.190429Z",
+        "impact": "Failed run row recorded for run ing-20261223T031302Z-d9efee7c",
+        "service": "logistics-pipeline"
+      }
+    ],
+    "causal_chain": [
+      {
+        "at": "2026-12-23T03:13:03.190429Z",
+        "claim": "Ingestion run ing-20261223T031302Z-d9efee7c executed under config_version 1.0.0 and finished with status failed and error_message \"permission denied for table shipments\".",
+        "component": "logistics-pipeline ingestion",
+        "evidence_ids": [
+          "ev:sql_select:255efaec60763e0a",
+          "ev:run_history:642d1d5f53db9c4b"
+        ],
+        "mechanism": "Database access denied at ingestion",
+        "step": 1
+      },
+      {
+        "at": null,
+        "claim": "A single ERROR log for that run records event ingestion_failed with error_type InsufficientPrivilege and message \"ingestion failed: InsufficientPrivilege: permission denied for table shipments\".",
+        "component": "logistics-pipeline",
+        "evidence_ids": [
+          "ev:logs:fcf07c9904e0d12b",
+          "ev:logs:b4a30be13373e2a6"
+        ],
+        "mechanism": "InsufficientPrivilege raised on raw.shipments",
+        "step": 2
+      },
+      {
+        "at": null,
+        "claim": "Permissions inspection of raw.shipments reports role agent_ro missing privileges INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER on that table; no failing data quality check row was recorded for the run.",
+        "component": "raw.shipments",
+        "evidence_ids": [
+          "ev:permissions:a02e789960eaf3ef",
+          "ev:sql_select:20439675b781d02e"
+        ],
+        "mechanism": "Missing table grants for ingestion role",
+        "step": 3
+      }
+    ]
+  }
+}

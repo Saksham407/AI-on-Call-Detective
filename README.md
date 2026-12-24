@@ -188,6 +188,26 @@ later schema/field fixes (for example, it has no `incident_status` field).
   or external-telemetry validation. There is no remediation, feedback loop, or
   multi-incident correlation.
 
+## Submission artifacts
+
+- **Approval packages**: [approval_packages/](approval_packages/) - one folder per
+  distinct incident type, built unchanged from the latest saved real `diagnosis.json`
+  for that incident type. Every package is marked **Level 1: diagnosis only, pending
+  human review**, and **remediation is not implemented**:
+  - [bad_config_value](approval_packages/bad_config_value/package.md) - verdict
+    `confirmed`, confidence `high`; trace
+    [traces/live-20261223T060355Z/](traces/live-20261223T060355Z/)
+  - [revoked_db_permission](approval_packages/revoked_db_permission/package.md) -
+    verdict `probable`, confidence `medium`; trace
+    [traces/live-run-20261223T031303Z/](traces/live-run-20261223T031303Z/)
+  - [holiday_false_alarm](approval_packages/holiday_false_alarm/package.md) - verdict
+    `false_alarm`, confidence `high`; trace
+    [traces/live-20261223T080212Z/](traces/live-20261223T080212Z/)
+- **Reasoning traces**: [traces/](traces/) - saved runs, each with `diagnosis.json`,
+  `incident.json`, `trace.jsonl`, and `model_responses.jsonl`, all tracked by git.
+- **Design document**: [docs/DESIGN.md](docs/DESIGN.md)
+- **Usage declaration**: [docs/USAGE_DECLARATION.md](docs/USAGE_DECLARATION.md)
+
 ## More documentation
 
 - [docs/DESIGN.md](docs/DESIGN.md) - design, workflow, live incident, evidence/confidence,
