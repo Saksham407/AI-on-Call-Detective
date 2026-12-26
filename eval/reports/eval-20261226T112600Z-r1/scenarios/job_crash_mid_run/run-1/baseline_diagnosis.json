@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "simulated mid-run job crash: worker terminated before transforms",
+      "source": "ops.pipeline_logs ingestion_crashed run_id=ing-20261226T120523Z-7d8aba8b"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: simulated mid-run job crash: ingestion worker terminated before transforms",
+      "source": "ops.pipeline_logs ingestion_failed run_id=ing-20261226T120523Z-7d8aba8b"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "application_code",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion worker (transforms stage)",
+    "mechanism": "WorkerCrashed/RuntimeError terminated the ingestion worker before transforms, so the pipeline run ended with status failed and summary_populated false.",
+    "summary": "Ingestion job failed during the transforms stage because the ingestion worker crashed before transforms completed, leaving the run failed and summary data unpopulated.",
+    "trigger": "Simulated mid-run job crash in run ing-20261226T120523Z-7d8aba8b."
+  },
+  "severity": "critical",
+  "tokens": 7544,
+  "verdict": "confirmed"
+}

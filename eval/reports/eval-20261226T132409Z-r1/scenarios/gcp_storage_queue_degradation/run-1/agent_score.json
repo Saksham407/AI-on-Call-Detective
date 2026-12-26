@@ -1,0 +1,54 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "unknown",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "medium",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 8,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "4 independent source type(s) cited: git_diff, git_history, logs, run_history (evidence: ev:logs:da88b95dde377c87, ev:run_history:25a00e5b9a220b33, ev:git_diff:6d2842a2bc2457c4, ev:git_history:df43f4ecd0a3abb0).",
+      "No incident: no causal timing assertion is required.",
+      "Direct confirming query evidence is present (ev:logs:da88b95dde377c87, ev:run_history:25a00e5b9a220b33).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:logs:da88b95dde377c87, ev:run_history:25a00e5b9a220b33, ev:git_diff:6d2842a2bc2457c4, ev:git_history:df43f4ecd0a3abb0).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_diagnosis.json",
+  "duration_ms": 119295.303,
+  "error": null,
+  "expected_failure_domain": "gcp_service_config",
+  "expected_root_cause": "Simulated managed object storage and queue degradation caused elevated latency and transient 503 responses, so ingestion failed after retries before loading data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5,
+  "root_cause_text": "The failed ingestion run reflects an intentional simulated managed object storage and queue degradation, not a real production outage. Logs and run history explicitly characterize the condition as simulated and show backend unavailable after 3 retries; no code or retry-policy change explains the failure. | logistics-pipeline ingestion environment | simulated backend degradation caused retry exhaustion and a RuntimeError | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 120.713,
+  "tokens": 56463,
+  "tool_calls": 13,
+  "trace_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

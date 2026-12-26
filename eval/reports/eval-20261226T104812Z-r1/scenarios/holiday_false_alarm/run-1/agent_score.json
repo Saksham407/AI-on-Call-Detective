@@ -1,0 +1,49 @@
+{
+  "actual_detection_class": "inconclusive",
+  "actual_failure_domain": "unknown",
+  "actual_incident_status": "unsure",
+  "actual_severity": "medium",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 94,
+  "citation_validity": 1.0,
+  "claim_count": 90,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "Fail-safe diagnosis: TRIAGE model output invalid after retry"
+    ],
+    "score": 0.0
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\holiday_false_alarm\\run-1\\agent_diagnosis.json",
+  "duration_ms": 2952.919,
+  "error": null,
+  "expected_failure_domain": null,
+  "expected_root_cause": "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm.",
+  "expected_verdict_class": "false_alarm_no_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.0,
+  "root_cause_text": "Unable to produce a validated diagnosis: TRIAGE model output invalid after retry | unknown | insufficient validated model output or evidence | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 2,
+  "time_seconds": 3.685,
+  "tokens": 0,
+  "tool_calls": 13,
+  "trace_path": "scenarios\\holiday_false_alarm\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 1,
+  "valid_citation_count": 94
+}

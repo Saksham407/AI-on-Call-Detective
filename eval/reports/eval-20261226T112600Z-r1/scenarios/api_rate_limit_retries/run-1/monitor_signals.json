@@ -1,0 +1,95 @@
+[
+  {
+    "asset": "ops.pipeline_logs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 4.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 1.0,
+        "threshold_z": 0.0,
+        "z_score": 4.0
+      },
+      "message": "ingestion run ing-20261226T113850Z-57a5ebdf recorded 4 carrier API retry events.",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:3ed37add2a1c7d56",
+    "incident_id": "mon-ing_20261226t113850z_57a5ebdf-retry_events",
+    "ingested_at": "2026-12-26T11:38:56.332431Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "retry_events",
+      "run_id": "ing-20261226T113850Z-57a5ebdf",
+      "status": "succeeded"
+    },
+    "name": "pipeline.api_retry_events",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T11:38:56.332431Z",
+      "locator": "ops.pipeline_logs?run_id=ing-20261226T113850Z-57a5ebdf&event=carrier_api_retry"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T11:38:56.283856Z",
+    "unit": "events",
+    "value": 4.0
+  },
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_factor": 1.6,
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 1809.18,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 90.459,
+        "values": [
+          1809.18
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 3820.47,
+        "direction": "higher_is_bad",
+        "threshold_abs": 2894.688,
+        "threshold_z": 0.0,
+        "z_score": 42.2343
+      },
+      "message": "ingestion run ing-20261226T113850Z-57a5ebdf took 5629.65 ms versus prior successful median 1809.18 ms.",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:840bb51f16d6e49a",
+    "incident_id": "mon-ing_20261226t113850z_57a5ebdf-ingestion_duration_ms",
+    "ingested_at": "2026-12-26T11:38:56.332431Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "ingestion_duration_ms",
+      "run_id": "ing-20261226T113850Z-57a5ebdf",
+      "status": "succeeded"
+    },
+    "name": "pipeline.ingestion_duration_ms",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T11:38:56.332431Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261226T113850Z-57a5ebdf"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T11:38:56.283856Z",
+    "unit": "ms",
+    "value": 5629.65
+  }
+]

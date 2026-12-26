@@ -1,0 +1,55 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 6,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "1 independent source type(s) cited: logs (evidence: ev:logs:978eded313103f87).",
+      "Timing fit: cause onset 2026-12-26T13:47:03+00:00 precedes symptom time 2026-12-26T13:47:04.723280+00:00.",
+      "Direct confirming query evidence is present (ev:logs:978eded313103f87).",
+      "Rivals not fully refuted: 1/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Inconclusive rule triggered: requested_inconclusive.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\duplicate_malformed_source\\run-1\\agent_diagnosis.json",
+  "duration_ms": 225869.684,
+  "error": null,
+  "expected_failure_domain": "data_quality",
+  "expected_root_cause": "The carrier feed contained duplicate shipment/scan records plus a malformed shipment, causing raw load to fail on the shipment primary key and adding invalid records.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3125,
+  "root_cause_text": "The ingestion run failed because an insert into raw.shipments hit a primary-key conflict on shipment_id shp-20261123-00001, indicating the shipment already existed and the writer is not idempotent for this replay. | raw.shipments ingestion path | Duplicate-key insert violation on shipments_pkey during shipment ingestion | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 227.3,
+  "tokens": 82738,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\duplicate_malformed_source\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 7
+}

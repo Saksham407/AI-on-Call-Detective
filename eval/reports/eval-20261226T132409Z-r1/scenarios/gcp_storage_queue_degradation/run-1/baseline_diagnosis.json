@@ -1,0 +1,26 @@
+{
+  "citations": [
+    {
+      "quote": "simulated managed object storage and queue degradation: elevated latency and transient 503 responses",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: simulated managed object storage and queue degradation: backend unavailable after 3 retries",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "gcp_service_config",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion dependency: managed_object_storage_and_queue",
+    "mechanism": "Transient 503 responses and elevated latency from the managed object storage and queue caused the ingestion job to fail with RuntimeError after retry attempts were exhausted.",
+    "summary": "Ingestion run failed because the managed object storage and queue dependency was degraded and unavailable after three retries.",
+    "trigger": "Simulated managed object storage and queue degradation producing transient 503 responses and backend unavailability after 3 retries."
+  },
+  "severity": "critical",
+  "tokens": 7270,
+  "verdict": "confirmed"
+}

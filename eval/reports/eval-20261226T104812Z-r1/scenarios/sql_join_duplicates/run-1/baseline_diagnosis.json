@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "critical data quality failures: summary_shipment_reconciliation",
+      "source": "ops.pipeline_logs ingestion_failed message"
+    },
+    {
+      "quote": "summary_shipment_reconciliation",
+      "source": "ops.pipeline_logs quality_metrics_recorded failed_critical"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion data-quality checks",
+    "mechanism": "After raw-to-staging-to-marts transforms completed, the data-quality step recorded a critical failure for summary_shipment_reconciliation and raised a RuntimeError, aborting the run before summary population.",
+    "summary": "The ingestion run failed its critical data-quality gate because the summary_shipment_reconciliation check failed, preventing the daily summary from being populated.",
+    "trigger": "Critical data quality failure summary_shipment_reconciliation in run ing-20261226T105354Z-6055ff3a."
+  },
+  "severity": "critical",
+  "tokens": 7988,
+  "verdict": "confirmed"
+}

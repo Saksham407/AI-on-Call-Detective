@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: UniqueViolation: duplicate key value violates unique constraint \"shipments_pkey\"",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "Key (shipment_id)=(shp-20261123-00001) already exists.",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"shipment_id\": \"shp-20261123-00001\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion/raw load into Postgres shipments table",
+    "mechanism": "UniqueViolation on constraint shipments_pkey for shipment_id shp-20261123-00001; the raw carrier dataset contains duplicate shipment_id records and the load did not deduplicate/upsert them.",
+    "summary": "The ingestion run failed during raw load because a duplicate shipment record violated the shipments primary key constraint, causing the pipeline status to be marked failed.",
+    "trigger": "Duplicate shipment_id shp-20261123-00001 present in carrier_shipments_raw.jsonl during run ing-20261226T134703Z-172f8056."
+  },
+  "severity": "critical",
+  "tokens": 7908,
+  "verdict": "confirmed"
+}

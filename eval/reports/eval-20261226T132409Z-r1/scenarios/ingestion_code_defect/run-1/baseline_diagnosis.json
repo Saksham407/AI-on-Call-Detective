@@ -1,0 +1,26 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: KeyError: 'service_tier'",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"service_level\": \"standard\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "application_code",
+  "root_cause": {
+    "component": "ingestion",
+    "mechanism": "Ingestion code attempted to access a missing 'service_tier' key from the carrier shipment payload, causing the job to abort before loading/transforms completed.",
+    "summary": "The ingestion run failed with KeyError: 'service_tier' while processing carrier shipment records; the raw shipment data contains service_level rather than service_tier.",
+    "trigger": "Carrier shipment records expose 'service_level' but not the expected 'service_tier' field."
+  },
+  "severity": "critical",
+  "tokens": 7867,
+  "verdict": "confirmed"
+}

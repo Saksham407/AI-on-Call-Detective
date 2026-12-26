@@ -1,0 +1,51 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_quality",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "Incident presence is confirmed by failed-run evidence ev:run_history:20b7c90bbb87a5dc (quote: 'critical data quality failures: summary_populated'); root-cause certainty remains unknown (TRIAGE model output invalid after retry)."
+    ],
+    "score": 0.25
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\bad_config_value\\run-1\\agent_diagnosis.json",
+  "duration_ms": 4183.942,
+  "error": null,
+  "expected_failure_domain": "infrastructure_config_change",
+  "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3333,
+  "root_cause_text": "Run ing-20261226T110206Z-e0cb0959 failed: critical data quality failures: summary_populated. | ingestion | critical data quality failures: summary_populated | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 4.914,
+  "tokens": 0,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\bad_config_value\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 1,
+  "valid_citation_count": 7
+}

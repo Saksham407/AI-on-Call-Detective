@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_populated",
+      "source": "ops.pipeline_logs event=ingestion_failed run_id=ing-20261226T134304Z-95664298"
+    },
+    {
+      "quote": "\"failed_count\": 1, \"failed_critical\": [\"summary_populated\"]",
+      "source": "ops.pipeline_logs event=quality_metrics_recorded run_id=ing-20261226T134304Z-95664298"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"summary_rows\": 252",
+      "source": "ops.pipeline_logs event=transforms_completed run_id=ing-20261226T134304Z-95664298"
+    },
+    {
+      "quote": "ingestion job ing-20261226T134304Z-95664298 finished with status failed.",
+      "source": "signal pipeline.job_failure value=1.0 status=failed"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "ingestion quality gate (logistics-pipeline, run ing-20261226T134304Z-95664298)",
+    "mechanism": "After quality metrics were recorded with failed_count=1 and failed_critical=['summary_populated'], the ingestion step raised RuntimeError: critical data quality failures: summary_populated and marked the pipeline failed.",
+    "summary": "The ingestion run failed because its critical data quality check `summary_populated` evaluated false, raising a RuntimeError that aborted the job even though the raw->staging->marts transforms had completed and reported 252 summary rows.",
+    "trigger": "The `summary_populated` check returned false (checks.summary_populated=false) during the quality evaluation step of the ingestion run, despite transforms_completed reporting summary_rows=252."
+  },
+  "severity": "critical",
+  "tokens": 7878,
+  "verdict": "confirmed"
+}

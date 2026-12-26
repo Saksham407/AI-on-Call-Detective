@@ -1,0 +1,54 @@
+{
+  "citations": [
+    {
+      "quote": "\"shipments\": 2191",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"shipments\": 2111",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"scans\": 11069",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"scans\": 10658",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"signals_emitted\": 6",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"operational_signals\": 0",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"skipped_small_volume\": 138",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"succeeded\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"value\": 1.0",
+      "source": "ops.pipeline_logs"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion and monitor (synthetic carrier dataset generation and volume evaluation)",
+    "mechanism": "Run-to-run variation in the synthetic carrier dataset changed shipment and scan counts despite the same seed; the second monitor run emitted six volume signals for 2026-12-18, including the NOVA_POST/express value of 1.0, whereas the prior monitor run emitted none.",
+    "summary": "The NOVA_POST/express shipment_volume warning is not supported as an operational incident: the second ingestion run generated a smaller synthetic carrier dataset than the first run, and the monitor then emitted six low-volume warnings for 2026-12-18 while reporting zero operational signals and successful pipeline/quality checks.",
+    "trigger": "The 2026-12-26T13:52:04Z ingestion run produced 2111 shipments and 10658 scans, and the subsequent monitor run evaluated 114 points and emitted 6 volume signals."
+  },
+  "severity": "low",
+  "tokens": 10649,
+  "verdict": "false_alarm"
+}

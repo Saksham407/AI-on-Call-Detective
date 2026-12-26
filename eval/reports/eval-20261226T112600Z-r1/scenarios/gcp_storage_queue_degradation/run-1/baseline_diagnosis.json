@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "simulated managed object storage and queue degradation: backend unavailable after 3 retries",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status_code\": 503",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"retry_attempts\": 3",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "gcp_service_config",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion / managed_object_storage_and_queue dependency",
+    "mechanism": "The ingestion job started and verified Postgres, then hit storage/queue degradation with retry attempts exhausted, producing a RuntimeError and failed pipeline status.",
+    "summary": "The ingestion run failed because the managed object storage and queue dependency returned transient 503 responses and remained unavailable after 3 retries.",
+    "trigger": "Simulated managed object storage and queue degradation causing backend unavailable after 3 retries."
+  },
+  "severity": "critical",
+  "tokens": 7029,
+  "verdict": "confirmed"
+}

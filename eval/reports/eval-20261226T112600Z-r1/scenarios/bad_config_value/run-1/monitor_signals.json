@@ -1,0 +1,99 @@
+[
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "expected_status": "succeeded",
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "observed_status": "failed",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "message": "ingestion job ing-20261226T114239Z-03276cdc finished with status failed.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:04548845426e8fca",
+    "incident_id": "mon-ing_20261226t114239z_03276cdc-job_failure",
+    "ingested_at": "2026-12-26T11:42:42.162485Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "job_failure",
+      "run_id": "ing-20261226T114239Z-03276cdc",
+      "status": "failed"
+    },
+    "name": "pipeline.job_failure",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T11:42:42.162485Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261226T114239Z-03276cdc"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T11:42:42.115549Z",
+    "unit": "count",
+    "value": 1.0
+  },
+  {
+    "asset": "ops.data_quality_metrics",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 1.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 0.0,
+        "threshold_z": 0.0,
+        "z_score": 1.0
+      },
+      "failed_metrics": [
+        "summary_populated"
+      ],
+      "message": "1 data quality metrics failed for run ing-20261226T114239Z-03276cdc: summary_populated.",
+      "severity": "critical"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:05b57d95f1cb0071",
+    "incident_id": "mon-ing_20261226t114239z_03276cdc-data_quality_failures",
+    "ingested_at": "2026-12-26T11:42:42.162485Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "data_quality_failures",
+      "run_id": "ing-20261226T114239Z-03276cdc",
+      "status": "failed"
+    },
+    "name": "pipeline.data_quality_failures",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T11:42:42.162485Z",
+      "locator": "ops.data_quality_metrics?run_id=ing-20261226T114239Z-03276cdc&passed=false"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T11:42:42.115549Z",
+    "unit": "metrics",
+    "value": 1.0
+  }
+]

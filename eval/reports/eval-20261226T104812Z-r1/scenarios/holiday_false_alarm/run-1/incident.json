@@ -1,0 +1,77 @@
+{
+  "assets": [
+    "marts.daily_delivery_summary"
+  ],
+  "incident_id": "mon-2026-12-18-nova_post-express-shipment_volume",
+  "metadata": {
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T11:04:06.166667Z",
+      "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=NOVA_POST&service_level=express"
+    },
+    "severity": "medium",
+    "signal": {
+      "asset": "marts.daily_delivery_summary",
+      "attributes": {
+        "baseline": {
+          "baseline_weeks": 3,
+          "mad": 0.0,
+          "median": 9.0,
+          "method": "same_weekday_median_mad",
+          "samples": 3,
+          "scale": 1.8,
+          "values": [
+            9.0,
+            8.0,
+            9.0
+          ],
+          "weekday": "Friday"
+        },
+        "deviation": {
+          "absolute_delta": -8.0,
+          "direction": "both",
+          "threshold_abs": 8.0,
+          "threshold_z": 3.5,
+          "z_score": -4.4444
+        },
+        "message": "delivery.shipment_volume for NOVA_POST/express on 2026-12-18 (Friday) was 1.0, compared with same-weekday baseline median 9.0 (delta -8.0, z -4.44).",
+        "severity": "warning"
+      },
+      "connector": "monitor",
+      "id": "sig:monitor:0026445dcdebf13f",
+      "incident_id": "mon-2026-12-18-nova_post-express-shipment_volume",
+      "ingested_at": "2026-12-26T11:04:06.166667Z",
+      "kind": "metric",
+      "labels": {
+        "carrier": "NOVA_POST",
+        "metric": "shipment_volume",
+        "service_level": "express",
+        "summary_date": "2026-12-18",
+        "weekday": "Friday"
+      },
+      "name": "delivery.shipment_volume",
+      "raw_ref": {
+        "connector": "postgres",
+        "fetched_at": "2026-12-26T11:04:06.166667Z",
+        "locator": "marts.daily_delivery_summary?summary_date=2026-12-18&carrier=NOVA_POST&service_level=express"
+      },
+      "schema_version": "1.0",
+      "service": "logistics-pipeline",
+      "timestamp": "2026-12-18T00:00:00Z",
+      "unit": "count",
+      "value": 1.0
+    },
+    "signal_id": "sig:monitor:0026445dcdebf13f",
+    "signal_name": "delivery.shipment_volume",
+    "signal_timestamp": "2026-12-18T00:00:00Z"
+  },
+  "services": [
+    "logistics-pipeline"
+  ],
+  "severity": "medium",
+  "symptom": "delivery.shipment_volume for NOVA_POST/express on 2026-12-18 (Friday) was 1.0, compared with same-weekday baseline median 9.0 (delta -8.0, z -4.44).",
+  "window": {
+    "end": "2026-12-26T11:10:00Z",
+    "start": "2026-12-18T00:00:00Z"
+  }
+}

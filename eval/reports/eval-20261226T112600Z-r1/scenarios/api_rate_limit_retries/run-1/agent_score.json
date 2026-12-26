@@ -1,0 +1,55 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "medium",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 19,
+  "citation_validity": 1.0,
+  "claim_count": 11,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "6 independent source type(s) cited: config, git_diff, git_history, logs, run_history, sql_select (evidence: ev:sql_select:39385d21b27ccd99, ev:config:3cab78d4d38eb1c0, ev:run_history:e81d6c1460b710d1, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "Timing fit: cause onset 2026-12-26T11:38:56.283856+00:00 precedes symptom time 2026-12-26T11:38:56.283856+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:39385d21b27ccd99, ev:config:3cab78d4d38eb1c0, ev:run_history:e81d6c1460b710d1, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:sql_select:39385d21b27ccd99, ev:logs:3616429402f1ec37, ev:git_diff:3bbae727d3f3cef3, ev:git_history:027d070ce48f21c1).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_diagnosis.json",
+  "duration_ms": 145838.866,
+  "error": null,
+  "expected_failure_domain": "api_rate_limit_dependency",
+  "expected_root_cause": "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.2353,
+  "root_cause_text": "Carrier API throttling forced retries during paginated ingestion; retries remained within the configured max_retries=3 and the run completed successfully. No failed checks or error logs were recorded, so no data loss or downstream failure is evidenced. | carrier API | Rate/quota throttling on carrier API calls triggered retry handling. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 146.683,
+  "tokens": 75913,
+  "tool_calls": 12,
+  "trace_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 19
+}

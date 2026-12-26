@@ -1,0 +1,34 @@
+{
+  "citations": [
+    {
+      "quote": "carrier API returned 429; retrying after backoff",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status_code\": 429",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"retry_events\": 4",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"succeeded\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "api_rate_limit_dependency",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion / carrier API dependency",
+    "mechanism": "Carrier API throttled /v1/scans with status 429; ingestion retried after 1s backoff until data fetch succeeded.",
+    "summary": "Carrier API /v1/scans returned HTTP 429 rate-limit responses, causing four retry/backoff events and a longer ingestion run; the pipeline recovered and completed successfully.",
+    "trigger": "Carrier API rate limiting on the /v1/scans endpoint during run ing-20261226T113850Z-57a5ebdf."
+  },
+  "severity": "medium",
+  "tokens": 8766,
+  "verdict": "confirmed"
+}

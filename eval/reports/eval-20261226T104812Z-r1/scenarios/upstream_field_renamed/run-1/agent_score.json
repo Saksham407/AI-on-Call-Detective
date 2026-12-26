@@ -1,0 +1,53 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "schema_contract",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 6,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, logs, metrics, run_history (evidence: ev:run_history:2cb23237c58dd1b6, ev:logs:4bbdf898f48ff42d, ev:metrics:3274c2fc5fa82169, ev:git_diff:ea590a3a354b8e2d, ev:git_history:b8975aacad60af82).",
+      "Timing fit: cause onset 2026-12-26T10:49:04.771020+00:00 precedes symptom time 2026-12-26T10:49:06.357840+00:00.",
+      "Direct confirming query evidence is present (ev:run_history:2cb23237c58dd1b6, ev:logs:4bbdf898f48ff42d, ev:metrics:3274c2fc5fa82169).",
+      "Rivals not fully refuted: 1/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\upstream_field_renamed\\run-1\\agent_diagnosis.json",
+  "duration_ms": 222145.321,
+  "error": null,
+  "expected_failure_domain": "schema_contract",
+  "expected_root_cause": "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3913,
+  "root_cause_text": "Run ing-20261226T104904Z-07e287bb failed: null value in column \"service_level\" of relation \"daily_delivery_summary\" violates not-null constraint\nDETAIL:  Failing row contains (2026-11-23, CREST_COURIER, null, 29, 29, 26, 3, 1, 0.0345, 0.8966, 41.61, 66.13).. | ingestion | null value in column \"service_level\" of relation \"daily_delivery_summary\" violates not-null constraint\nDETAIL:  Failing row contains (2026-11-23, CREST_COURIER, null, 29, 29, 26, 3, 1, 0.0345, 0.8966, 41.61, 66.13). | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 223.164,
+  "tokens": 107160,
+  "tool_calls": 13,
+  "trace_path": "scenarios\\upstream_field_renamed\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 7
+}

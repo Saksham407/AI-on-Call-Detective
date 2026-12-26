@@ -1,0 +1,54 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: UniqueViolation: duplicate key value violates unique constraint \"shipments_pkey\"",
+      "source": "ops.pipeline_logs / event ingestion_failed run_id ing-20261226T120807Z-88d9adde"
+    },
+    {
+      "quote": "Key (shipment_id)=(shp-20261123-00001) already exists.",
+      "source": "ops.pipeline_logs / event ingestion_failed run_id ing-20261226T120807Z-88d9adde"
+    },
+    {
+      "quote": "\"error_type\": \"UniqueViolation\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "ingestion job ing-20261226T120807Z-88d9adde finished with status failed.",
+      "source": "metadata.signal.attributes.message"
+    },
+    {
+      "quote": "fetched synthetic carrier dataset",
+      "source": "ops.pipeline_logs / event carrier_data_fetched run_id ing-20261226T120807Z-88d9adde (scans 11070, shipments 2193)"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs / event ingestion_completed run_id ing-20261226T120745Z-f7170a2e (prior successful run)"
+    },
+    {
+      "quote": "\"shipment_id\": \"shp-20261123-00001\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl (appears on two consecutive records)"
+    },
+    {
+      "quote": "carrier API response exceeded soft latency target; request completed successfully",
+      "source": "ops.pipeline_logs / event carrier_api_slow_response (recovered=true; warning only, not the failure cause)"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "ingestion raw-load step (postgres raw schema, shipments table) in logistics-pipeline",
+    "mechanism": "Non-idempotent insert of carrier shipment rows without deduplication or upsert; duplicate shipment_id values (including the in-batch duplicate shp-20261123-00001) raise a UniqueViolation on constraint \"shipments_pkey\", terminating the run before staging/marts transforms run.",
+    "summary": "The ingestion run failed at the raw-load step when inserting carrier shipment records into a table protected by the primary-key constraint \"shipments_pkey\": the source dataset contained shipment_id shp-20261123-00001 more than once (and that key was already present from the preceding run), so a plain INSERT violated uniqueness and aborted the run. No downstream transforms completed and the summary table was left unpopulated.",
+    "trigger": "Carrier dataset fetch for run ing-20261226T120807Z-88d9adde returned 2193 shipments (seed 20261217) containing repeated shipment_id shp-20261123-00001 that already existed in the shipments table from the prior successful run ing-20261226T120745Z-f7170a2e (2191 shipments)."
+  },
+  "severity": "critical",
+  "tokens": 8180,
+  "verdict": "confirmed"
+}

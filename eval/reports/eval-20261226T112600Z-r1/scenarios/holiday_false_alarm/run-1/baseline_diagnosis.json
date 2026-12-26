@@ -1,0 +1,34 @@
+{
+  "citations": [
+    {
+      "quote": "\"value\": 1.0",
+      "source": "ops.pipeline_logs monitor_completed signal sig:monitor:0026445dcdebf13f"
+    },
+    {
+      "quote": "\"summary_date\": \"2026-12-18\"",
+      "source": "ops.pipeline_logs monitor_completed signal labels"
+    },
+    {
+      "quote": "\"signals_emitted\": 6",
+      "source": "ops.pipeline_logs monitor_completed"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs quality_metrics_recorded"
+    },
+    {
+      "quote": "\"status\": \"succeeded\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "monitor / marts.daily_delivery_summary",
+    "mechanism": "The weekday-aware baseline evaluation flagged delivery.shipment_volume values of 1-2 for multiple carrier/service combinations on 2026-12-18, including NOVA_POST/express at 1.0 versus a same-weekday baseline median of 9.0. Ingestion and transforms completed successfully with no failed quality metrics, so the anomaly is in the aggregated mart data or underlying shipment volume for that date.",
+    "summary": "The monitor confirmed a low shipment-volume anomaly for NOVA_POST/express on 2026-12-18, but the logs do not establish a pipeline or infrastructure failure. The same monitor run emitted six low-volume signals on 2026-12-18 across multiple carriers and service levels, suggesting a date-level undercount or genuinely low shipment activity rather than an isolated NOVA_POST/express issue.",
+    "trigger": "2026-12-18 shipment_volume aggregation produced NOVA_POST/express value 1.0 and five additional low-volume signals for the same summary date."
+  },
+  "severity": "medium",
+  "tokens": 8835,
+  "verdict": "confirmed"
+}

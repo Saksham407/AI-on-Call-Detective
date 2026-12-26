@@ -1,0 +1,75 @@
+{
+  "assets": [
+    "ops.pipeline_logs",
+    "ops.pipeline_runs"
+  ],
+  "incident_id": "mon-ing_20261226t105925z_d6c2b498-retry_events",
+  "metadata": {
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T10:59:31.797497Z",
+      "locator": "ops.pipeline_logs?run_id=ing-20261226T105925Z-d6c2b498&event=carrier_api_retry"
+    },
+    "run_id": "ing-20261226T105925Z-d6c2b498",
+    "severity": "medium",
+    "signal": {
+      "asset": "ops.pipeline_logs",
+      "attributes": {
+        "baseline": {
+          "baseline_weeks": 0,
+          "mad": 0.0,
+          "median": 0.0,
+          "method": "operational_threshold",
+          "samples": 1,
+          "scale": 1.0,
+          "values": [
+            0.0
+          ]
+        },
+        "deviation": {
+          "absolute_delta": 4.0,
+          "direction": "higher_is_bad",
+          "threshold_abs": 1.0,
+          "threshold_z": 0.0,
+          "z_score": 4.0
+        },
+        "message": "ingestion run ing-20261226T105925Z-d6c2b498 recorded 4 carrier API retry events.",
+        "severity": "warning"
+      },
+      "connector": "monitor",
+      "id": "sig:monitor:0254aa96ad243403",
+      "incident_id": "mon-ing_20261226t105925z_d6c2b498-retry_events",
+      "ingested_at": "2026-12-26T10:59:31.797497Z",
+      "kind": "metric",
+      "labels": {
+        "metric": "retry_events",
+        "run_id": "ing-20261226T105925Z-d6c2b498",
+        "status": "succeeded"
+      },
+      "name": "pipeline.api_retry_events",
+      "raw_ref": {
+        "connector": "postgres",
+        "fetched_at": "2026-12-26T10:59:31.797497Z",
+        "locator": "ops.pipeline_logs?run_id=ing-20261226T105925Z-d6c2b498&event=carrier_api_retry"
+      },
+      "schema_version": "1.0",
+      "service": "logistics-pipeline",
+      "timestamp": "2026-12-26T10:59:31.763188Z",
+      "unit": "events",
+      "value": 4.0
+    },
+    "signal_id": "sig:monitor:0254aa96ad243403",
+    "signal_name": "pipeline.api_retry_events",
+    "signal_timestamp": "2026-12-26T10:59:31.763188Z",
+    "status": "succeeded"
+  },
+  "services": [
+    "logistics-pipeline"
+  ],
+  "severity": "medium",
+  "symptom": "ingestion run ing-20261226T105925Z-d6c2b498 recorded 4 carrier API retry events.",
+  "window": {
+    "end": "2026-12-26T11:00:00Z",
+    "start": "2026-12-26T10:50:00Z"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "sql_transformation",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 6,
+  "citation_validity": 1.0,
+  "claim_count": 4,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "3 independent source type(s) cited: git_diff, lineage, metrics (evidence: ev:git_diff:57a4766db468fc12, ev:lineage:e70cad435863ef9e, ev:metrics:faaaf51731530fae).",
+      "Timing fit: cause onset 2026-12-26T11:29:27+00:00 precedes symptom time 2026-12-26T11:29:41.697984+00:00.",
+      "Direct confirming query evidence is present (ev:metrics:faaaf51731530fae).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\sql_join_duplicates\\run-1\\agent_diagnosis.json",
+  "duration_ms": 255597.113,
+  "error": null,
+  "expected_failure_domain": "sql_transformation",
+  "expected_root_cause": "The daily summary query joined shipments directly to scan events, fanning out one shipment across multiple rows and inflating summary shipment counts so reconciliation against staging failed.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": true,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate",
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.3125,
+  "root_cause_text": "A change to the marts SQL altered the daily delivery summary load so the mart no longer reconciles with raw shipment data. The modified truncate-and-insert path is the primary failing mechanism; post-run counts are still missing. | marts.daily_delivery_summary load | The diff truncates the summary and re-inserts from a modified query, so the mart no longer reconciles with raw shipment data. | unknown",
+  "run": 1,
+  "signal_grouping_ok": false,
+  "signal_grouping_score": 0.5,
+  "signal_groups_count": 1,
+  "time_seconds": 256.34,
+  "tokens": 109669,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\sql_join_duplicates\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 6
+}

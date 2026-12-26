@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: NotNullViolation: null value in column \"service_level\" of relation \"daily_delivery_summary\" violates not-null constraint",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "Failing row contains (2026-11-23, CREST_COURIER, null, 29, 29, 26, 3, 1, 0.0345, 0.8966, 41.61, 66.13).",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "summary_populated: false",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "status: failed",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "sql_transformation",
+  "root_cause": {
+    "component": "logistics-pipeline daily_delivery_summary transformation",
+    "mechanism": "The marts transform produced or inserted a row for 2026-11-23 / CREST_COURIER with service_level set to null, causing a PostgreSQL NotNullViolation and aborting ingestion.",
+    "summary": "The ingestion run failed during the raw->staging->marts transformation when writing to daily_delivery_summary with a null service_level, violating the column's NOT NULL constraint.",
+    "trigger": "First transformed daily_delivery_summary row for 2026-11-23, carrier CREST_COURIER, had service_level null."
+  },
+  "severity": "critical",
+  "tokens": 7963,
+  "verdict": "confirmed"
+}

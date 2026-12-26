@@ -1,0 +1,56 @@
+{
+  "actual_detection_class": "inconclusive",
+  "actual_failure_domain": "unknown",
+  "actual_incident_status": "unsure",
+  "actual_severity": "medium",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 6,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, git_history, logs, sql_select (evidence: ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37, ev:config:3cab78d4d38eb1c0, ev:logs:85a185553e3f6076, ev:git_diff:de59dfffd92b0f4b).",
+      "No incident: no causal timing assertion is required.",
+      "Direct confirming query evidence is present (ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37, ev:config:3cab78d4d38eb1c0, ev:logs:85a185553e3f6076).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:config:3cab78d4d38eb1c0, ev:git_diff:de59dfffd92b0f4b, ev:git_history:ac534820ba8d5559, ev:logs:3616429402f1ec37, ev:logs:85a185553e3f6076).",
+      "Unresolved root-cause contradictions: 1: Skeptic root contradiction: The root cause relies on row_count=0 from failed_checks and error_logs to assert no failures for the 2026-12-26 run, but the supplied source_data_range ends 2026-12-20. Without que.",
+      "Inconclusive rule triggered: open_contradictions."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_diagnosis.json",
+  "duration_ms": 92479.495,
+  "error": null,
+  "expected_failure_domain": "api_rate_limit_dependency",
+  "expected_root_cause": "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.2353,
+  "root_cause_text": "No incident: the ingestion run completed with zero failed checks and zero error logs, and the reported retry events are transient retries within the configured max_retries=3 policy. | logistics-pipeline ingestion run ing-20261226T105925Z-d6c2b498 | Transient carrier API retries resolved within the configured retry policy and the run completed successfully. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 93.274,
+  "tokens": 51616,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

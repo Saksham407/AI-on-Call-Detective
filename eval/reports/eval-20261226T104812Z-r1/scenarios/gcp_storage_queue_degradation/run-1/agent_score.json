@@ -1,0 +1,49 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "auth_permissions_connectivity",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "Incident presence is confirmed by failed-run evidence ev:run_history:73189007575d621c (quote: 'simulated managed object storage and queue degradation: backend unavailable after 3 retries'); root-cause certainty remains unknown (TRIAGE model output invalid after retry)."
+    ],
+    "score": 0.25
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_diagnosis.json",
+  "duration_ms": 2378.781,
+  "error": null,
+  "expected_failure_domain": "gcp_service_config",
+  "expected_root_cause": "Simulated managed object storage and queue degradation caused elevated latency and transient 503 responses, so ingestion failed after retries before loading data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5,
+  "root_cause_text": "Run ing-20261226T110508Z-bf2b6678 failed: simulated managed object storage and queue degradation: backend unavailable after 3 retries. | ingestion | simulated managed object storage and queue degradation: backend unavailable after 3 retries | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 3.179,
+  "tokens": 0,
+  "tool_calls": 9,
+  "trace_path": "scenarios\\gcp_storage_queue_degradation\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 1,
+  "valid_citation_count": 7
+}

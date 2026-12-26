@@ -1,0 +1,53 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "auth_permissions_connectivity",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 21,
+  "citation_validity": 1.0,
+  "claim_count": 11,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "7 independent source type(s) cited: config, git_diff, git_history, lineage, logs, permissions, run_history (evidence: ev:config:3cab78d4d38eb1c0, ev:permissions:95a64aba71885aef, ev:logs:080d8a461c74d033, ev:run_history:b514472a140d2d63, ev:git_diff:11e1f31e818bf836).",
+      "Timing fit: cause onset 2026-12-26T10:56:51+00:00 precedes symptom time 2026-12-26T10:56:52.288595+00:00.",
+      "Direct confirming query evidence is present (ev:config:3cab78d4d38eb1c0, ev:permissions:95a64aba71885aef, ev:logs:080d8a461c74d033, ev:run_history:b514472a140d2d63, ev:config:cdebcea5aaa6d9ba).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:run_history:b514472a140d2d63, ev:logs:080d8a461c74d033, ev:config:3cab78d4d38eb1c0, ev:git_diff:11e1f31e818bf836, ev:git_history:fa444d9da9116845).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\revoked_db_permission\\run-1\\agent_diagnosis.json",
+  "duration_ms": 95297.443,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.75,
+  "root_cause_text": "The ingestion job used the confirmed ingestion_app database role and failed because that role lacks required privileges on raw.shipments, including INSERT, REFERENCES, and TRIGGER, producing 'permission denied for table shipments'. The role is confirmed in config/pipeline.yaml, and no recent commit or setting change explains the missing grants. | ingestion_app role / raw.shipments | PostgreSQL rejects the ingestion write because role ingestion_app lacks required privileges on raw.shipments. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 96.189,
+  "tokens": 57902,
+  "tool_calls": 16,
+  "trace_path": "scenarios\\revoked_db_permission\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 21
+}

@@ -1,0 +1,95 @@
+[
+  {
+    "asset": "ops.pipeline_logs",
+    "attributes": {
+      "baseline": {
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 0.0,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 1.0,
+        "values": [
+          0.0
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 4.0,
+        "direction": "higher_is_bad",
+        "threshold_abs": 1.0,
+        "threshold_z": 0.0,
+        "z_score": 4.0
+      },
+      "message": "ingestion run ing-20261226T133833Z-9c0efda2 recorded 4 carrier API retry events.",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:37e6d818909dbdb4",
+    "incident_id": "mon-ing_20261226t133833z_9c0efda2-retry_events",
+    "ingested_at": "2026-12-26T13:38:40.506188Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "retry_events",
+      "run_id": "ing-20261226T133833Z-9c0efda2",
+      "status": "succeeded"
+    },
+    "name": "pipeline.api_retry_events",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T13:38:40.506188Z",
+      "locator": "ops.pipeline_logs?run_id=ing-20261226T133833Z-9c0efda2&event=carrier_api_retry"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T13:38:40.445898Z",
+    "unit": "events",
+    "value": 4.0
+  },
+  {
+    "asset": "ops.pipeline_runs",
+    "attributes": {
+      "baseline": {
+        "baseline_factor": 1.6,
+        "baseline_weeks": 0,
+        "mad": 0.0,
+        "median": 3021.47,
+        "method": "operational_threshold",
+        "samples": 1,
+        "scale": 151.0735,
+        "values": [
+          3021.47
+        ]
+      },
+      "deviation": {
+        "absolute_delta": 4149.19,
+        "direction": "higher_is_bad",
+        "threshold_abs": 4834.352,
+        "threshold_z": 0.0,
+        "z_score": 27.4647
+      },
+      "message": "ingestion run ing-20261226T133833Z-9c0efda2 took 7170.66 ms versus prior successful median 3021.47 ms.",
+      "severity": "warning"
+    },
+    "connector": "monitor",
+    "id": "sig:monitor:3465e6252d00f4bd",
+    "incident_id": "mon-ing_20261226t133833z_9c0efda2-ingestion_duration_ms",
+    "ingested_at": "2026-12-26T13:38:40.506188Z",
+    "kind": "metric",
+    "labels": {
+      "metric": "ingestion_duration_ms",
+      "run_id": "ing-20261226T133833Z-9c0efda2",
+      "status": "succeeded"
+    },
+    "name": "pipeline.ingestion_duration_ms",
+    "raw_ref": {
+      "connector": "postgres",
+      "fetched_at": "2026-12-26T13:38:40.506188Z",
+      "locator": "ops.pipeline_runs?run_id=ing-20261226T133833Z-9c0efda2"
+    },
+    "schema_version": "1.0",
+    "service": "logistics-pipeline",
+    "timestamp": "2026-12-26T13:38:40.445898Z",
+    "unit": "ms",
+    "value": 7170.66
+  }
+]

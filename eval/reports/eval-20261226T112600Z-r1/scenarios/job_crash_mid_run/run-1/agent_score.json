@@ -1,0 +1,54 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "unknown",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 12,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "3 independent source type(s) cited: logs, metrics, run_history (evidence: ev:run_history:6a7f9ed2d6de3ec9, ev:logs:d02e052903c5cc63, ev:logs:36d190305b291125, ev:metrics:2795ccef2f3b2d12).",
+      "Timing fit: cause onset 2026-12-26T12:05:23.142524+00:00 precedes symptom time 2026-12-26T12:05:25.716116+00:00.",
+      "Direct confirming query evidence is present (ev:run_history:6a7f9ed2d6de3ec9, ev:logs:d02e052903c5cc63, ev:logs:36d190305b291125, ev:metrics:2795ccef2f3b2d12).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:logs:36d190305b291125, ev:sql_select:20439675b781d02e, ev:git_diff:eeb1462bebd3d11b, ev:git_history:b93d1fb0eb83a5bf, ev:lineage:e70cad435863ef9e).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\job_crash_mid_run\\run-1\\agent_diagnosis.json",
+  "duration_ms": 92372.583,
+  "error": null,
+  "expected_failure_domain": "data_pipeline",
+  "expected_root_cause": "The ingestion worker crashed mid-run after raw data was fetched, before transforms started, so the job terminated without loading or transforming data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5385,
+  "root_cause_text": "Run ing-20261226T120523Z-7d8aba8b failed: simulated mid-run job crash: ingestion worker terminated before transforms. | ingestion | simulated mid-run job crash: ingestion worker terminated before transforms | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 93.703,
+  "tokens": 52808,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\job_crash_mid_run\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

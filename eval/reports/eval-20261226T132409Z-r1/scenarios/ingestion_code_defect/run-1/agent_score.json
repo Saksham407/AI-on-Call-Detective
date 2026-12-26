@@ -1,0 +1,56 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "schema_contract",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 10,
+  "citation_validity": 1.0,
+  "claim_count": 5,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_history, logs, schema, sql_select (evidence: ev:logs:28728f2eb81a087e, ev:git_history:7be7e50ac9a6b111, ev:config:3cab78d4d38eb1c0, ev:schema:2c09617a2486ba9d, ev:sql_select:20439675b781d02e).",
+      "Timing fit: cause onset 2026-12-26T14:00:16.556655+00:00 precedes symptom time 2026-12-26T14:00:16.556655+00:00.",
+      "Direct confirming query evidence is present (ev:logs:28728f2eb81a087e, ev:config:3cab78d4d38eb1c0, ev:schema:2c09617a2486ba9d, ev:sql_select:20439675b781d02e).",
+      "Rivals not fully refuted: 1/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Inconclusive rule triggered: requested_inconclusive.",
+      "Confirmed verdict downgraded to probable: competing hypotheses were not all refuted",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\ingestion_code_defect\\run-1\\agent_diagnosis.json",
+  "duration_ms": 257017.029,
+  "error": null,
+  "expected_failure_domain": "application_code",
+  "expected_root_cause": "The ingestion job mapping code referenced a nonexistent service_tier key instead of service_level, raising a KeyError while building shipment rows before raw load.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5333,
+  "root_cause_text": "Ingestion run ing-20261226T140015Z-1f9a2913 failed with KeyError: 'service_tier'. Recent ingest.py diffs and config/git-history checks show no service_tier reference, while column-level upstream schema for raw.shipments/staging.stg_shipments was not confirmed, so the cause remains unresolved. | logistics-pipeline ingestion | KeyError on 'service_tier' during ingestion; source of the missing key is unresolved | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 258.395,
+  "tokens": 87203,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\ingestion_code_defect\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 10
+}

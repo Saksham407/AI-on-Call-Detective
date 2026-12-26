@@ -1,0 +1,20 @@
+{
+  "command": [
+    "C:\\Users\\LENOVO\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+    "-m",
+    "agent",
+    "--incident-file",
+    "C:\\Users\\LENOVO\\Desktop\\Incident-Agent(IITM-FedX)\\eval\\reports\\eval-20261226T112600Z-r1\\scenarios\\job_crash_mid_run\\run-1\\incident.json",
+    "--diagnosis-out",
+    "C:\\Users\\LENOVO\\Desktop\\Incident-Agent(IITM-FedX)\\eval\\reports\\eval-20261226T112600Z-r1\\scenarios\\job_crash_mid_run\\run-1\\agent_diagnosis.json",
+    "--trace-out",
+    "C:\\Users\\LENOVO\\Desktop\\Incident-Agent(IITM-FedX)\\eval\\reports\\eval-20261226T112600Z-r1\\scenarios\\job_crash_mid_run\\run-1\\agent_trace.jsonl",
+    "--record-responses",
+    "C:\\Users\\LENOVO\\Desktop\\Incident-Agent(IITM-FedX)\\eval\\reports\\eval-20261226T112600Z-r1\\scenarios\\job_crash_mid_run\\run-1\\agent_responses.jsonl"
+  ],
+  "error": null,
+  "returncode": 0,
+  "stderr": "",
+  "stdout": "",
+  "time_seconds": 93.703
+}

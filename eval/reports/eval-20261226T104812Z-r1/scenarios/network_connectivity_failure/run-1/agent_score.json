@@ -1,0 +1,49 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "unknown",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "Incident presence is confirmed by failed-run evidence ev:run_history:0d74ca485b321ccd (quote: 'carrier API health check failed'); root-cause certainty remains unknown (TRIAGE model output invalid after retry)."
+    ],
+    "score": 0.25
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\network_connectivity_failure\\run-1\\agent_diagnosis.json",
+  "duration_ms": 2243.907,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "Simulated network connectivity failure to the carrier API returned connection refused during the health check, so ingestion stopped before fetching data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.4167,
+  "root_cause_text": "Run ing-20261226T110701Z-5845a939 failed: carrier API health check failed. | ingestion | carrier API health check failed | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 3.037,
+  "tokens": 0,
+  "tool_calls": 9,
+  "trace_path": "scenarios\\network_connectivity_failure\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 1,
+  "valid_citation_count": 7
+}

@@ -1,0 +1,28 @@
+{
+  "citation_count": 0,
+  "citation_validity": 0.0,
+  "claim_count": 0,
+  "detection_correct": false,
+  "error": "LLMRequestError: LLM HTTP 429: {\"error\":{\"message\":\"You've used this period's free allowance. Your next rolling 7-day period starts on 30 Dec 2026 at 08:53 UTC. Use the paid model 'deepseek-v4.1-flash' to keep going, or subscribe to a T*** H*** P*** for a recurring included allowance across more models. https://tokenharbor.ai/",
+  "failure_domain_match": false,
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "baseline",
+  "root_cause_match": false,
+  "root_cause_score": 0.0,
+  "run": 1,
+  "signal_grouping_ok": null,
+  "signal_grouping_score": null,
+  "signal_groups_count": null,
+  "time_seconds": 0.88,
+  "tokens": 0,
+  "tool_calls": 0,
+  "trace_path": "scenarios\\duplicate_malformed_source\\run-1\\baseline_trace.json",
+  "unsupported_claims": 0,
+  "usage": {
+    "completion_tokens": 0,
+    "prompt_tokens": 0,
+    "total_tokens": 0
+  },
+  "valid_citation_count": 0
+}

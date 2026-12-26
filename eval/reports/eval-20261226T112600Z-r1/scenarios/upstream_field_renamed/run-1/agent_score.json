@@ -1,0 +1,53 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 15,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, logs, run_history, sql_select (evidence: ev:sql_select:391724c1bcec3984, ev:logs:cf78fe6c29e32106, ev:run_history:40bd651c263cf2fe, ev:sql_select:1986199cc3b77601, ev:git_diff:307b028bea2ca5f7).",
+      "Timing fit: cause onset 2026-11-23T00:00:00+00:00 precedes symptom time 2026-12-26T11:26:55.596729+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:391724c1bcec3984, ev:logs:cf78fe6c29e32106, ev:run_history:40bd651c263cf2fe, ev:sql_select:1986199cc3b77601).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:git_diff:307b028bea2ca5f7, ev:git_history:f6f5582f2f14d156, ev:sql_select:391724c1bcec3984, ev:logs:cf78fe6c29e32106, ev:run_history:40bd651c263cf2fe).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\upstream_field_renamed\\run-1\\agent_diagnosis.json",
+  "duration_ms": 94973.318,
+  "error": null,
+  "expected_failure_domain": "schema_contract",
+  "expected_root_cause": "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.5217,
+  "root_cause_text": "The ingestion batch from raw.shipments contained null service_level values (2191 rows), which were mapped into daily_delivery_summary.service_level. Writing the batch violated the destination NOT NULL constraint, causing the ingestion job to fail. | logistics-pipeline ingestion job | NOT NULL constraint on daily_delivery_summary.service_level rejects null service_level values from raw.shipments. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 95.731,
+  "tokens": 55544,
+  "tool_calls": 11,
+  "trace_path": "scenarios\\upstream_field_renamed\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 15
+}

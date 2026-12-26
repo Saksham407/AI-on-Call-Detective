@@ -1,0 +1,42 @@
+{
+  "citations": [
+    {
+      "quote": "simulated mid-run job crash: worker terminated before transforms",
+      "source": "ops.pipeline_logs ingestion_crashed event, run_id ing-20261226T141024Z-407ecf72"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: simulated mid-run job crash: ingestion worker terminated before transforms",
+      "source": "ops.pipeline_logs ingestion_failed event, run_id ing-20261226T141024Z-407ecf72"
+    },
+    {
+      "quote": "\"error_type\": \"WorkerCrashed\"",
+      "source": "ops.pipeline_logs ingestion_crashed context"
+    },
+    {
+      "quote": "\"stage\": \"transforms\"",
+      "source": "ops.pipeline_logs ingestion_crashed context"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "ingestion job ing-20261226T141024Z-407ecf72 finished with status failed.",
+      "source": "signal message metadata"
+    }
+  ],
+  "failure_domain": "application_code",
+  "root_cause": {
+    "component": "logistics-pipeline / ingestion worker (transforms stage)",
+    "mechanism": "WorkerCrashed exception (RuntimeError) raised during transforms; ingestion_failed emitted and pipeline_status marked failed with summary_populated false.",
+    "summary": "The ingestion run ing-20261226T141024Z-407ecf72 crashed mid-run during the transforms stage when the ingestion worker terminated before transforms completed, causing the job to fail and the pipeline status to report failed.",
+    "trigger": "Simulated mid-run job crash in the ingestion worker prior to completing raw -> staging -> marts transforms."
+  },
+  "severity": "critical",
+  "tokens": 7479,
+  "verdict": "confirmed"
+}

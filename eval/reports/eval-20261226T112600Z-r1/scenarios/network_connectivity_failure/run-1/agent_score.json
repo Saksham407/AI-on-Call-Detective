@@ -1,0 +1,54 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "application_code",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 12,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, lineage, logs, sql_select (evidence: ev:logs:cf5957e4f9356026, ev:git_diff:3dfe3251ebcccfec, ev:git_history:f90fbff78e8a9bcf, ev:lineage:e70cad435863ef9e, ev:sql_select:f2fbe8d09685daf8).",
+      "Timing fit: cause onset 2026-12-26T12:01:24+00:00 precedes symptom time 2026-12-26T12:01:39.002603+00:00.",
+      "Direct confirming query evidence is present (ev:logs:cf5957e4f9356026, ev:sql_select:f2fbe8d09685daf8).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\network_connectivity_failure\\run-1\\agent_diagnosis.json",
+  "duration_ms": 152607.671,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "Simulated network connectivity failure to the carrier API returned connection refused during the health check, so ingestion stopped before fetching data.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.4167,
+  "root_cause_text": "The ingestion job failed with RuntimeError: carrier API health check failed. The leading cause is commit eff4e6a864d28970400a67f79221d5924c9fa4a7 touching ingestion/app/client.py and ingestion/app/ingest.py, because the carrier-api service-health evidence does not show an external outage and the commit immediately precedes the failure. Full diff content was not available, so the diagnosis is probable. | logistics-pipeline ingestion client | Recent change to ingestion client/ingest modules likely altered the carrier API health-check or request-handling path, causing startup health check to raise RuntimeError and fail the job. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 154.032,
+  "tokens": 97138,
+  "tool_calls": 13,
+  "trace_path": "scenarios\\network_connectivity_failure\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 12
+}

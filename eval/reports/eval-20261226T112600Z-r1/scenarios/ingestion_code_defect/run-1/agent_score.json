@@ -1,0 +1,53 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 8,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "7 independent source type(s) cited: config, git_diff, git_history, lineage, logs, schema, sql_select (evidence: ev:logs:1ce46e91727476b2, ev:schema:2c09617a2486ba9d, ev:sql_select:1986199cc3b77601, ev:git_diff:eda1849761b0a664, ev:config:c9a7c04f3bfacc71).",
+      "Timing fit: cause onset 2026-12-26T11:58:14.507977+00:00 precedes symptom time 2026-12-26T11:58:15.097413+00:00.",
+      "Direct confirming query evidence is present (ev:logs:1ce46e91727476b2, ev:schema:2c09617a2486ba9d, ev:sql_select:1986199cc3b77601, ev:config:c9a7c04f3bfacc71).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\ingestion_code_defect\\run-1\\agent_diagnosis.json",
+  "duration_ms": 126654.84,
+  "error": null,
+  "expected_failure_domain": "application_code",
+  "expected_root_cause": "The ingestion job mapping code referenced a nonexistent service_tier key instead of service_level, raising a KeyError while building shipment rows before raw load.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.6667,
+  "root_cause_text": "Ingestion job failed with KeyError: 'service_tier'. A recent code regression and config mapping are refuted, while an input-contract mismatch remains active but unconfirmed. Downstream impact for 2026-12-26 is outside source_data_range 2026-11-23..2026-12-20 and cannot be assessed. | logistics-pipeline ingestion job / raw input contract | Suspected unguarded lookup of service_tier from an input record where the field is absent, renamed, or null; column-level schema and raw samples were unavailable. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 128.01,
+  "tokens": 88529,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\ingestion_code_defect\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

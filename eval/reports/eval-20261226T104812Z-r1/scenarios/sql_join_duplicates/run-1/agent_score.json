@@ -1,0 +1,61 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 7,
+  "citation_validity": 1.0,
+  "claim_count": 4,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "4 independent source type(s) cited: config, git_diff, git_history, sql_select (evidence: ev:git_history:5f24fbd34ff314cb, ev:git_diff:83529a82e880e408, ev:config:3cab78d4d38eb1c0, ev:sql_select:72f941cabd5a7455).",
+      "Timing fit: cause onset 2026-12-26T10:53:23+00:00 precedes symptom time 2026-12-26T10:53:56.275385+00:00.",
+      "Direct confirming query evidence is present (ev:config:3cab78d4d38eb1c0, ev:sql_select:72f941cabd5a7455).",
+      "Rivals not fully refuted: 0/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Failed-run evidence confirms a real incident independently of root-cause certainty; root-cause certainty is tracked separately from incident presence."
+    ],
+    "score": 0.54
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\sql_join_duplicates\\run-1\\agent_diagnosis.json",
+  "duration_ms": 126573.154,
+  "error": null,
+  "expected_failure_domain": "sql_transformation",
+  "expected_root_cause": "The daily summary query joined shipments directly to scan events, fanning out one shipment across multiple rows and inflating summary shipment counts so reconciliation against staging failed.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": true,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate",
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.25,
+  "root_cause_text": "Commit e88383b introduced new config/pipeline.yaml quality/reconciliation settings with previous_value null, including monitor.metrics.shipment_volume.* and quality.min_summary_rows/min_summary_dates/min_raw_shipments. The failed check summary_shipment_reconciliation evaluated 0.0 against threshold 1.0 (passed=False), causing the data-quality failure and job failure. Direct diff content and summary SQL execution logs were not available, so the causal link is probable rather than confirmed. | config/pipeline.yaml | Newly introduced quality/reconciliation configuration made the run fail when summary_shipment_reconciliation evaluated to 0.0 below threshold 1.0. | unknown",
+  "run": 1,
+  "signal_grouping_ok": false,
+  "signal_grouping_score": 0.5,
+  "signal_groups_count": 1,
+  "time_seconds": 127.38,
+  "tokens": 108539,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\sql_join_duplicates\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [
+    "delivery.exception_rate",
+    "delivery.on_time_rate"
+  ],
+  "unsupported_claims": 0,
+  "valid_citation_count": 7
+}

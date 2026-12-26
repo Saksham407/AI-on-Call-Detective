@@ -1,0 +1,56 @@
+{
+  "actual_detection_class": "inconclusive",
+  "actual_failure_domain": "api_rate_limit_dependency",
+  "actual_incident_status": "unsure",
+  "actual_severity": "medium",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 13,
+  "citation_validity": 1.0,
+  "claim_count": 5,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, git_history, logs, sql_select (evidence: ev:sql_select:e573061bf9ebd6df, ev:sql_select:12d0a0293235405f, ev:logs:9429113985a84a7b, ev:config:3cab78d4d38eb1c0, ev:git_diff:e2fd118a5fe046dd).",
+      "Timing fit: cause onset 2026-12-26T13:38:00+00:00 precedes symptom time 2026-12-26T13:38:40.445898+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:e573061bf9ebd6df, ev:sql_select:12d0a0293235405f, ev:logs:9429113985a84a7b, ev:config:3cab78d4d38eb1c0).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Inconclusive rule triggered: requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_diagnosis.json",
+  "duration_ms": 186234.389,
+  "error": null,
+  "expected_failure_domain": "api_rate_limit_dependency",
+  "expected_root_cause": "The carrier API applied a 6-request-per-second limit and returned HTTP 429 with Retry-After; ingestion retried with backoff and completed slowly.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.api_retry_events",
+    "pipeline.ingestion_duration_ms"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.4118,
+  "root_cause_text": "The carrier API transiently throttled ingestion requests, producing HTTP 429 responses that triggered four retry events while the run still completed. Configuration drift is not supported by the evidence. | carrier API | External rate limiting or transient carrier degradation causes the logistics-pipeline carrier client to enter its retry/backoff path. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 187.603,
+  "tokens": 78114,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\api_rate_limit_retries\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 13
+}

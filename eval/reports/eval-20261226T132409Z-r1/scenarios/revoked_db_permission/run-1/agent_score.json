@@ -1,0 +1,53 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "auth_permissions_connectivity",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 17,
+  "citation_validity": 1.0,
+  "claim_count": 10,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "4 independent source type(s) cited: config, logs, permissions, run_history (evidence: ev:permissions:95a64aba71885aef, ev:logs:f392958854e267ef, ev:config:3cab78d4d38eb1c0, ev:run_history:108c0a58a71c079a, ev:config:cdebcea5aaa6d9ba).",
+      "Timing fit: cause onset 2026-12-26T13:34:33.082040+00:00 precedes symptom time 2026-12-26T13:34:33.082682+00:00.",
+      "Direct confirming query evidence is present (ev:permissions:95a64aba71885aef, ev:logs:f392958854e267ef, ev:config:3cab78d4d38eb1c0, ev:run_history:108c0a58a71c079a, ev:config:cdebcea5aaa6d9ba).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:config:3cab78d4d38eb1c0, ev:permissions:95a64aba71885aef, ev:run_history:108c0a58a71c079a, ev:lineage:e70cad435863ef9e).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\revoked_db_permission\\run-1\\agent_diagnosis.json",
+  "duration_ms": 171650.582,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.8333,
+  "root_cause_text": "The ingestion run failed because database role ingestion_app lacks INSERT privilege on raw.shipments. PostgreSQL rejected the write with InsufficientPrivilege, causing the ingestion run to fail. | ingestion_app / raw.shipments | Missing INSERT grant on raw.shipments for role ingestion_app causes PostgreSQL permission denial during ingestion write. | Missing or revoked INSERT grant on raw.shipments; exact timing/change record unknown.",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 173.038,
+  "tokens": 54053,
+  "tool_calls": 17,
+  "trace_path": "scenarios\\revoked_db_permission\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 1,
+  "valid_citation_count": 17
+}

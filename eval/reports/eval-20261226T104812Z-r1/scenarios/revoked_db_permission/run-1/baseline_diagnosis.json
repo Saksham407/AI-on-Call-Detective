@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: InsufficientPrivilege: permission denied for table shipments",
+      "source": "ops.pipeline_logs event ingestion_failed run_id=ing-20261226T105651Z-57621ae2"
+    },
+    {
+      "quote": "permission denied for table shipments",
+      "source": "artifacts/pipeline_status.json ingestion_error.message"
+    },
+    {
+      "quote": "insufficient_privilege",
+      "source": "artifacts/pipeline_status.json error_type"
+    },
+    {
+      "quote": "summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs event ingestion_completed run_id=ing-20261226T105641Z-0b10cf07 (prior successful run)"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "auth_permissions_connectivity",
+  "root_cause": {
+    "component": "ingestion / postgres shipments table",
+    "mechanism": "The ingestion job failed with InsufficientPrivilege: permission denied for table shipments; a prior run of the same pipeline version succeeded with the same dataset, indicating the permission was lost or changed between runs.",
+    "summary": "The ingestion run failed during raw loading because the database role lacked privileges on table shipments, causing the pipeline to abort before summary population.",
+    "trigger": "Loading masked raw records into the shipments table used a DB role without necessary table privileges."
+  },
+  "severity": "critical",
+  "tokens": 7025,
+  "verdict": "confirmed"
+}

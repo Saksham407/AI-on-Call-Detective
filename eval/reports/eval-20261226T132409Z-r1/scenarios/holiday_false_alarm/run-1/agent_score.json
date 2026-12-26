@@ -1,0 +1,54 @@
+{
+  "actual_detection_class": "inconclusive",
+  "actual_failure_domain": "sql_transformation",
+  "actual_incident_status": "unsure",
+  "actual_severity": "critical",
+  "actual_verdict": "inconclusive",
+  "actual_verdict_class": "inconclusive",
+  "citation_count": 17,
+  "citation_validity": 1.0,
+  "claim_count": 10,
+  "confidence": {
+    "level": "low",
+    "reasons": [
+      "6 independent source type(s) cited: git_diff, git_history, lineage, logs, run_history, sql_select (evidence: ev:sql_select:9059ae3def11373f, ev:lineage:e70cad435863ef9e, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37, ev:git_diff:6b4fa8b7385b00c8).",
+      "Evidence gap: No cause onset time is provided in root_cause, causal_chain, or timeline.",
+      "Direct confirming query evidence is present (ev:sql_select:9059ae3def11373f, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37, ev:sql_select:ffeed9bd710b3be1, ev:run_history:193066aa0f6081ca).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:sql_select:9059ae3def11373f).",
+      "Unresolved root-cause contradictions: 1: No cause onset time is provided in root_cause, causal_chain, or timeline..",
+      "Inconclusive rule triggered: timing_fit_failed, open_contradictions, requested_inconclusive."
+    ],
+    "score": 0.3
+  },
+  "detection_correct": false,
+  "diagnosis_path": "scenarios\\holiday_false_alarm\\run-1\\agent_diagnosis.json",
+  "duration_ms": 207944.321,
+  "error": null,
+  "expected_failure_domain": null,
+  "expected_root_cause": "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm.",
+  "expected_verdict_class": "false_alarm_no_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.2105,
+  "root_cause_text": "The mart shipment_volume output for the flagged carrier/date is 1 while raw.shipments and staging.stg_shipments each contain 196 rows, isolating an undercount to mart SQL/transformation logic. No failed checks or error logs were recorded, and no recent config/pipeline.yaml change was found in the checked commit/history; the exact SQL definition and when the logic changed could not be checked. | marts.daily_delivery_summary | SQL/transformation aggregation or date-filtering logic undercounts NOVA_POST/express shipment rows in the mart relative to raw and staging. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 2,
+  "time_seconds": 209.595,
+  "tokens": 80658,
+  "tool_calls": 15,
+  "trace_path": "scenarios\\holiday_false_alarm\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 17
+}

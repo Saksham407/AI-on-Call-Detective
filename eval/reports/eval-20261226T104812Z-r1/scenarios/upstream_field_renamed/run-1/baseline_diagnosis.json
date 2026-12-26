@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: NotNullViolation: null value in column \"service_level\" of relation \"daily_delivery_summary\" violates not-null constraint",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "Failing row contains (2026-11-23, CREST_COURIER, null, 29, 29, 26, 3, 1, 0.0345, 0.8966, 41.61, 66.13).",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "sql_transformation",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion/transforms writing to daily_delivery_summary",
+    "mechanism": "NotNullViolation: null value in column \"service_level\" of relation \"daily_delivery_summary\" violates not-null constraint",
+    "summary": "The ingestion run failed during transformation when writing to daily_delivery_summary because service_level was null, violating the table's NOT NULL constraint.",
+    "trigger": "Failed row contained (2026-11-23, CREST_COURIER, null, 29, 29, 26, 3, 1, 0.0345, 0.8966, 41.61, 66.13) for run ing-20261226T104904Z-07e287bb."
+  },
+  "severity": "critical",
+  "tokens": 7978,
+  "verdict": "confirmed"
+}
