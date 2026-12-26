@@ -801,6 +801,88 @@ class NextCheck(BaseModel):
     evidence_quote: str = ""
 
 
+class ModelRecommendationProposal(BaseModel):
+    type: RemediationType
+    title: str = ""
+    target_file: str = ""
+    target_setting: str = ""
+    diff: str = ""
+    why: str = ""
+    risks: list[str] = Field(default_factory=list)
+    impacted_components: list[str] = Field(default_factory=list)
+    validation_steps: list[str] = Field(default_factory=list)
+    rollback_steps: list[str] = Field(default_factory=list)
+    if_nothing_done: str = ""
+    citations: list[ClaimCitation] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data):
+        if not isinstance(data, dict):
+            return data
+        value = dict(data)
+        if "type" not in value:
+            for alias in ("remediation_type", "option_type", "kind"):
+                if alias in value:
+                    value["type"] = value[alias]
+                    break
+        if "target_file" not in value:
+            for alias in ("file", "path", "repository_file", "target_path"):
+                if alias in value:
+                    value["target_file"] = value[alias]
+                    break
+        if "target_setting" not in value:
+            for alias in ("setting", "config_setting", "setting_path"):
+                if alias in value:
+                    value["target_setting"] = value[alias]
+                    break
+        if "diff" not in value:
+            for alias in ("proposed_diff", "patch"):
+                if alias in value:
+                    value["diff"] = value[alias]
+                    break
+        if "why" not in value:
+            for alias in ("why_it_addresses_cause", "rationale", "reason"):
+                if alias in value:
+                    value["why"] = value[alias]
+                    break
+        if "if_nothing_done" not in value:
+            for alias in ("if_nothing_done_happens", "consequence_if_unchanged", "if_not_done"):
+                if alias in value:
+                    value["if_nothing_done"] = value[alias]
+                    break
+        for key in ("risks", "impacted_components", "validation_steps", "rollback_steps"):
+            if key in value and isinstance(value[key], str):
+                value[key] = [value[key]]
+        if isinstance(value.get("citations"), dict):
+            value["citations"] = [value["citations"]]
+        return value
+
+
+class ModelRecommendationOutput(BaseModel):
+    options: list[ModelRecommendationProposal] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_root(cls, data):
+        if isinstance(data, list):
+            return {"options": data}
+        if isinstance(data, dict):
+            for key in ("recommendations", "proposals", "recommended_options", "options"):
+                if key in data:
+                    options = data[key]
+                    if isinstance(options, dict):
+                        options = [options]
+                    if isinstance(options, list):
+                        return {"options": options}
+            if "type" in data or "target_file" in data or "target_setting" in data:
+                return {"options": [data]}
+            return {"options": []}
+        return data
+
+
 class ImpactAssessment(BaseModel):
     first_affected_component: str = "unknown"
     upstream_impact: list[str] = Field(default_factory=list)

@@ -431,5 +431,191 @@ class RecommendTests(unittest.TestCase):
             )
 
 
+class ModelFallbackRecommendationTests(unittest.TestCase):
+    def _run_unfamiliar_cause(self, recommend_payload):
+        from test_agent import (
+            FakeClient,
+            LOGS_EVIDENCE_ID,
+            diagnose_response,
+            evaluate_response,
+            fake_connectors,
+            hypotheses_response,
+            incident_context,
+            make_settings,
+            plan_response,
+            skeptic_response,
+            triage_response,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "config" / "resolver.yaml"
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            config_path.write_text("resolver:\n  cache_ttl: 30\n", encoding="utf-8")
+            before = file_sha(config_path)
+            diagnose = diagnose_response()
+            diagnose["verdict"] = "probable"
+            diagnose["failure_domain"] = "api_rate_limit_dependency"
+            diagnose["root_cause"] = {
+                "summary": "DNS resolver cache exhaustion blocked the job.",
+                "component": "resolver",
+                "mechanism": "resolver cache exhaustion",
+                "trigger": "cache overflow",
+                "onset_at": "2026-01-01T00:00:05Z",
+                "evidence_ids": [LOGS_EVIDENCE_ID],
+                "evidence_quote": "job failed",
+            }
+            responses = [
+                triage_response(),
+                hypotheses_response(),
+                plan_response(),
+                evaluate_response(),
+                diagnose,
+                skeptic_response(),
+                recommend_payload,
+            ]
+            client = FakeClient(responses)
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=fake_connectors(),
+                trace_path=root / "trace.jsonl",
+                record_responses_path=root / "responses.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(file_sha(config_path), before)
+            self.assertEqual(
+                config_path.read_text(encoding="utf-8"),
+                "resolver:\n  cache_ttl: 30\n",
+            )
+            recommend_event = [
+                event for event in result.trace_events if event.step == "RECOMMEND"
+            ][-1]
+            return result, recommend_event, client
+
+    def test_unfamiliar_cause_uses_validated_model_proposal_from_cited_evidence(self):
+        from test_agent import LOGS_EVIDENCE_ID
+
+        recommend_payload = {
+            "options": [
+                {
+                    "type": "config",
+                    "title": "Increase resolver cache ttl",
+                    "target_file": "config/resolver.yaml",
+                    "target_setting": "resolver.cache_ttl",
+                    "diff": (
+                        "--- a/config/resolver.yaml\n"
+                        "+++ b/config/resolver.yaml\n"
+                        "@@ -1,2 +1,2 @@\n"
+                        " resolver:\n"
+                        "-  cache_ttl: 30\n"
+                        "+  cache_ttl: 60\n"
+                    ),
+                    "why": "A larger resolver cache ttl reduces cache exhaustion under the observed load.",
+                    "risks": ["A larger ttl delays responses to upstream resolver changes."],
+                    "impacted_components": ["resolver"],
+                    "validation_steps": [
+                        "Re-run the affected job and confirm DNS resolution errors stop."
+                    ],
+                    "rollback_steps": ["Restore resolver.cache_ttl to 30 in config/resolver.yaml."],
+                    "if_nothing_done": "The job continues to fail with resolver cache exhaustion.",
+                    "evidence_ids": [LOGS_EVIDENCE_ID],
+                    "citations": [
+                        {
+                            "field": "why",
+                            "claim": "Resolver cache exhaustion blocked the job.",
+                            "evidence_ids": [LOGS_EVIDENCE_ID],
+                            "evidence_quote": "job failed",
+                        },
+                        {
+                            "field": "risks[0]",
+                            "claim": "Larger ttl delays upstream changes.",
+                            "evidence_ids": [LOGS_EVIDENCE_ID],
+                            "evidence_quote": "job failed",
+                        },
+                        {
+                            "field": "validation_steps[0]",
+                            "claim": "Re-run job after change.",
+                            "evidence_ids": [LOGS_EVIDENCE_ID],
+                            "evidence_quote": "job failed",
+                        },
+                        {
+                            "field": "rollback_steps[0]",
+                            "claim": "Restore previous ttl.",
+                            "evidence_ids": [LOGS_EVIDENCE_ID],
+                            "evidence_quote": "job failed",
+                        },
+                        {
+                            "field": "if_nothing_done",
+                            "claim": "Job keeps failing.",
+                            "evidence_ids": [LOGS_EVIDENCE_ID],
+                            "evidence_quote": "job failed",
+                        },
+                    ],
+                }
+            ]
+        }
+        result, recommend_event, client = self._run_unfamiliar_cause(recommend_payload)
+        options = result.diagnosis.recommendations
+        self.assertTrue(1 <= len(options) <= 3)
+        model_option = options[0]
+        self.assertEqual(model_option.type.value, "config")
+        self.assertEqual(model_option.target_file, "config/resolver.yaml")
+        self.assertEqual(model_option.target_setting, "resolver.cache_ttl")
+        self.assertTrue(model_option.diff.startswith("NOT APPLIED"))
+        self.assertIn("+  cache_ttl: 60", model_option.diff)
+        self.assertFalse(model_option.applied)
+        check = model_option.temp_copy_check
+        self.assertTrue(check.checked)
+        self.assertTrue(check.applies)
+        self.assertTrue(check.temp_copy_only)
+        self.assertTrue(check.real_repo_unchanged)
+        self.assertIn("resolver", model_option.impacted_components)
+        self.assertTrue(model_option.citations)
+        self.assertTrue(model_option.risks)
+        self.assertTrue(model_option.validation_steps)
+        self.assertTrue(model_option.rollback_steps)
+        self.assertTrue(model_option.if_nothing_done)
+        self.assertTrue(recommend_event.attributes.get("model_fallback_used"))
+        self.assertGreaterEqual(recommend_event.attributes.get("model_fallback_options", 0), 1)
+        self.assertEqual(client.calls, 7)
+
+    def test_unfamiliar_model_option_with_bad_diff_is_rejected(self):
+        from test_agent import LOGS_EVIDENCE_ID
+
+        recommend_payload = {
+            "options": [
+                {
+                    "type": "config",
+                    "title": "Increase resolver cache ttl",
+                    "target_file": "config/resolver.yaml",
+                    "target_setting": "resolver.cache_ttl",
+                    "diff": (
+                        "--- a/config/resolver.yaml\n"
+                        "+++ b/config/resolver.yaml\n"
+                        "@@ -1,2 +1,2 @@\n"
+                        " resolver:\n"
+                        "-  cache_ttl: 999\n"
+                        "+  cache_ttl: 60\n"
+                    ),
+                    "why": "Larger ttl reduces cache exhaustion.",
+                    "risks": ["Risk with ttl change."],
+                    "impacted_components": ["resolver"],
+                    "validation_steps": ["Re-run job and verify resolution."],
+                    "rollback_steps": ["Restore resolver.cache_ttl to 30."],
+                    "if_nothing_done": "Job keeps failing.",
+                    "evidence_ids": [LOGS_EVIDENCE_ID],
+                }
+            ]
+        }
+        result, recommend_event, _client = self._run_unfamiliar_cause(recommend_payload)
+        options = result.diagnosis.recommendations
+        self.assertTrue(1 <= len(options) <= 3)
+        self.assertTrue(all(option.type.value in {"wait", "escalate"} for option in options))
+        self.assertTrue(all(option.diff.startswith("NOT APPLIED") for option in options))
+        self.assertTrue(recommend_event.attributes.get("model_fallback_used"))
+        self.assertEqual(recommend_event.attributes.get("model_fallback_options"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

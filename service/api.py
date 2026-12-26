@@ -5,10 +5,25 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
+from agent.approval import ApprovalError, ApprovalValidationError
 from service.jobs import get_manager, load_lineage_document
 from service.signals import load_available_signals, parse_signal_payload
+
+
+def _approval_http_error(exc):
+    raise HTTPException(
+        status_code=getattr(exc, "status_code", 400),
+        detail=str(exc),
+    )
+
+
+def _job_id_for_package(package_id):
+    value = str(package_id or "").strip()
+    if value.startswith("pkg-"):
+        return value[4:]
+    return value
 
 
 app = FastAPI(title="Incident Agent API", version="1.0.0")
@@ -130,6 +145,121 @@ def get_job_evidence(job_id: str, evidence_id: str):
         if item.get("id") == evidence_id:
             return item
     raise HTTPException(status_code=404, detail="evidence not found")
+
+
+@app.get("/jobs/{job_id}/approval-package")
+def get_job_approval_package(job_id: str, version: int | None = None):
+    try:
+        return get_manager().get_approval_package(job_id, version=version)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+
+
+@app.get("/jobs/{job_id}/approval-package/versions/{version}")
+def get_job_approval_package_version(job_id: str, version: int):
+    try:
+        return get_manager().get_approval_package(job_id, version=version)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+
+
+@app.get("/jobs/{job_id}/approval-package/report")
+def get_job_approval_package_report(job_id: str, version: int | None = None):
+    try:
+        resolved, report, package = get_manager().get_approval_report(
+            job_id, version=version
+        )
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+    return PlainTextResponse(
+        report,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "X-Package-Version": str(resolved),
+            "X-Package-Hash": str(package.get("package_hash") or ""),
+        },
+    )
+
+
+@app.get("/jobs/{job_id}/approval-package/decisions")
+def list_job_approval_decisions(job_id: str):
+    try:
+        decisions = get_manager().list_approval_decisions(job_id)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+    return {
+        "job_id": job_id,
+        "package_id": f"pkg-{job_id}",
+        "decisions": decisions,
+    }
+
+
+@app.post("/jobs/{job_id}/approval-package/decisions")
+@app.post("/jobs/{job_id}/approval-package/decision")
+async def decide_job_approval_package(job_id: str, request: Request):
+    payload = await _read_payload(request)
+    try:
+        return get_manager().submit_approval_decision(job_id, payload)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+
+
+@app.get("/approval-packages/{package_id}")
+def get_approval_package(package_id: str, version: int | None = None):
+    job_id = _job_id_for_package(package_id)
+    try:
+        package = get_manager().get_approval_package(job_id, version=version)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+    if package_id.startswith("pkg-") and package.get("package_id") != package_id:
+        raise HTTPException(status_code=404, detail="approval package not found")
+    return package
+
+
+@app.get("/approval-packages/{package_id}/report")
+def get_approval_package_report(package_id: str, version: int | None = None):
+    job_id = _job_id_for_package(package_id)
+    try:
+        resolved, report, package = get_manager().get_approval_report(
+            job_id, version=version
+        )
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+    if package_id.startswith("pkg-") and package.get("package_id") != package_id:
+        raise HTTPException(status_code=404, detail="approval package not found")
+    return PlainTextResponse(
+        report,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "X-Package-Version": str(resolved),
+            "X-Package-Hash": str(package.get("package_hash") or ""),
+        },
+    )
+
+
+@app.get("/approval-packages/{package_id}/decisions")
+def list_approval_package_decisions(package_id: str):
+    job_id = _job_id_for_package(package_id)
+    try:
+        decisions = get_manager().list_approval_decisions(job_id)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
+    return {
+        "job_id": job_id,
+        "package_id": package_id,
+        "decisions": decisions,
+    }
+
+
+@app.post("/approval-packages/{package_id}/decisions")
+@app.post("/approval-packages/{package_id}/decision")
+async def decide_approval_package(package_id: str, request: Request):
+    job_id = _job_id_for_package(package_id)
+    payload = await _read_payload(request)
+    try:
+        return get_manager().submit_approval_decision(job_id, payload)
+    except ApprovalError as exc:
+        _approval_http_error(exc)
 
 
 @app.get("/jobs/{job_id}/events")

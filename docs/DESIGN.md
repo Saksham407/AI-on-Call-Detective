@@ -4,9 +4,16 @@
 
 Incident Agent diagnoses one incident at a time on a **simulated** logistics data
 platform. Inputs are an incident context, any Signal JSON, or an offline bundle. Output
-is a validated `Diagnosis` (`schema_version` `1.0`) and an append-only JSONL trace.
-The agent performs no remediation and does not correlate multiple incidents. The Level 2
-contract is to consume `Diagnosis` unchanged.
+is a validated `Diagnosis` (`schema_version` `1.0`), an append-only JSONL trace, and a
+versioned read-only approval package (JSON + report) for the human gate. The agent
+performs no remediation and does not correlate multiple incidents. The Level 2 contract
+is to consume `Diagnosis` unchanged. After diagnosis, `RECOMMEND` proposes read-only
+options (with model fallback for unfamiliar causes; model proposals pass the same
+citation, risk, validation, rollback and temporary-copy diff checks). The approval gate
+records `approve`, `reject`, or `send_back` in an append-only decision log (reviewer,
+time, package hash) inside the agent job folder; approval records a decision only, never
+executes anything, and never marks anything applied. `send_back` reruns the investigation
+with the comment as human guidance and creates a new package version.
 
 ## Components and trust boundaries
 
@@ -15,7 +22,8 @@ contract is to consume `Diagnosis` unchanged.
 | `agent/` | Pydantic schemas, prompts v1, playbooks, state machine, verifier, evidence-based/confidence/impact logic, CLI |
 | `connectors/` | 12 read-only tools: logs, run_history, metrics, sql_select, schema, git_history, git_diff, config, lineage, service_health, past_incidents, permissions |
 | `safety/` | Masking/redaction, untrusted wrapping, SQL single-select/read-only checks, path confinement, instruction-like text detection |
-| `service/` | FastAPI job API, Signal JSON normalization, job snapshots/SSE, CLI pass-through |
+| `service/` | FastAPI job API, Signal JSON normalization, job snapshots/SSE, approval package/report/decision endpoints, CLI pass-through |
+| `runtime/agent_runs/<job_id>/approval_packages/` | Agent job folder holding versioned packages, reports, archived trace copies and append-only `decision_log.jsonl` |
 | `ui/` | Streamlit operator view over the API |
 | `demo/`, `faults/` | Separate simulated demo panel and scenario harness (not registered as agent tools or API routes) |
 | `platform/` | **Simulated** synthetic logistics pipeline: **mock carrier API**, synthetic data, Postgres schema/transforms/quality checks, monitor, runtime git repo |
@@ -175,7 +183,11 @@ additive with unknown values treated as `unknown`, cross-references stay stable,
 embedded evidence snapshots remain self-contained so Level 2 needs no signal store or
 connectors. Platform vocabulary is now configuration-driven via
 `config/platform_profile.yaml`, and the offline second-platform bundle proves the agent
-and service are not tied to the first platform. Planned work, in order: (1) replace
+and service are not tied to the first platform. Implemented Level 2 pieces: versioned
+JSON approval packages (`agent/approval.py`) with reports, the three-way human gate,
+append-only decision logs stored only inside `runtime/agent_runs/{job_id}/approval_packages/`,
+`send_back` reruns with human guidance, and model-proposed recommendation options for
+unfamiliar causes validated by the same code checks. Planned work, in order: (1) replace
 single-run self-authored evaluation with repeated seeded runs, seed-honouring checks,
 and broader held-out faults; (2) add validated read-only connectors for external
 telemetry and run against non-synthetic environments; (3) add operational

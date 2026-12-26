@@ -97,9 +97,25 @@ python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.j
 
 - **HTTP**: `POST /signals`, `POST /jobs`, or `POST /incidents` returns a `job_id` and
   `job_url`; `POST /preview-incident` only derives the incident. Read endpoints include
-  `GET /health`, `GET /signals`, `GET /jobs`, `GET /jobs/{id}`,
-  `GET /jobs/{id}/events` (SSE), `GET /jobs/{id}/diagnosis`, `GET /jobs/{id}/trace`,
-  `GET /jobs/{id}/evidence/{evidence_id}`, and `GET /lineage`.
+  `GET /health`, `GET /signals`, `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (SSE),
+  `GET /jobs/{id}/diagnosis`, `GET /jobs/{id}/trace`, `GET /jobs/{id}/evidence/{evidence_id}`,
+  and `GET /lineage`.
+- **Approval gate**: each completed job builds versioned JSON approval packages and readable
+  reports under the agent job folder (`runtime/agent_runs/{job_id}/approval_packages/vN/`):
+  `GET /jobs/{id}/approval-package` (optional `?version=N`),
+  `GET /jobs/{id}/approval-package/versions/{N}`,
+  `GET /jobs/{id}/approval-package/report`, and
+  `GET /jobs/{id}/approval-package/decisions`.
+  `POST /jobs/{id}/approval-package/decisions` accepts
+  `{"decision":"approve"|"reject"|"send_back","reviewer":"...","comment":"..."}`
+  (with an optional `package_hash` binding). Alias routes are under
+  `/approval-packages/{package_id}`. `approve` and `reject` only append an entry to
+  `approval_packages/decision_log.jsonl` inside the agent job folder (reviewer, time,
+  package hash); nothing is executed and no option is marked applied. `send_back` requires
+  a comment, reruns the investigation with the comment as human guidance, and creates a new
+  package version. The report opens with a one-screen summary (what broke, why, what to
+  change, confidence) followed by incident, timeline, evidence, rejected causes, options,
+  risks and the trace link.
 - **Bundles**: offline telemetry folders under `bundles/`; paths resolving to `faults/`,
   `eval/`, `traces/`, `tests/`, or `.env` are rejected. See `docs/BUNDLES.md`. The
   profile-driven second-platform proof bundle is `bundles/grid-incident/`.

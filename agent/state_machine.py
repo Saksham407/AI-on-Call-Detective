@@ -76,7 +76,14 @@ from agent.playbooks import (
 )
 from agent.preflight import ensure_database_available
 from agent.prompts import PromptLibrary
-from agent.recommend import build_recommendations, validate_recommendations
+from agent.recommend import (
+    build_model_recommendation_options,
+    build_recommendations,
+    needs_model_recommendation,
+    recommendation_risky_ids,
+    summarize_recommendation_options,
+    validate_recommendations,
+)
 from agent.schemas import (
     AffectedAsset,
     AgentRunResult,
@@ -97,8 +104,10 @@ from agent.schemas import (
     IncidentContext,
     IncidentStatus,
     MissingEvidence,
+    ModelRecommendationOutput,
     PlanTestsOutput,
     RejectedHypothesis,
+    RemediationType,
     RootCause,
     RootCauseCertainty,
     Severity,
@@ -267,6 +276,7 @@ class IncidentAgent:
         self.clock = clock or utc_now
         self.trace = None
         self.incident = None
+        self.human_guidance = None
         self.evidence_store = {}
         self.evidence_order = []
         self.tool_call_history = []
@@ -765,6 +775,9 @@ class IncidentAgent:
                     compact_meta[key] = item
         if compact_meta:
             data["metadata"] = compact_meta
+        guidance = getattr(self, "human_guidance", None)
+        if guidance:
+            data["human_guidance"] = str(guidance)[:2000]
         return data
 
     def _playbook_digest(self, detail="full"):
@@ -2873,6 +2886,20 @@ class IncidentAgent:
             call_max_tokens = min(
                 int(self.settings.diagnosis_max_tokens),
                 max(256, remaining - prompt_estimate - 128),
+            )
+        elif state == "RECOMMEND":
+            remaining = int(self.settings.token_budget) - self.tokens_used
+            prompt_estimate = estimate_tokens(
+                json.dumps(messages, sort_keys=True, default=str)
+            )
+            if remaining - prompt_estimate < 128:
+                raise TokenBudgetReserveReached(
+                    "insufficient token budget for RECOMMEND model fallback "
+                    f"(remaining={remaining}, prompt_estimate={prompt_estimate})"
+                )
+            call_max_tokens = min(
+                int(self.settings.max_tokens),
+                max(256, remaining - prompt_estimate - 64),
             )
         else:
             limit = self._gather_budget_limit()
@@ -5154,6 +5181,54 @@ class IncidentAgent:
         validate_diagnosis(diagnosis, evidence_ids)
         return diagnosis
 
+    def _request_model_recommendation(self, diagnosis):
+        diagnosis_payload = diagnosis.model_dump(mode="json")
+        diagnosis_payload.pop("evidence", None)
+        evidence_payload = []
+        for item in diagnosis.evidence:
+            if not isinstance(item, dict):
+                continue
+            entry = {
+                key: item.get(key)
+                for key in ("id", "source", "arguments", "timestamp", "sha256", "injection_flags")
+                if item.get(key) is not None
+            }
+            content = item.get("masked_content", item.get("content"))
+            try:
+                preview = json.dumps(content, sort_keys=True, default=str)
+            except Exception:
+                preview = str(content)
+            if len(preview) > 1400:
+                preview = preview[:1400] + "...[truncated]"
+            entry["content_preview"] = preview
+            evidence_payload.append(entry)
+        remediation_profile = {}
+        if self.profile is not None:
+            permission_file = self.profile.get("remediation.permission_file")
+            if permission_file:
+                remediation_profile["permission_file"] = permission_file
+        context = wrap_untrusted(
+            {
+                "diagnosis": diagnosis_payload,
+                "evidence": evidence_payload,
+                "lineage": self._lineage_digest(),
+                "profile_remediation": remediation_profile,
+                "known_evidence_ids": [
+                    item.get("id") for item in diagnosis.evidence if isinstance(item, dict)
+                ],
+                "note": (
+                    "Deterministic recommender rules did not fit this unfamiliar cause; "
+                    "propose a read-only option from the cited evidence."
+                ),
+            }
+        )
+        return self._call_model(
+            "RECOMMEND",
+            "recommend",
+            {"context_json": json.dumps(context, indent=2, sort_keys=True, default=str)},
+            ModelRecommendationOutput,
+        )
+
     def _finalize_with_recommendation(self, diagnosis, evidence_ids):
         self.state = AgentState.RECOMMEND
         diagnosis_evidence = {
@@ -5176,6 +5251,7 @@ class IncidentAgent:
         status = "ok"
         error_payload = None
         info = {}
+        model_result = None
         try:
             options, next_checks, info = build_recommendations(
                 diagnosis=diagnosis,
@@ -5188,6 +5264,50 @@ class IncidentAgent:
                 flagged_evidence_ids=self.flagged_evidence_ids,
                 incident=self.incident,
             )
+            if needs_model_recommendation(diagnosis, options):
+                info["model_fallback_attempted"] = True
+                try:
+                    model_result = self._request_model_recommendation(diagnosis)
+                    model_options = build_model_recommendation_options(
+                        model_result.value,
+                        diagnosis,
+                        diagnosis_evidence,
+                        profile=self.profile,
+                        lineage_walk=self.lineage_walk,
+                        roots=roots,
+                        risky_ids=recommendation_risky_ids(
+                            diagnosis, self.flagged_evidence_ids
+                        ),
+                        start_index=1,
+                        max_options=3,
+                    )
+                    if model_options:
+                        alternatives = [
+                            item
+                            for item in options
+                            if item.type in (RemediationType.wait, RemediationType.escalate)
+                        ]
+                        merged = []
+                        for index, item in enumerate((model_options + alternatives)[:3], start=1):
+                            if item.id == f"opt-{index}":
+                                merged.append(item)
+                            else:
+                                merged.append(item.model_copy(update={"id": f"opt-{index}"}))
+                        validate_recommendations(
+                            merged, next_checks, diagnosis, diagnosis_evidence
+                        )
+                        options = merged
+                        info = summarize_recommendation_options(
+                            options, next_checks, inconclusive=False
+                        )
+                    info["model_fallback_attempted"] = True
+                    info["model_fallback_used"] = True
+                    info["model_fallback_proposals"] = len(model_result.value.options)
+                    info["model_fallback_options"] = len(model_options)
+                except Exception as exc:
+                    info["model_fallback_error"] = (
+                        f"{type(exc).__name__}: {redact_text(str(exc))[:300]}"
+                    )
             validate_recommendations(options, next_checks, diagnosis, diagnosis_evidence)
             updated = diagnosis.model_copy(
                 update={"recommendations": options, "next_checks": next_checks}
@@ -5211,9 +5331,9 @@ class IncidentAgent:
                 else "RECOMMEND failed to build a valid recommendation package."
             ),
             evidence_ids=list(evidence_ids),
-            tokens=TokenUsage(),
-            latency_ms=0.0,
-            model=None,
+            tokens=model_result.usage if model_result is not None else TokenUsage(),
+            latency_ms=model_result.latency_ms if model_result is not None else 0.0,
+            model=model_result.model if model_result is not None else None,
             error=error_payload,
             attributes={
                 **(info or {}),
@@ -5246,11 +5366,14 @@ class IncidentAgent:
             replay=self.replay,
         )
 
-    def run(self, incident):
+    def run(self, incident, human_guidance=None):
         if isinstance(incident, IncidentContext):
             self.incident = incident
         else:
             self.incident = IncidentContext.model_validate(incident)
+        self.human_guidance = (
+            str(human_guidance).strip()[:4000] if human_guidance else None
+        ) or None
         started = self._now()
         trace_id = f"trc-{started.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
         self.trace = TraceWriter(
@@ -5298,6 +5421,20 @@ class IncidentAgent:
         self.rejected_write_attempts = []
         self._wall_started_monotonic = time.monotonic()
         self.loop_backs = 0
+        if self.human_guidance:
+            self._emit(
+                "HUMAN_GUIDANCE",
+                state="TRIAGE",
+                status="ok",
+                decision_summary="Human reviewer guidance supplied for this rerun.",
+                tokens=TokenUsage(),
+                latency_ms=0.0,
+                model=None,
+                attributes={
+                    "guidance": self.human_guidance,
+                    "source": "send_back_comment",
+                },
+            )
         try:
             self._bootstrap_standard_evidence()
         except ToolCallLimitExceeded:
@@ -6546,6 +6683,7 @@ def run_agent(
     record_responses_path=None,
     prompt_version=None,
     bundle_dir=None,
+    human_guidance=None,
 ):
     agent = IncidentAgent(
         settings=settings,
@@ -6558,4 +6696,4 @@ def run_agent(
         prompt_version=prompt_version,
         bundle_dir=bundle_dir,
     )
-    return agent.run(incident)
+    return agent.run(incident, human_guidance=human_guidance)

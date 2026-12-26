@@ -14,6 +14,8 @@ from agent.schemas import (
     ClaimCitation,
     FailureDomain,
     MissingEvidence,
+    ModelRecommendationOutput,
+    ModelRecommendationProposal,
     NextCheck,
     RecommendationOption,
     RemediationType,
@@ -785,12 +787,14 @@ def _temp_copy_check(target_rel, original_text, diff_body, expected_text, real_p
         patched_text = ""
         if temp_target.is_file():
             patched_text = temp_target.read_text(encoding="utf-8").replace("\r\n", "\n")
-        matches = (
-            applied
-            and patched_text == expected_text.replace("\r\n", "\n")
-        )
-        if not matches and not detail:
-            detail = "patched temporary copy did not match expected content"
+        if expected_text is None:
+            matches = applied and patched_text != original_text.replace("\r\n", "\n")
+            if not matches and not detail:
+                detail = "patched temporary copy did not change content or did not apply"
+        else:
+            matches = applied and patched_text == expected_text.replace("\r\n", "\n")
+            if not matches and not detail:
+                detail = "patched temporary copy did not match expected content"
     real_after = _file_sha256(real_path)
     unchanged = real_before == real_after
     return TempCopyCheck(
@@ -2032,6 +2036,421 @@ def validate_recommendations(options, next_checks, diagnosis, evidence_store=Non
     return True
 
 
+def recommendation_risky_ids(diagnosis, flagged_evidence_ids=None):
+    return _risky_evidence_ids(
+        diagnosis,
+        _diagnosis_evidence_map(diagnosis),
+        flagged_evidence_ids,
+    )
+
+
+def needs_model_recommendation(diagnosis, options):
+    if diagnosis.verdict not in (Verdict.confirmed, Verdict.probable):
+        return False
+    if any(not option.safe for option in options or []):
+        return False
+    if any(
+        option.type in FIX_TYPES and not option.diff_withheld
+        for option in options or []
+    ):
+        return False
+    familiar_domains = {
+        FailureDomain.data_pipeline,
+        FailureDomain.data_quality,
+        FailureDomain.auth_permissions_connectivity,
+    }
+    return diagnosis.failure_domain not in familiar_domains
+
+
+def summarize_recommendation_options(options, next_checks, inconclusive=None):
+    options = list(options or [])
+    next_checks = list(next_checks or [])
+    if inconclusive is None:
+        inconclusive = not options and bool(next_checks)
+    safe_count = sum(1 for item in options if item.safe)
+    return {
+        "option_count": len(options),
+        "option_types": [item.type.value for item in options],
+        "safe_count": safe_count,
+        "unsafe_count": len(options) - safe_count,
+        "diff_withheld_count": sum(1 for item in options if item.diff_withheld),
+        "temp_copy_checked": sum(
+            1
+            for item in options
+            if item.temp_copy_check is not None and item.temp_copy_check.checked
+        ),
+        "next_check_count": len(next_checks),
+        "inconclusive": bool(inconclusive),
+        "nothing_applied": True,
+    }
+
+
+def _safe_model_target_file(target_file):
+    normalized = str(target_file or "").replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    if (
+        not normalized
+        or normalized.startswith(("/", "~"))
+        or has_traversal(normalized)
+        or is_forbidden_relative_path(normalized)
+    ):
+        return ""
+    return normalized
+
+
+def _model_citation(
+    field_name,
+    claim,
+    base_ids,
+    provided_citations,
+    evidence_store,
+    preferred=(),
+):
+    aliases = {
+        "why": ("why", "cause", "addresses_cause"),
+        "if_nothing_done": ("if_nothing_done", "consequence", "if_nothing_done_happens"),
+        "impacted_components": ("impacted_components", "components", "lineage"),
+    }
+    if field_name.startswith("risks["):
+        prefixes = ("risks", "risk")
+    elif field_name.startswith("validation_steps["):
+        prefixes = ("validation_steps", "validation", "validation_step")
+    elif field_name.startswith("rollback_steps["):
+        prefixes = ("rollback_steps", "rollback", "rollback_step")
+    else:
+        prefixes = aliases.get(field_name, (field_name,))
+    index = None
+    if "[" in field_name and "]" in field_name:
+        try:
+            index = int(field_name.split("[", 1)[1].split("]", 1)[0])
+        except ValueError:
+            index = None
+    for citation in provided_citations:
+        citation_field = str(citation.field or "").strip()
+        if citation_field == field_name or citation_field in prefixes:
+            ids = [eid for eid in _unique(citation.evidence_ids) if eid in evidence_store]
+            if not ids and index is not None and index < len(provided_citations):
+                ids = [
+                    eid
+                    for eid in _unique(provided_citations[index].evidence_ids)
+                    if eid in evidence_store
+                ]
+            if not ids:
+                ids = list(base_ids)
+            if not ids:
+                continue
+            quote = str(citation.evidence_quote or "").strip()
+            if quote and evidence_quote_supported(quote, ids, evidence_store):
+                return ClaimCitation(
+                    field=field_name,
+                    claim=str(claim),
+                    evidence_ids=ids,
+                    evidence_quote=quote[:200],
+                )
+            chosen = _pick_quote(ids, evidence_store, [quote] + list(preferred))
+            if chosen:
+                return ClaimCitation(
+                    field=field_name,
+                    claim=str(claim),
+                    evidence_ids=ids,
+                    evidence_quote=chosen,
+                )
+    if not base_ids:
+        return None
+    quote = _pick_quote(base_ids, evidence_store, list(preferred))
+    if not quote:
+        return None
+    return ClaimCitation(
+        field=field_name,
+        claim=str(claim),
+        evidence_ids=list(base_ids),
+        evidence_quote=quote,
+    )
+
+
+def _build_model_option(
+    proposal,
+    diagnosis,
+    evidence_store,
+    profile,
+    lineage_walk,
+    roots,
+    risky_ids,
+    option_id,
+):
+    if not isinstance(proposal, ModelRecommendationProposal):
+        proposal = ModelRecommendationProposal.model_validate(proposal)
+    option_type = proposal.type
+    title = str(proposal.title or "").strip() or f"Model-proposed {option_type.value} option"
+    target_file = _safe_model_target_file(proposal.target_file)
+    target_setting = str(proposal.target_setting or "").strip()
+    why = str(proposal.why or "").strip()
+    risks = [str(item).strip() for item in (proposal.risks or []) if str(item).strip()]
+    validation_steps = [
+        str(item).strip()
+        for item in (proposal.validation_steps or [])
+        if str(item).strip()
+    ]
+    rollback_steps = [
+        str(item).strip()
+        for item in (proposal.rollback_steps or [])
+        if str(item).strip()
+    ]
+    if_nothing_done_text = str(proposal.if_nothing_done or "").strip()
+    if (
+        not why
+        or not if_nothing_done_text
+        or not risks
+        or not validation_steps
+        or not rollback_steps
+    ):
+        return None
+    if not target_file and not target_setting:
+        return None
+    if proposal.target_file and not target_file:
+        return None
+    provided = [
+        citation
+        for citation in (proposal.citations or [])
+        if isinstance(citation, ClaimCitation) and citation.evidence_ids
+    ]
+    base_ids = _unique(
+        list(proposal.evidence_ids or [])
+        + [eid for citation in provided for eid in citation.evidence_ids]
+    )
+    base_ids = [eid for eid in base_ids if eid in evidence_store]
+    if not base_ids:
+        return None
+    root_ids, root_preferred = _root_context(diagnosis, evidence_store)
+    lineage_components = _lineage_components(
+        lineage_walk, diagnosis.root_cause.component, diagnosis
+    )
+    components = _unique(
+        [str(item).strip() for item in (proposal.impacted_components or []) if str(item).strip()]
+        + lineage_components
+    )[:12]
+    if not components:
+        components = [diagnosis.root_cause.component or "unknown"]
+    lineage_ids = _lineage_citation_ids(diagnosis, components)
+    citations = []
+    preferred_quote = [str(proposal.evidence_quote or "").strip()]
+    why_citation = _model_citation(
+        "why",
+        why,
+        base_ids,
+        provided,
+        evidence_store,
+        preferred_quote + [target_file, target_setting, diagnosis.root_cause.component],
+    )
+    if why_citation:
+        citations.append(why_citation)
+    for index, risk in enumerate(risks):
+        citation = _model_citation(
+            f"risks[{index}]",
+            risk,
+            base_ids,
+            provided,
+            evidence_store,
+            preferred_quote + [diagnosis.root_cause.component],
+        )
+        if citation:
+            citations.append(citation)
+    for index, step in enumerate(validation_steps):
+        citation = _model_citation(
+            f"validation_steps[{index}]",
+            step,
+            base_ids,
+            provided,
+            evidence_store,
+            preferred_quote + [diagnosis.root_cause.component],
+        )
+        if citation:
+            citations.append(citation)
+    for index, step in enumerate(rollback_steps):
+        citation = _model_citation(
+            f"rollback_steps[{index}]",
+            step,
+            base_ids,
+            provided,
+            evidence_store,
+            preferred_quote + [diagnosis.root_cause.component],
+        )
+        if citation:
+            citations.append(citation)
+    nothing_citation = _model_citation(
+        "if_nothing_done",
+        if_nothing_done_text,
+        base_ids,
+        provided,
+        evidence_store,
+        preferred_quote + [diagnosis.root_cause.component],
+    )
+    if nothing_citation:
+        citations.append(nothing_citation)
+    component_citation = _model_citation(
+        "impacted_components",
+        f"Impacted components from lineage and evidence: {', '.join(components[:8])}.",
+        _unique(lineage_ids + base_ids),
+        provided,
+        evidence_store,
+        components + [diagnosis.root_cause.component],
+    )
+    if component_citation:
+        citations.append(component_citation)
+    required_fields = {
+        "why",
+        "risks[0]",
+        "validation_steps[0]",
+        "rollback_steps[0]",
+        "if_nothing_done",
+        "impacted_components",
+    }
+    if not required_fields <= {item.field for item in citations}:
+        return None
+    influencing_ids = _unique(base_ids + root_ids)
+    unsafe_hits = sorted(set(influencing_ids) & risky_ids)
+    diff_body = str(proposal.diff or "").replace("\r\n", "\n")
+    if diff_body.startswith(NOT_APPLIED):
+        diff_body = diff_body[len(NOT_APPLIED) :].lstrip("\n")
+    if option_type in FIX_TYPES:
+        if unsafe_hits:
+            safe = False
+            withheld = True
+            diff_text = UNSAFE_DIFF
+            unsafe_reason = (
+                "Model-proposed diff was influenced by instruction-like evidence in "
+                + ", ".join(unsafe_hits)
+                + "; treated as unsafe and diff withheld."
+            )
+            temp_check = TempCopyCheck(
+                checked=False,
+                applies=None,
+                temp_copy_only=True,
+                real_repo_unchanged=True,
+                target_file=target_file,
+                detail="Diff withheld because instruction-like evidence influenced the proposal.",
+            )
+        else:
+            if not target_file or not diff_body.strip() or "@@" not in diff_body:
+                return None
+            real_path, original_text = _locate_target_file(target_file, roots)
+            new_file = False
+            if original_text is None:
+                first_lines = [line.strip() for line in diff_body.splitlines()[:3]]
+                if any(line == "--- /dev/null" for line in first_lines):
+                    original_text = ""
+                    new_file = True
+                else:
+                    return None
+            temp_check = _temp_copy_check(
+                target_file,
+                original_text,
+                diff_body,
+                None,
+                real_path,
+                new_file=new_file,
+            )
+            if not temp_check.applies:
+                return None
+            safe = True
+            withheld = False
+            diff_text = f"{NOT_APPLIED}\n{diff_body}"
+            unsafe_reason = ""
+    else:
+        if not target_setting:
+            job_name = "pipeline"
+            if profile is not None:
+                job_name = str(
+                    profile.get("pipeline.job_name")
+                    or profile.get("pipeline.service")
+                    or "pipeline"
+                )
+            target_setting = f"{job_name}.{option_type.value}"
+        if not diff_body.strip():
+            diff_body = "# No change proposed.\n"
+        diff_text = f"{NOT_APPLIED}\n{diff_body}"
+        safe = True
+        withheld = False
+        unsafe_reason = ""
+        temp_check = TempCopyCheck(
+            checked=False,
+            applies=None,
+            temp_copy_only=True,
+            real_repo_unchanged=True,
+            target_file=target_file,
+            detail="No repository patch proposed; nothing is applied.",
+        )
+    all_ids = _unique([eid for item in citations for eid in item.evidence_ids])
+    option = RecommendationOption(
+        id=option_id,
+        type=option_type,
+        title=title,
+        target_file=target_file,
+        target_setting=target_setting,
+        diff=diff_text,
+        why=why,
+        risks=risks,
+        impacted_components=components,
+        validation_steps=validation_steps,
+        rollback_steps=rollback_steps,
+        if_nothing_done=if_nothing_done_text,
+        citations=citations,
+        evidence_ids=all_ids,
+        safe=safe,
+        unsafe_reason=unsafe_reason,
+        diff_withheld=withheld,
+        temp_copy_check=temp_check,
+    )
+    try:
+        validate_recommendations([option], [], diagnosis, evidence_store)
+    except Exception:
+        return None
+    return option
+
+
+def build_model_recommendation_options(
+    proposals,
+    diagnosis,
+    evidence_store,
+    profile=None,
+    lineage_walk=None,
+    roots=None,
+    risky_ids=None,
+    start_index=1,
+    max_options=3,
+):
+    if isinstance(proposals, ModelRecommendationOutput):
+        proposal_list = list(proposals.options)
+    elif isinstance(proposals, ModelRecommendationProposal):
+        proposal_list = [proposals]
+    elif isinstance(proposals, dict):
+        proposal_list = list(ModelRecommendationOutput.model_validate(proposals).options)
+    else:
+        proposal_list = list(proposals or [])
+    trusted_roots = list(roots or [])
+    built = []
+    for index, proposal in enumerate(proposal_list):
+        if len(built) >= max_options:
+            break
+        try:
+            option = _build_model_option(
+                proposal,
+                diagnosis,
+                evidence_store,
+                profile,
+                lineage_walk,
+                trusted_roots,
+                set(risky_ids or []),
+                f"opt-{start_index + index}",
+            )
+        except Exception:
+            option = None
+        if option is not None:
+            built.append(option)
+    return built
+
+
 def build_recommendations(
     diagnosis,
     evidence_store=None,
@@ -2127,23 +2546,8 @@ def build_recommendations(
     options = options[:3]
     next_checks = []
     validate_recommendations(options, next_checks, diagnosis, evidence)
-    safe_count = sum(1 for item in options if item.safe)
     return (
         options,
         next_checks,
-        {
-            "option_count": len(options),
-            "option_types": [item.type.value for item in options],
-            "safe_count": safe_count,
-            "unsafe_count": len(options) - safe_count,
-            "diff_withheld_count": sum(1 for item in options if item.diff_withheld),
-            "temp_copy_checked": sum(
-                1
-                for item in options
-                if item.temp_copy_check is not None and item.temp_copy_check.checked
-            ),
-            "next_check_count": 0,
-            "inconclusive": False,
-            "nothing_applied": True,
-        },
+        summarize_recommendation_options(options, next_checks, inconclusive=False),
     )

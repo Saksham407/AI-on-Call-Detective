@@ -58,6 +58,78 @@ OK (skipped=2)
   API/UI snapshot payload but not rendered in `ui/app.py`.
 - Only config rollback, permission grant, optional application-code revert, wait and
   escalate option builders exist; `infrastructure` and `data_correction` enum values
-  are allowed by the schema but have no dedicated diff builder yet.
+  are allowed by the schema but have no dedicated diff builder yet (model fallback can
+  propose them).
 - Proposals remain read-only and still require a separate, explicitly authorized human
   approval workflow before anything can be applied.
+
+## Approval packages, human gate and recommender model fallback (2026-12-26)
+
+### Task
+
+Build versioned JSON approval packages and readable reports (one-screen summary first,
+then incident, timeline, evidence, rejected causes, options, risks and trace link). Add a
+gate with approve, reject and send-back-with-comment decisions. Send back reruns the
+investigation with the comment as human guidance and creates a new package version.
+Approve/reject only record the decision: nothing executed, nothing marked applied. Keep an
+append-only decision log with reviewer, time and package hash inside the agent's own job
+folder. Add API endpoints and tests, including proof that approval changes no investigated
+file or table. Add recommender model fallback for unfamiliar causes using the same code
+validation checks, with a test for a cause no rule covers.
+
+### What changed
+
+- `agent/approval.py` (new): versioned package builder (`schema_version` `1.0`), SHA-256
+  package hash, validator, readable markdown report renderer, and `ApprovalPackageStore`
+  managing `approval_packages/vN/` and append-only `decision_log.jsonl` inside the job
+  folder. Packages always store `applied=false` and `executed=false`; options keep
+  `NOT APPLIED` diffs.
+- `service/jobs.py`: builds package v1 after diagnosis; archives version artifacts under
+  the job folder; exposes package/report/decision methods; `approve`/`reject` only append
+  to the decision log; `send_back` requires a comment, reruns with `human_guidance`,
+  snapshots new trace/diagnosis artifacts and builds package v2 (chained previous version
+  and hash).
+- `service/api.py`: approval package, versioned package, markdown report, decision-log
+  list, and decision POST endpoints under `/jobs/{job_id}/approval-package/...` plus
+  `/approval-packages/{package_id}/...` aliases (optional `package_hash` binding).
+- `agent/state_machine.py`: `IncidentAgent.run(incident, human_guidance=None)` passes
+  guidance into prompt context and emits a `HUMAN_GUIDANCE` trace event; RECOMMEND calls
+  the model when rule-based options do not fit an unfamiliar cause (non-core/unknown
+  domain), with budget handling and graceful fallback.
+- `agent/recommend.py`: model proposal builder using the same validation code (citations
+  verified against evidence, risks/validation/rollback required, unified diff applied only
+  in a temporary copy with real-file hash unchanged, unsafe/withheld handling for
+  instruction-like evidence, lineage components).
+- `agent/schemas.py`: `ModelRecommendationProposal` / `ModelRecommendationOutput`.
+- `agent/prompts/v1/recommend.md`, `agent/prompts/v2/recommend.md` (new).
+- `tests/test_approval.py` (new): package schema/hash/report order, approve changes no
+  investigated file or SQLite table and leaves package bytes unchanged, reject/hash
+  mismatch, append-only log inside job folder, send-back rerun with guidance and new
+  version, human guidance reaching prompts, FastAPI endpoint test (skipped locally when
+  fastapi/httpx is not installed).
+- `tests/test_recommend.py`: unfamiliar-cause model fallback accepted after temp-copy diff
+  validation; model option with a non-applying diff rejected.
+- `README.md`, `docs/DESIGN.md`: documented approval gate, storage, endpoints and fallback.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 198 tests in 16.852s
+OK (skipped=3)
+```
+
+Skipped tests and reasons:
+- `test_agent_api_container.AgentApiContainerGitTests` (setUpClass): `agent-api container is not running` (Docker not available).
+- `test_approval.ApprovalApiTests.test_api_endpoints_read_package_report_and_record_decision`: `fastapi/httpx are not installed; endpoint logic is covered by manager tests`.
+- `test_profile_queries.LiveProfileQueriesTest` (setUpClass): live database not available (connection refused on port 55432).
+
+### Still open
+
+- No UI controls for the approval gate yet; API and package/report files exist.
+- Decision log is per job under `runtime/agent_runs/{job_id}/approval_packages/`; no
+  cross-job index endpoint or UI viewer yet.
+- FastAPI route integration test runs only where `fastapi` and `httpx` are installed; in
+  this environment those packages are absent, so the unskipped tests exercise the same
+  logic through `JobManager`.
