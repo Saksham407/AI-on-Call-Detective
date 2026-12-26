@@ -695,5 +695,151 @@ class ConfirmedVerdictBasisTests(unittest.TestCase):
             )
 
 
+class FailedRunDiagnosisQualityTests(unittest.TestCase):
+    def test_unknown_failure_domain_on_failed_run_is_repaired_from_evidence(self):
+        output = diagnose_confirmed()
+        output["failure_domain"] = "unknown"
+        output["root_cause"]["summary"] = (
+            "The orders_load job could not read shipments because its database "
+            "principal lacked privileges."
+        )
+        output["root_cause"]["mechanism"] = "missing table privilege"
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    output,
+                    skeptic(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(
+                result.diagnosis.failure_domain.value, "auth_permissions_connectivity"
+            )
+            self.assertEqual(
+                result.diagnosis.metadata.incident_status.value, "real_incident"
+            )
+
+    def test_root_cause_that_only_repeats_error_line_is_enriched(self):
+        output = diagnose_confirmed()
+        output["root_cause"]["summary"] = "permission denied for table shipments"
+        output["root_cause"]["mechanism"] = "permission denied for table shipments"
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    output,
+                    skeptic(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            summary = result.diagnosis.root_cause.summary
+            self.assertNotEqual(
+                summary.strip().lower(), "permission denied for table shipments"
+            )
+            self.assertIn("permission denied for table shipments", summary)
+            self.assertNotEqual(
+                result.diagnosis.root_cause.mechanism.strip().lower(),
+                "permission denied for table shipments",
+            )
+            self.assertEqual(
+                result.diagnosis.failure_domain.value, "auth_permissions_connectivity"
+            )
+
+    def test_failed_run_fallback_with_unmatched_error_line_has_concrete_domain(self):
+        registry = connectors(with_error=True)
+
+        def run_history(args):
+            return evidence(
+                "run_history",
+                RUN_EVIDENCE_ID,
+                {
+                    "available": True,
+                    "records": [
+                        {
+                            "run_id": "run-42",
+                            "pipeline_name": "orders_load",
+                            "status": "failed",
+                            "started_at": "2026-01-01T00:00:01Z",
+                            "finished_at": "2026-01-01T00:00:05Z",
+                            "error_message": "the load stopped unexpectedly",
+                        }
+                    ],
+                },
+                args,
+            )
+
+        def logs(args):
+            return evidence(
+                "logs",
+                LOG_EVIDENCE_ID,
+                {
+                    "available": True,
+                    "records": [
+                        {
+                            "ts": "2026-01-01T00:00:05Z",
+                            "run_id": "run-42",
+                            "level": "ERROR",
+                            "event": "ingestion_failed",
+                            "message": "the load stopped unexpectedly",
+                        }
+                    ],
+                },
+                args,
+            )
+
+        registry["run_history"] = DynamicConnector("run_history", run_history)
+        registry["logs"] = DynamicConnector("logs", logs)
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    "not json",
+                    "still not json",
+                    "truncated json {",
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=registry,
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            diagnosis = result.diagnosis
+            self.assertTrue(diagnosis.metadata.fallback)
+            self.assertEqual(diagnosis.failure_domain.value, "data_pipeline")
+            self.assertIn("the load stopped unexpectedly", diagnosis.root_cause.summary)
+            self.assertNotEqual(
+                diagnosis.root_cause.summary.strip().lower(),
+                "the load stopped unexpectedly",
+            )
+            self.assertGreater(
+                len(diagnosis.root_cause.summary),
+                len("Run run-42 failed: the load stopped unexpectedly."),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

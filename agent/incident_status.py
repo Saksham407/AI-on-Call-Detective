@@ -219,6 +219,55 @@ def _detail_for_record(evidence, source, record, kind, run_id_hint=""):
     }
 
 
+def _detail_for_degraded_run(evidence, item):
+    record = item.get("record") if isinstance(item.get("record"), dict) else {}
+    run_id = _first_text(record, ("run_id", "id")) or str(item.get("run_id") or "")
+    pipeline_name = _first_text(
+        record, ("pipeline_name", "pipeline", "job_name", "job", "service")
+    ) or str(item.get("pipeline_name") or "")
+    status = _record_status(record) or str(item.get("status") or "succeeded")
+    timestamp = _record_time(record)
+    started = _run_started_time(record)
+    onset = started or timestamp
+    anomalies = list(item.get("anomalies") or [])
+    labels = {
+        "repeated_retries": "repeated retries",
+        "abnormal_duration": "abnormal duration compared with earlier runs",
+    }
+    anomaly_text = ", ".join(labels.get(code, code.replace("_", " ")) for code in anomalies)
+    quote = _pick_quote(
+        evidence,
+        [run_id, pipeline_name, status, anomaly_text],
+        fallback=run_id or pipeline_name or status or "succeeded",
+    )
+    message = (
+        f"Run {run_id + ' ' if run_id else ''}finished with status {status}"
+        + (f" but showed {anomaly_text}." if anomaly_text else ".")
+    )
+    return {
+        "evidence_id": evidence.get("id") or item.get("evidence_id"),
+        "source": str(evidence.get("source") or "run_history"),
+        "kind": "degraded_run",
+        "run_id": run_id,
+        "pipeline_name": pipeline_name,
+        "status": status,
+        "error_message": "",
+        "message": message,
+        "event": "degraded_run",
+        "level": "warn",
+        "name": "degraded_run",
+        "timestamp": timestamp,
+        "started_at": started,
+        "onset": onset,
+        "quote": quote,
+        "text": message,
+        "anomalies": anomalies,
+        "severity_hint": "low",
+        "retries": item.get("retries") or {},
+        "duration_comparison": item.get("duration_comparison") or {},
+    }
+
+
 def detect_failed_runs(
     evidence_store,
     evidence_order=None,
@@ -330,6 +379,18 @@ def detect_failed_runs(
                 "job_failure_signal",
             )
         )
+    try:
+        from agent.run_analysis import detect_degraded_runs
+
+        degraded_runs = detect_degraded_runs(evidence_store)
+    except Exception:
+        degraded_runs = []
+    for item in degraded_runs:
+        evidence_id = item.get("evidence_id")
+        evidence = evidence_store.get(evidence_id) if evidence_id else None
+        if not isinstance(evidence, dict):
+            evidence = {"id": evidence_id, "source": "run_history"}
+        add(_detail_for_degraded_run(evidence, item))
     if not details and incident is not None:
         metadata = getattr(incident, "metadata", {}) or {}
         if isinstance(metadata, dict):
@@ -389,6 +450,7 @@ def select_primary_detail(failed_details):
     preference = {
         "failed_run": 0,
         "job_failure_signal": 1,
+        "degraded_run": 2,
     }
 
     def score(item):

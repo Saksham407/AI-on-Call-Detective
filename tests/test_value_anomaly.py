@@ -10,7 +10,12 @@ if str(ROOT) not in sys.path:
 
 from agent.config import AgentSettings
 from agent.llm import LLMResponse
-from agent.metric_signals import extract_metric_targets, is_metric_signal
+from agent.metric_signals import (
+    build_assessment,
+    build_volume_counts_sql,
+    extract_metric_targets,
+    is_metric_signal,
+)
 from agent.platform_profile import load_platform_profile
 from agent.schemas import TokenUsage, Verdict
 from agent.state_machine import IncidentAgent
@@ -407,6 +412,76 @@ def skeptic():
 
 
 class ValueAnomalyReconciliationTests(unittest.TestCase):
+    def test_volume_sql_filters_every_layer_by_same_date_and_dimensions(self):
+        profile = load_platform_profile(explicit=ROOT / "config" / "platform_profile.yaml")
+        targets = extract_metric_targets([value_signal()], profile)
+        sql = build_volume_counts_sql(
+            ["2026-12-18", "2026-12-11"], profile=profile, targets=targets
+        )
+        lowered = sql.lower()
+        self.assertEqual(lowered.count("from requested_slices"), 3)
+        self.assertIn("'orbit_freight'", lowered)
+        self.assertIn("'express'", lowered)
+        for layer_date in (
+            "(s.shipped_at at time zone 'utc')::date",
+            "m.summary_date",
+        ):
+            self.assertIn(layer_date, lowered)
+        self.assertIn("'2026-12-11'::date", lowered)
+        partial = [{**targets[0], "dimensions": {"carrier": "ORBIT_FREIGHT"}}]
+        self.assertEqual(
+            build_volume_counts_sql(["2026-12-18"], profile=profile, targets=partial),
+            "",
+        )
+
+    def test_reconciliation_refuses_unlike_dimension_counts(self):
+        profile = load_platform_profile(explicit=ROOT / "config" / "platform_profile.yaml")
+        target = extract_metric_targets([value_signal()], profile)[0]
+        rows = [
+            {
+                "source_layer": layer,
+                "summary_date": "2026-12-18",
+                "carrier": carrier,
+                "service_level": "express",
+                "shipment_count": 5,
+            }
+            for layer, carrier in (
+                ("source", "ORBIT_FREIGHT"),
+                ("staging", "ORBIT_FREIGHT"),
+                ("mart", "NOVA_POST"),
+            )
+        ]
+        store = {
+            "ev:volume": fake_evidence(
+                "ev:volume", "sql_select", {"available": True, "records": rows}
+            )
+        }
+        assessment = build_assessment(
+            [target],
+            store,
+            "ev:volume",
+            "ev:run_history:runs",
+            None,
+            None,
+            profile=profile,
+        )
+        self.assertFalse(assessment["reconciles_across_layers"])
+        self.assertTrue(assessment["layer_mismatches"])
+        self.assertIsNone(assessment["targets"][0]["mart"])
+        partial_target = {**target, "dimensions": {"carrier": "ORBIT_FREIGHT"}}
+        partial_assessment = build_assessment(
+            [partial_target],
+            store,
+            "ev:volume",
+            "ev:run_history:runs",
+            None,
+            None,
+            profile=profile,
+        )
+        self.assertFalse(partial_assessment["reconciles_across_layers"])
+        for layer in ("source", "staging", "mart"):
+            self.assertIsNone(partial_assessment["targets"][0][layer])
+
     def test_profile_declares_value_and_volume_metric_signals(self):
         profile = load_platform_profile(explicit=ROOT / "config" / "platform_profile.yaml")
         names = set(profile.metric_signal_names())

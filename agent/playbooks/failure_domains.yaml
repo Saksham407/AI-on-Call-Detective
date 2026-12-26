@@ -112,6 +112,10 @@ domains:
       - job failure
       - stalled run
       - ingestion failed
+      - repeated retries
+      - retry
+      - degraded run
+      - abnormal duration
   application_code:
     title: Application code defect
     mechanism: >

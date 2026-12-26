@@ -12,7 +12,7 @@ from agent.config import AgentSettings
 from agent.llm import LLMResponse
 from agent.platform_profile import load_platform_profile
 from agent.run_analysis import analyze_failed_run
-from agent.schemas import TokenUsage
+from agent.schemas import Severity, TokenUsage
 from agent.state_machine import IncidentAgent
 
 
@@ -38,7 +38,340 @@ def evidence(source, evidence_id, records):
     }
 
 
+class DynamicConnector:
+    def __init__(self, name, handler):
+        self.name = name
+        self.description = name
+        self.handler = handler
+        self.calls = []
+
+    def validate_arguments(self, arguments):
+        return dict(arguments or {})
+
+    def run(self, arguments=None, **kwargs):
+        arguments = dict(arguments or {})
+        self.calls.append(arguments)
+        return self.handler(arguments)
+
+
+class ScriptedClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+        self.message_log = []
+
+    def chat(self, messages, **kwargs):
+        self.calls += 1
+        self.message_log.append(messages)
+        item = self.responses.pop(0)
+        content = item if isinstance(item, str) else json.dumps(item)
+        return LLMResponse(
+            content=content,
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20),
+            latency_ms=1.0,
+            model="fake-model",
+            raw={},
+        )
+
+
+def succeeded_runs(latest_retry_count=None, latest_duration=180000):
+    records = [
+        {
+            "run_id": "run-latest",
+            "pipeline_name": "orders_load",
+            "status": "succeeded",
+            "started_at": "2026-01-03T01:00:00Z",
+            "finished_at": "2026-01-03T01:05:00Z",
+            "duration_ms": latest_duration,
+        },
+        {
+            "run_id": "run-good-1",
+            "pipeline_name": "orders_load",
+            "status": "succeeded",
+            "started_at": "2026-01-02T01:00:00Z",
+            "finished_at": "2026-01-02T01:03:00Z",
+            "duration_ms": 180000,
+        },
+        {
+            "run_id": "run-good-2",
+            "pipeline_name": "orders_load",
+            "status": "succeeded",
+            "started_at": "2026-01-01T01:00:00Z",
+            "finished_at": "2026-01-01T01:04:00Z",
+            "duration_ms": 200000,
+        },
+    ]
+    if latest_retry_count is not None:
+        records[0]["retry_count"] = latest_retry_count
+    return records
+
+
+def degraded_connectors(records, retry_logs=0):
+    logs = [
+        {
+            "run_id": "run-latest",
+            "timestamp": f"2026-01-03T01:01:0{index}Z",
+            "level": "WARN",
+            "event": "retry_scheduled",
+            "message": f"retry attempt {index + 1} scheduled",
+        }
+        for index in range(retry_logs)
+    ]
+
+    def run_history(args):
+        return evidence("run_history", "ev:run_history:runs", records)
+
+    def log_handler(args):
+        return evidence("logs", "ev:logs:latest", logs)
+
+    return {
+        "run_history": DynamicConnector("run_history", run_history),
+        "logs": DynamicConnector("logs", log_handler),
+    }
+
+
+def degraded_responses():
+    return [
+        {
+            "incident_summary": "Orders load completed with anomalies.",
+            "primary_symptom": "orders load degraded",
+            "affected_components": ["orders_load"],
+            "initial_hypothesis_areas": ["performance", "no incident"],
+            "recommended_connectors": ["run_history", "logs"],
+            "playbook_ids": ["data_pipeline"],
+        },
+        {
+            "hypotheses": [
+                {
+                    "id": "hyp-1",
+                    "statement": "The successful run degraded due to retries or duration.",
+                    "failure_domain": "data_pipeline",
+                    "component": "orders_load",
+                    "mechanism": "run degradation",
+                    "trigger": "unknown",
+                    "predictions": ["run history shows anomalies"],
+                    "disproof": ["normal duration and no retries"],
+                    "is_no_incident": False,
+                    "prior": 0.4,
+                },
+                {
+                    "id": "hyp-2",
+                    "statement": "No incident occurred.",
+                    "failure_domain": "unknown",
+                    "component": "orders_load",
+                    "mechanism": "normal variation",
+                    "trigger": "none",
+                    "predictions": ["normal run"],
+                    "disproof": ["anomalies observed"],
+                    "is_no_incident": True,
+                    "prior": 0.3,
+                },
+                {
+                    "id": "hyp-3",
+                    "statement": "An upstream dependency caused the delay.",
+                    "failure_domain": "dependency",
+                    "component": "orders_load",
+                    "mechanism": "dependency slowness",
+                    "trigger": "unknown",
+                    "predictions": ["dependency errors"],
+                    "disproof": ["no dependency evidence"],
+                    "is_no_incident": False,
+                    "prior": 0.3,
+                },
+            ]
+        },
+        {
+            "decision_summary": "Check run logs.",
+            "tool_call": {
+                "tool": "logs",
+                "arguments": {"limit": 5},
+                "rationale": "Confirm anomalies.",
+                "discriminates": {"hyp-1": "anomalies", "hyp-2": "none"},
+                "separation_score": 0.5,
+                "targets": ["hyp-1", "hyp-2"],
+            },
+        },
+        {
+            "decision_summary": "Still evaluating.",
+            "evaluations": [
+                {
+                    "hypothesis_id": "hyp-1",
+                    "status": "active",
+                    "score": 0.5,
+                    "supporting_evidence_ids": [],
+                    "contradicting_evidence_ids": [],
+                    "missing_evidence": [],
+                    "rationale": "Pending diagnosis.",
+                },
+                {
+                    "hypothesis_id": "hyp-2",
+                    "status": "active",
+                    "score": 0.3,
+                    "supporting_evidence_ids": [],
+                    "contradicting_evidence_ids": [],
+                    "missing_evidence": [],
+                    "rationale": "Pending diagnosis.",
+                },
+                {
+                    "hypothesis_id": "hyp-3",
+                    "status": "active",
+                    "score": 0.2,
+                    "supporting_evidence_ids": [],
+                    "contradicting_evidence_ids": [],
+                    "missing_evidence": [],
+                    "rationale": "Pending diagnosis.",
+                },
+            ],
+            "stop": False,
+            "selected_hypothesis_id": None,
+        },
+        {
+            "verdict": "inconclusive",
+            "failure_domain": "unknown",
+            "severity": "info",
+            "root_cause": {
+                "summary": "Cause is unknown.",
+                "component": "unknown",
+                "mechanism": "unknown",
+                "trigger": "unknown",
+                "onset_at": None,
+                "evidence_ids": [],
+            },
+            "causal_chain": [],
+            "timeline": [],
+            "affected_assets": [],
+            "confidence": {"level": "low", "score": 0.1, "reasons": ["unknown"]},
+            "rejected_hypotheses": [],
+            "missing_evidence": [
+                {
+                    "description": "Cause unknown.",
+                    "importance": "high",
+                    "would_change_verdict": False,
+                    "attempted_sources": ["logs"],
+                    "related_hypothesis_ids": [],
+                    "how_to_get": "Inspect logs.",
+                }
+            ],
+            "decision_summary": "Inconclusive.",
+        },
+        {
+            "assessment": "No contradictions.",
+            "verdict": "uncontradicted",
+            "contradictions": [],
+            "unsupported_claims": [],
+            "missing_evidence": [],
+            "residual_uncertainty": [],
+        },
+    ]
+
+
 class FailedRunAnalysisTests(unittest.TestCase):
+    def test_succeeded_run_repeated_retries_is_detected_as_degraded(self):
+        profile = load_platform_profile(
+            explicit=ROOT / "config" / "platform_profile.yaml"
+        )
+        store = {
+            "ev:run_history:runs": evidence(
+                "run_history",
+                "ev:run_history:runs",
+                succeeded_runs(latest_retry_count=3),
+            ),
+            "ev:logs:latest": evidence(
+                "logs",
+                "ev:logs:latest",
+                [
+                    {
+                        "run_id": "run-latest",
+                        "timestamp": "2026-01-03T01:01:00Z",
+                        "level": "WARN",
+                        "event": "retry_scheduled",
+                        "message": "retry attempt 1 scheduled",
+                    },
+                    {
+                        "run_id": "run-latest",
+                        "timestamp": "2026-01-03T01:02:00Z",
+                        "level": "WARN",
+                        "event": "retry_scheduled",
+                        "message": "retry attempt 2 scheduled",
+                    },
+                ],
+            ),
+        }
+        analysis = analyze_failed_run(store, profile=profile)
+        self.assertEqual(analysis["incident_kind"], "degraded_run")
+        self.assertEqual(analysis["degraded_run"]["run_id"], "run-latest")
+        self.assertEqual(analysis["degraded_run"]["severity_hint"], "low")
+        self.assertIn("repeated_retries", analysis["degraded_run"]["anomalies"])
+        self.assertIn("RETRIES", analysis["summary"])
+
+    def test_succeeded_run_abnormal_duration_is_detected_as_degraded(self):
+        profile = load_platform_profile(
+            explicit=ROOT / "config" / "platform_profile.yaml"
+        )
+        store = {
+            "ev:run_history:runs": evidence(
+                "run_history",
+                "ev:run_history:runs",
+                succeeded_runs(latest_duration=720000),
+            )
+        }
+        analysis = analyze_failed_run(store, profile=profile)
+        self.assertEqual(analysis["incident_kind"], "degraded_run")
+        self.assertEqual(
+            analysis["degraded_run"]["anomalies"], ["abnormal_duration"]
+        )
+        self.assertAlmostEqual(
+            analysis["duration_comparison"]["ratio"], 720000 / 190000
+        )
+
+    def test_degraded_succeeded_run_is_real_low_severity_incident(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = AgentSettings(
+                model="fake-model",
+                workspace_root=root,
+                platform_root=root / "platform",
+                runtime_repo=root / "runtime" / "platform-repo",
+                artifacts_dir=root / "artifacts",
+                token_budget=200000,
+                diagnosis_reserve_tokens=1000,
+                max_tokens=512,
+                max_tool_calls=10,
+                max_rounds=1,
+            )
+            agent = IncidentAgent(
+                settings=settings,
+                llm=ScriptedClient(degraded_responses()),
+                connector_registry=degraded_connectors(
+                    succeeded_runs(latest_duration=720000), retry_logs=2
+                ),
+                trace_path=root / "trace.jsonl",
+            )
+            result = agent.run(
+                {
+                    "incident_id": "INC-DEGRADED-1",
+                    "services": ["orders"],
+                    "assets": ["ops.pipeline_runs"],
+                    "symptom": "orders load completed slowly",
+                    "window": {
+                        "start": "2026-01-03T00:00:00Z",
+                        "end": "2026-01-03T02:00:00Z",
+                    },
+                }
+            )
+            self.assertEqual(
+                result.diagnosis.metadata.incident_status.value, "real_incident"
+            )
+            self.assertEqual(result.diagnosis.severity, Severity.low)
+            self.assertEqual(result.diagnosis.severity_tier, "SEV4")
+            self.assertIn(
+                result.diagnosis.verdict.value, {"confirmed", "probable"}
+            )
+            degraded = result.diagnosis.metadata.run_analysis["degraded_run"]
+            self.assertEqual(degraded["run_id"], "run-latest")
+            self.assertIn("repeated_retries", degraded["anomalies"])
+            self.assertIn("abnormal_duration", degraded["anomalies"])
+
     def test_gathers_full_error_chain_retries_and_compares_good_runs(self):
         store = {
             "ev:run_history:1": evidence(

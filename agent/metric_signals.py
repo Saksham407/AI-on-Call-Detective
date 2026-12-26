@@ -188,7 +188,36 @@ def _layer_date_expression(layer, alias):
     return f"{alias}.{column}"
 
 
-def build_volume_counts_sql(dates, profile=None):
+def _sql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _target_dimension_values(targets, profile):
+    dims = profile.dimensions
+    combinations = []
+    for target in targets or []:
+        if not isinstance(target, dict):
+            continue
+        dimensions = target.get("dimensions")
+        if not isinstance(dimensions, dict):
+            dimensions = {}
+        values = []
+        complete = True
+        for dim in dims:
+            value = dimensions.get(dim)
+            text = "" if value is None else str(value).strip()
+            if not text:
+                complete = False
+                break
+            values.append(text)
+        if complete:
+            marker = tuple(values)
+            if marker not in combinations:
+                combinations.append(marker)
+    return combinations
+
+
+def build_volume_counts_sql(dates, profile=None, targets=None):
     p = _profile(profile)
     standard = p.metric_standard
     layers = p.metric_layers()
@@ -199,13 +228,33 @@ def build_volume_counts_sql(dates, profile=None):
     layer_output = str(standard.get("layer_output_name") or "layer")
     count_output = str(standard.get("count_output_name") or "count")
     dims = p.dimensions
-    values = ", ".join(f"('{value}'::date)" for value in ordered)
+    dimension_values = (
+        _target_dimension_values(targets, p) if targets is not None else []
+    )
+    if targets and dims and not dimension_values:
+        return ""
+    slices = []
+    if dims and dimension_values:
+        for day in ordered:
+            for values_tuple in dimension_values:
+                slices.append((day, values_tuple))
+    values = ", ".join(f"({_sql_literal(value)}::date)" for value in ordered)
+    slice_cte = ""
+    if slices:
+        slice_columns = ", ".join([date_output, *dims])
+        slice_values = ", ".join(
+            "(" + ", ".join(
+                [f"{_sql_literal(day)}::date", *[_sql_literal(value) for value in values]]
+            ) + ")"
+            for day, values in slices
+        )
+        slice_cte = f", requested_slices({slice_columns}) AS (VALUES {slice_values})"
     ctes = []
     for layer in layers:
         name = p.sql_identifier(layer.get("name"))
         table = p.identifier(layer.get("table"))
         alias = p.sql_identifier(layer.get("alias") or "a")
-        if not name or not table:
+        if not name or not table or not alias:
             continue
         date_expr = _layer_date_expression(layer, alias)
         if not date_expr:
@@ -215,13 +264,25 @@ def build_volume_counts_sql(dates, profile=None):
         if not isinstance(dim_columns, dict):
             dim_columns = {}
         dim_selects = []
+        dim_filters = []
+        missing_dimension = False
         for dim in dims:
             col = p.sql_identifier(dim_columns.get(dim), dim)
             if not col:
-                continue
+                missing_dimension = True
+                break
             dim_selects.append(f"{alias}.{col} AS {dim}")
+            dim_filters.append(f"{alias}.{col}")
+        if dims and missing_dimension:
+            continue
+        where_sql = f"{date_expr} IN (SELECT {date_output} FROM requested_dates)"
+        if slices and dims:
+            where_sql += (
+                f" AND ({date_expr}, {', '.join(dim_filters)}) IN "
+                f"(SELECT {', '.join([date_output, *dims])} FROM requested_slices)"
+            )
         select_cols = [
-            f"'{name}' AS {layer_output}",
+            f"{_sql_literal(name)} AS {layer_output}",
             f"{date_expr}::text AS {date_output}",
             *dim_selects,
             f"{count_sql}::bigint AS {count_output}",
@@ -231,15 +292,20 @@ def build_volume_counts_sql(dates, profile=None):
             f"{name}_counts AS (SELECT "
             + ", ".join(select_cols)
             + f" FROM {table} {alias}"
-            + f" WHERE {date_expr} IN (SELECT {date_output} FROM requested_dates)"
+            + f" WHERE {where_sql}"
             + " GROUP BY "
             + ", ".join(str(index) for index in range(1, group_count + 1))
             + ")"
         )
     if not ctes:
         return ""
+    joined_ctes = ", ".join(ctes)
     layer_names = [
-        p.sql_identifier(layer.get("name")) for layer in layers if p.sql_identifier(layer.get("name"))
+        name
+        for name in dict.fromkeys(
+            p.sql_identifier(layer.get("name")) for layer in layers
+        )
+        if name and f"{name}_counts AS" in joined_ctes
     ]
     select_cols = [layer_output, date_output, *[dim for dim in dims], count_output]
     union_sql = " UNION ALL ".join(
@@ -249,8 +315,10 @@ def build_volume_counts_sql(dates, profile=None):
     return (
         f"WITH requested_dates({date_output}) AS (VALUES "
         + values
-        + "), "
-        + ", ".join(ctes)
+        + ")"
+        + slice_cte
+        + ", "
+        + joined_ctes
         + f" {union_sql} ORDER BY {', '.join(order_cols)}"
     )
 
@@ -361,18 +429,21 @@ def parse_layer_rows(records, profile=None):
 
 def _count_for(rows, day, dimensions, layer, p):
     dims = p.dimensions
+    dimensions = dimensions if isinstance(dimensions, dict) else {}
+    wanted = []
+    for dim in dims:
+        value = dimensions.get(dim)
+        text = "" if value is None else str(value).strip()
+        if not text:
+            return None
+        wanted.append(text)
+    wanted_tuple = tuple(wanted)
     total = 0
     matched = False
     for (row_day, row_dims, row_layer), count in rows.items():
         if row_day != day or row_layer != layer:
             continue
-        skip = False
-        for index, dim in enumerate(dims):
-            wanted = dimensions.get(dim)
-            if wanted is not None and row_dims[index] != wanted:
-                skip = True
-                break
-        if skip:
+        if row_dims != wanted_tuple:
             continue
         total += count
         matched = True

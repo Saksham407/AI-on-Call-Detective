@@ -29,6 +29,7 @@ from agent.grouping import (
     signal_run_id,
     signal_timestamp,
 )
+from agent.failure_domains import load_failure_domains
 from agent.impact import assess_impact, compute_severity
 from agent.incident_status import (
     classify_incident_status,
@@ -2765,7 +2766,7 @@ class IncidentAgent:
             )
             return evidence
 
-        volume_sql = build_volume_counts_sql(query_dates, self.profile)
+        volume_sql = build_volume_counts_sql(query_dates, self.profile, targets=targets)
         if volume_sql:
             collect(
                 "metric_layer_counts",
@@ -3168,6 +3169,121 @@ class IncidentAgent:
             flagged_ids=self.flagged_evidence_ids,
         )
 
+    def _degraded_run_details(self):
+        return [
+            item
+            for item in self._failed_run_details()
+            if item.get("kind") == "degraded_run"
+        ]
+
+    def _infer_failed_run_domain(self, details=None):
+        details = list(details if details is not None else self._failed_run_details())
+        bits = []
+        for item in details:
+            bits.extend(
+                str(item.get(key) or "")
+                for key in (
+                    "error_message",
+                    "message",
+                    "event",
+                    "name",
+                    "text",
+                    "status",
+                )
+            )
+        analysis = self.run_analysis or {}
+        for item in analysis.get("error_chain") or []:
+            bits.extend(
+                str(item.get(key) or "")
+                for key in ("event", "message", "level")
+            )
+        for key in ("failed_run", "degraded_run", "anomalous_run"):
+            item = analysis.get(key)
+            if isinstance(item, dict):
+                bits.extend(str(item.get(value) or "") for value in ("error", "status"))
+                bits.extend(str(value) for value in item.get("anomalies") or [])
+        if self.incident is not None:
+            bits.append(str(self.incident.symptom or ""))
+        inferred = infer_failure_domain_from_text(" ".join(bits))
+        if inferred == "unknown" and details:
+            kinds = {item.get("kind") for item in details}
+            if kinds & {"failed_run", "job_failure_signal", "degraded_run"}:
+                inferred = "data_pipeline"
+        return inferred
+
+    def _root_cause_echoes_error(self, output, details):
+        primary = select_primary_detail(details)
+        if not primary:
+            return False
+        error_text = str(
+            primary.get("error_message") or primary.get("message") or ""
+        ).strip()
+        if not error_text or error_text.lower() in {"failed", "error", "succeeded"}:
+            return False
+        run_id = str(primary.get("run_id") or "").strip().lower()
+
+        def residual(value):
+            text = re.sub(r"\s+", " ", str(value or "").strip().strip("\"'`")).lower()
+            if run_id:
+                text = text.replace(run_id, " ")
+            text = re.sub(
+                r"\b(run|pipeline|job|failed|failure|error|error_message|status|"
+                r"succeeded|message|with|the|a|an|in|of|for|on|at|to|because|due)\b",
+                " ",
+                text,
+            )
+            return re.sub(r"\s+", " ", text).strip(" .,:;\"'`()[]{}")
+
+        wanted = residual(error_text)
+        if not wanted:
+            return False
+        fields = [
+            residual(output.root_cause.summary),
+            residual(output.root_cause.mechanism),
+        ]
+        return any(
+            field and (field == wanted or field in wanted or wanted in field)
+            for field in fields
+        )
+
+    def _failure_domain_text(self, domain, details=None):
+        catalog = load_failure_domains()
+        item = catalog.get(domain) or {}
+        title = str(item.get("title") or domain or "failure").strip()
+        mechanism = str(item.get("mechanism") or "").strip()
+        return title, mechanism
+
+    def _run_analysis_context(self):
+        analysis = dict(self.run_analysis or {})
+        if not analysis:
+            try:
+                analysis = analyze_failed_run(self.evidence_store, profile=self.profile)
+            except Exception:
+                analysis = {}
+        return analysis
+
+    def _context_failure_suffix(self, analysis, degraded=False):
+        parts = []
+        chain = analysis.get("error_chain") or []
+        chain_bits = []
+        for item in chain:
+            event = str(item.get("event") or item.get("level") or "").strip()
+            message = str(item.get("message") or "").strip()
+            label = ": ".join(bit for bit in (event, message) if bit)
+            if label and label not in chain_bits:
+                chain_bits.append(label)
+        if chain_bits:
+            parts.append("Observed log chain: " + " -> ".join(chain_bits[:3]) + ".")
+        retries = analysis.get("retries") or {}
+        if retries.get("repeated") or degraded:
+            if retries.get("log_count") or retries.get("run_fields"):
+                parts.append("The run recorded repeated retries.")
+        comparison = analysis.get("duration_comparison") or {}
+        ratio = comparison.get("ratio")
+        if ratio is not None and ratio >= 2.0:
+            parts.append("Its duration was abnormally longer than earlier successful runs.")
+        return " ".join(dict.fromkeys(parts))
+
     def _symptom_time_hint(self):
         metadata = self.incident.metadata if self.incident else {}
         if isinstance(metadata, dict):
@@ -3249,6 +3365,7 @@ class IncidentAgent:
                 )
         if details:
             primary = select_primary_detail(details)
+            degraded = primary.get("kind") == "degraded_run"
             evidence_ids = []
             for item in [primary] + details:
                 evidence_id = item.get("evidence_id")
@@ -3275,22 +3392,66 @@ class IncidentAgent:
             pipeline_name = str(
                 primary.get("pipeline_name") or self._failed_job_name() or "pipeline"
             ).strip()
-            status = str(primary.get("status") or "failed").strip()
-            error_text = str(
-                primary.get("error_message")
-                or primary.get("message")
-                or primary.get("text")
-                or ""
-            ).strip()
-            if error_text and error_text.lower() not in {"failed", "error", status.lower()}:
+            status = str(primary.get("status") or ("succeeded" if degraded else "failed")).strip()
+            analysis = self._run_analysis_context()
+            inferred_domain = self._infer_failed_run_domain(details)
+            try:
+                failure_domain = FailureDomain(inferred_domain)
+            except Exception:
+                failure_domain = FailureDomain.unknown
+            domain_title, domain_mechanism = self._failure_domain_text(
+                failure_domain.value
+            )
+            mechanism_sentence = domain_mechanism.split(". ")[0].strip().rstrip(".") + "."
+            context_suffix = self._context_failure_suffix(analysis, degraded=degraded)
+            anomaly_labels = {
+                "repeated_retries": "repeated retries",
+                "abnormal_duration": "abnormal duration compared with earlier runs",
+            }
+            anomalies = [
+                anomaly_labels.get(code, str(code).replace("_", " "))
+                for code in (primary.get("anomalies") or [])
+            ]
+            if degraded:
+                error_text = ""
+                anomaly_text = " and ".join(anomalies) or "degraded execution"
                 summary = (
-                    f"Run {run_id + ' ' if run_id else ''}failed: {error_text}."
+                    f"Run {run_id + ' ' if run_id else ''}finished with status {status} "
+                    f"but showed {anomaly_text}."
                 )
+                if context_suffix:
+                    summary = f"{summary} {context_suffix}"
+                mechanism = (
+                    f"{domain_title}: the run completed with status {status} while "
+                    f"showing {anomaly_text}."
+                )
+                severity = Severity.low
             else:
-                summary = (
-                    f"Pipeline run {run_id + ' ' if run_id else ''}terminated with "
-                    f"status {status}."
+                error_text = str(
+                    primary.get("error_message")
+                    or primary.get("message")
+                    or primary.get("text")
+                    or ""
+                ).strip()
+                summary_parts = [
+                    f"Run {run_id + ' ' if run_id else ''}ended with status {status}.",
+                    f"{domain_title}: {mechanism_sentence}",
+                ]
+                if error_text and error_text.lower() not in {
+                    "failed",
+                    "error",
+                    status.lower(),
+                }:
+                    summary_parts.append(f"Recorded failure: {error_text}.")
+                if context_suffix:
+                    summary_parts.append(context_suffix)
+                summary = " ".join(summary_parts).strip()
+                mechanism = (
+                    f"{domain_title}: {error_text}"
+                    if error_text and error_text.lower() not in {"failed", "error", status.lower()}
+                    else f"{domain_title}: run status {status}"
                 )
+                severity = self.incident.severity or Severity.high
             onset = primary.get("onset") or next(
                 (item.get("onset") for item in details if item.get("onset")), None
             )
@@ -3300,21 +3461,6 @@ class IncidentAgent:
                 onset = symptom_time or self.incident.window_start or now
             elif symptom_time is not None and onset > symptom_time:
                 onset = symptom_time
-            domain_text = " ".join(
-                str(value or "")
-                for value in (
-                    error_text,
-                    primary.get("event"),
-                    primary.get("name"),
-                    self.incident.symptom if self.incident else "",
-                )
-            )
-            try:
-                failure_domain = FailureDomain(
-                    infer_failure_domain_from_text(domain_text)
-                )
-            except Exception:
-                failure_domain = FailureDomain.unknown
             affected_asset = (
                 (self.incident.assets[0] if self.incident and self.incident.assets else "")
                 or self.profile.table("run_history")
@@ -3332,7 +3478,9 @@ class IncidentAgent:
                     stamp = onset
                 if symptom_time is not None and stamp > symptom_time:
                     stamp = symptom_time
-                item_quote = str(item.get("quote") or quote or "failed")
+                item_quote = str(item.get("quote") or quote or (
+                    "succeeded" if item.get("kind") == "degraded_run" else "failed"
+                ))
                 item_eid = item.get("evidence_id")
                 if not item_eid or item_eid not in self.evidence_store:
                     item_eid = evidence_ids[0] if evidence_ids else None
@@ -3360,7 +3508,9 @@ class IncidentAgent:
                     TimelineEntry(
                         timestamp=onset,
                         phase=TimelinePhase.onset,
-                        description=f"Pipeline run failed: {quote}",
+                        description=(
+                            f"Pipeline run {status}: {quote}"
+                        ),
                         service=service,
                         asset=affected_asset,
                         evidence_ids=evidence_ids[:1],
@@ -3375,7 +3525,7 @@ class IncidentAgent:
             root_cause = RootCause(
                 summary=summary,
                 component=pipeline_name,
-                mechanism=(error_text or f"run status {status}"),
+                mechanism=mechanism,
                 trigger="unknown",
                 onset_at=onset,
                 evidence_ids=primary_eids,
@@ -3386,17 +3536,45 @@ class IncidentAgent:
                     step=1,
                     claim=summary,
                     component=pipeline_name,
-                    mechanism=(error_text or f"run status {status}"),
+                    mechanism=mechanism,
                     at=onset,
                     evidence_ids=primary_eids,
                     evidence_quote=quote,
                 )
             ]
+            if degraded:
+                impact_text = (
+                    f"Run succeeded with {anomaly_labels.get((primary.get('anomalies') or ['degraded'])[0], 'degraded execution')}: "
+                    f"{quote}"
+                )
+                missing_description = (
+                    "Underlying trigger for the repeated retries or abnormal duration "
+                    f"was not established from the gathered evidence ({reason})."
+                )
+                how_to_get = (
+                    "Inspect the run's retry records, log chain, and duration baseline, "
+                    "then check configuration and recent commits for the affected stage."
+                )
+                importance = "medium"
+                would_change_verdict = False
+            else:
+                impact_text = f"Pipeline run failed with status {status}: {quote}"
+                missing_description = (
+                    "Root cause of the failed run was not established from the "
+                    f"gathered evidence ({reason})."
+                )
+                how_to_get = (
+                    "Inspect run_history and error logs for the failing stage, then "
+                    "check configuration and recent commits for that component and "
+                    "cite the exact exception or changed value."
+                )
+                importance = "high"
+                would_change_verdict = True
             affected_assets = [
                 AffectedAsset(
                     asset=affected_asset,
                     service=service,
-                    impact=f"Pipeline run failed with status {status}: {quote}"[:240],
+                    impact=impact_text[:240],
                     first_seen=onset,
                     evidence_ids=primary_eids,
                     evidence_quote=quote,
@@ -3404,19 +3582,12 @@ class IncidentAgent:
             ]
             missing = [
                 MissingEvidence(
-                    description=(
-                        "Root cause of the failed run was not established from the "
-                        f"gathered evidence ({reason})."
-                    ),
-                    importance="high",
-                    would_change_verdict=True,
+                    description=missing_description,
+                    importance=importance,
+                    would_change_verdict=would_change_verdict,
                     attempted_sources=attempted_sources,
                     related_hypothesis_ids=related_hypotheses,
-                    how_to_get=(
-                        "Inspect run_history and error logs for the failing stage, then "
-                        "check configuration and recent commits for that component and "
-                        "cite the exact exception or changed value."
-                    ),
+                    how_to_get=how_to_get,
                 )
             ]
             confidence = Confidence(
@@ -3424,9 +3595,10 @@ class IncidentAgent:
                 score=0.25,
                 reasons=[
                     (
-                        "Incident presence is confirmed by failed-run evidence "
-                        f"{', '.join(primary_eids)} (quote: {quote!r}); root-cause "
-                        f"certainty remains unknown ({reason})."
+                        "Incident presence is confirmed by run-history evidence "
+                        f"{', '.join(primary_eids)} (quote: {quote!r}) in the "
+                        f"{failure_domain.value} domain; root-cause certainty remains "
+                        f"unknown ({reason})."
                     )
                 ],
             )
@@ -3458,7 +3630,7 @@ class IncidentAgent:
             return DiagnoseOutput(
                 verdict=fallback_verdict,
                 failure_domain=failure_domain,
-                severity=self.incident.severity or Severity.high,
+                severity=severity,
                 root_cause=root_cause,
                 causal_chain=causal_chain,
                 timeline=timeline,
@@ -4079,6 +4251,60 @@ class IncidentAgent:
         return direct and rivals_refuted, reasons
 
     def _finalize_verified_output(self, output, report, skeptic_output=None):
+        failed_details = self._failed_run_details()
+        if failed_details and output.verdict not in (
+            Verdict.false_alarm,
+            Verdict.no_incident,
+        ):
+            domain_unknown = output.failure_domain == FailureDomain.unknown
+            echoes_error = self._root_cause_echoes_error(output, failed_details)
+            if domain_unknown or echoes_error:
+                reason = (
+                    "Failed-run diagnosis had an unknown failure domain"
+                    if domain_unknown and not echoes_error
+                    else (
+                        "Failed-run root cause only repeated the error line"
+                        if echoes_error and not domain_unknown
+                        else "Failed-run diagnosis had an unknown domain and repeated the error line"
+                    )
+                )
+                fallback = self._evidence_based_output(
+                    details=failed_details, reason=reason
+                )
+                if fallback is not None:
+                    update = {}
+                    if domain_unknown:
+                        update["failure_domain"] = fallback.failure_domain
+                    if echoes_error:
+                        repaired_root = fallback.root_cause
+                        original_mechanism = str(output.root_cause.mechanism or "").strip()
+                        if original_mechanism.lower() in {
+                            "",
+                            "unknown",
+                            "none",
+                            "undetermined",
+                            "unclear",
+                            "n/a",
+                        }:
+                            repaired_root = repaired_root.model_copy(
+                                update={"mechanism": original_mechanism or "unknown"}
+                            )
+                        update["root_cause"] = repaired_root
+                        if not output.causal_chain:
+                            update["causal_chain"] = fallback.causal_chain
+                        if not output.timeline:
+                            update["timeline"] = fallback.timeline
+                        if not output.affected_assets:
+                            update["affected_assets"] = fallback.affected_assets
+                        if not output.missing_evidence:
+                            update["missing_evidence"] = fallback.missing_evidence
+                    if update:
+                        output = output.model_copy(update=update)
+                        report = verify_diagnosis_output(
+                            output, self.evidence_store, incident=self.incident
+                        )
+                        self._fallback_used = True
+                        self._fallback_reason = reason
         timing_ok, timing_note, _cause_time, _symptom_time = evaluate_timing(
             output, self.incident
         )
@@ -4239,7 +4465,9 @@ class IncidentAgent:
                     "how_to_get": "Collect direct evidence containing the root-cause value or quote, or re-run DIAGNOSE after resolving verification feedback.",
                 }
             )
-        failed_details = self._failed_run_details()
+        degraded_run = any(
+            item.get("kind") == "degraded_run" for item in failed_details
+        )
         real_incident_evidence = bool(failed_details)
         root_certainty = RootCauseCertainty.unknown
         merge_decision = {
@@ -4248,14 +4476,17 @@ class IncidentAgent:
             "missing_reasons": list(decision.get("missing_reasons") or []),
         }
         if real_incident_evidence:
-            preserve_benign = bool(
-                output.verdict == Verdict.false_alarm
-                and (
-                    not self.volume_assessment.get("applicable")
-                    or false_alarm_assessment.get("allowed")
+            preserve_benign = (not degraded_run) and (
+                bool(
+                    output.verdict == Verdict.false_alarm
+                    and (
+                        not self.volume_assessment.get("applicable")
+                        or false_alarm_assessment.get("allowed")
+                    )
                 )
-            ) or bool(
-                output.verdict == Verdict.no_incident and force_false_alarm
+                or bool(
+                    output.verdict == Verdict.no_incident and force_false_alarm
+                )
             )
             if preserve_benign:
                 final_verdict = (
@@ -4834,6 +5065,23 @@ class IncidentAgent:
                     "severity": Severity.info,
                     "severity_tier": "SEV4",
                     "severity_score": 0.0,
+                    "severity_reasons": severity_reasons,
+                }
+            )
+        degraded_run = any(
+            item.get("kind") == "degraded_run" for item in self._failed_run_details()
+        )
+        if degraded_run and output.verdict != Verdict.false_alarm:
+            severity_reasons = list(impact.severity_reasons)
+            severity_reasons.append(
+                "Successful run with repeated retries or abnormal duration: "
+                "severity set to low."
+            )
+            impact = impact.model_copy(
+                update={
+                    "severity": Severity.low,
+                    "severity_tier": "SEV4",
+                    "severity_score": 1.0,
                     "severity_reasons": severity_reasons,
                 }
             )
