@@ -1,5 +1,31 @@
 # Progress
 
+## Approval package generic fixes (2026-12-27)
+
+### Task
+
+Fix generically in the approval package, with a test for each: never truncate text mid-word in the summary; list each rejected hypothesis once; one detection entry, placed after the failure; impacted components only what consumes the changed item's output, so check how quality settings are mapped in the lineage.
+
+### What changed
+
+- `agent/approval.py`: added word-boundary truncation helper and used it for summary confidence reasons and generated timeline descriptions so text is never cut mid-word. Rejected-cause deduplication now keys by hypothesis ID and normalized statement, so a hypothesis repeated across diagnosis/evaluation sources is listed once. Timeline building now emits exactly one detection entry and orders phases change -> failure -> detection, placing detection after failure even when timestamps differ.
+- `agent/recommend.py` and `config/platform_profile.yaml`: added setting-specific lineage mapping (`<file>:<setting prefix>`) support. Quality settings (`config/pipeline.yaml:quality.*`) map to `ops.data_quality_metrics`; when that node has no downstream data consumers it is reported itself instead of walking unrelated raw/staging/mart tables. Generic file-level mapping behavior is unchanged.
+- `tests/test_approval_fixes.py`: added one test each for word-boundary summary truncation, single rejected hypothesis listing, one detection entry after failure, and quality-setting impacted components.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 220 tests in 26.203s
+OK
+```
+
+### Still open
+
+- Approval package UI controls and report rendering remain unimplemented; fixes apply to the package builder and report generator.
+- Quality-setting mapping is currently a profile prefix fact for the reference platform; other platforms must declare their own `<file>:<setting>` mappings in their profile.
+
 ## Missing signal-referenced run returns inconclusive (2026-12-27)
 
 ### Task
