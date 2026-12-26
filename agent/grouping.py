@@ -52,7 +52,8 @@ def signal_timestamp(record):
     if not isinstance(record, dict):
         return None
     inner = _nested_signal(record)
-    for container in (record, inner):
+    containers = (inner, record) if inner else (record,)
+    for container in containers:
         for key in (
             "timestamp",
             "ts",

@@ -101,6 +101,34 @@ class SignalGroupingTests(unittest.TestCase):
         again = group_signals(signals, max_gap_seconds=900)
         self.assertEqual(groups, again)
 
+    def test_wrapped_metric_rows_group_by_nested_signal_timestamp(self):
+        rows = [
+            {
+                "signal_id": f"sig-monitor-{index}",
+                "run_id": "mon-20261226T155004Z",
+                "emitted_at": "2026-12-26T15:50:04Z",
+                "metric_name": "delivery.shipment_volume",
+                "signal": {
+                    "id": f"sig-monitor-{index}",
+                    "timestamp": "2026-12-18T00:00:00Z",
+                    "service": "logistics-pipeline",
+                    "asset": "marts.daily_delivery_summary",
+                    "name": "delivery.shipment_volume",
+                    "severity": "warning",
+                    "labels": {
+                        "summary_date": "2026-12-18",
+                        "carrier": carrier,
+                        "service_level": "express",
+                    },
+                },
+            }
+            for index, carrier in enumerate(("ORBIT_FREIGHT", "NOVA_POST"))
+        ]
+        groups = group_signals(rows)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["signal_count"], 2)
+        self.assertEqual(groups[0]["first_seen"], "2026-12-18T00:00:00Z")
+
     def test_grouping_tolerates_missing_timestamps_and_entities(self):
         signals = [
             {"id": "sig-1", "message": "one"},

@@ -287,7 +287,7 @@ def build_volume_counts_sql(dates, profile=None, targets=None):
             *dim_selects,
             f"{count_sql}::bigint AS {count_output}",
         ]
-        group_count = 3 + len(dim_selects)
+        group_count = 2 + len(dim_selects)
         ctes.append(
             f"{name}_counts AS (SELECT "
             + ", ".join(select_cols)
