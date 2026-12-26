@@ -404,7 +404,7 @@ class IncidentAgent:
             ):
                 continue
             lines.append(line)
-        return "\n".join(lines)[:2000]
+        return "\n".join(lines)[:1600]
 
     def _running_summary_text(self):
         return "\n".join(self.running_summary)[-600:]
@@ -615,9 +615,9 @@ class IncidentAgent:
                     if label not in entry["columns"]:
                         entry["columns"].append(label)
         table_list = [
-            {"table": key, "columns": value["columns"][:12]}
+            {"table": key, "columns": value["columns"][:8]}
             for key, value in sorted(tables.items())
-        ][:20]
+        ][:12]
         return {
             "available": bool(data.get("available", True)),
             "source": data.get("source"),
@@ -1190,7 +1190,7 @@ class IncidentAgent:
         if not data and not records and not settings:
             return None
         return {
-            "summary": data.get("summary") or "",
+            "summary": str(data.get("summary") or "")[:700],
             "config_path": data.get("config_path"),
             "config_evidence_id": data.get("config_evidence_id"),
             "failed_evidence_id": data.get("failed_evidence_id"),
@@ -1218,7 +1218,7 @@ class IncidentAgent:
                     "metric_name": item.get("metric_name"),
                     "threshold": item.get("threshold"),
                     "searched_commits": item.get("searched_commits", 0),
-                    "reason": item.get("reason"),
+                    "reason": str(item.get("reason") or "")[:200],
                     "evidence_ids": item.get("evidence_ids") or [],
                 }
             )
@@ -5261,7 +5261,7 @@ class IncidentAgent:
             {
                 "incident": self._incident_digest(),
                 "triage": self._triage_digest(),
-                "playbooks": self._playbook_digest(detail="full"),
+                "playbooks": self._playbook_digest(detail="brief"),
                 "signal_groups": self._signal_groups_digest(),
                 "hypotheses": self._hypotheses_digest(),
                 "source_data_range": self.source_data_range,
