@@ -3815,6 +3815,15 @@ class IncidentAgent:
             replay=self.replay,
         )
 
+    def _evidence_source(self, evidence_id):
+        evidence = self.evidence_store.get(evidence_id)
+        if not isinstance(evidence, dict):
+            return ""
+        return str(evidence.get("source") or "").strip().lower()
+
+    def _sources_for_ids(self, evidence_ids):
+        return [self._evidence_source(item) for item in (evidence_ids or [])]
+
     def _validate_evaluate(self, value):
         known = set(self.evidence_store.keys())
         hypothesis_ids = {item.id for item in self.hypotheses}
@@ -3826,6 +3835,11 @@ class IncidentAgent:
             for ref in evaluation.supporting_evidence_ids + evaluation.contradicting_evidence_ids:
                 if ref not in known:
                     raise ValueError(f"unknown evidence id: {ref}")
+            if evaluation.status in (HypothesisStatus.refuted, HypothesisStatus.rejected):
+                if not evaluation.contradicting_evidence_ids:
+                    raise ValueError(
+                        "refuted or rejected hypothesis requires contradicting evidence ids from a direct test"
+                    )
         missing = hypothesis_ids - seen
         if missing:
             raise ValueError(f"missing evaluations for hypotheses: {sorted(missing)}")
@@ -3902,6 +3916,20 @@ class IncidentAgent:
                 raise ValueError("inconclusive requires low or medium confidence")
         if not value.confidence.reasons:
             raise ValueError("confidence reasons must not be empty")
+        root_text = " ".join(
+            str(part or "").lower()
+            for part in (
+                value.root_cause.summary,
+                value.root_cause.mechanism,
+                value.root_cause.trigger,
+            )
+        )
+        if any(term in root_text for term in ("commit", "deploy", "deployment", "release", "version")):
+            root_sources = self._sources_for_ids(value.root_cause.evidence_ids)
+            if root_sources and all(source == "git_history" for source in root_sources):
+                raise ValueError(
+                    "commit attribution requires direct evidence beyond commit timing"
+                )
         verify_root_cause_numbers(
             value.root_cause,
             self.evidence_store,
@@ -5491,7 +5519,71 @@ class IncidentAgent:
             EvaluateOutput,
             extra_validator=self._validate_evaluate,
         )
-        evaluations = {item.hypothesis_id: item for item in result.value.evaluations}
+        evaluations = {}
+        temporal_only_blocked = []
+        commit_terms = ("commit", "deploy", "deployment", "release", "version")
+        for evaluation in result.value.evaluations:
+            sources_support = self._sources_for_ids(evaluation.supporting_evidence_ids)
+            sources_contra = self._sources_for_ids(evaluation.contradicting_evidence_ids)
+            hypothesis_obj = next(
+                (item for item in self.hypotheses if item.id == evaluation.hypothesis_id),
+                None,
+            )
+            claim_text = " ".join(
+                str(value or "").lower()
+                for value in (
+                    getattr(hypothesis_obj, "statement", ""),
+                    getattr(hypothesis_obj, "mechanism", ""),
+                    getattr(hypothesis_obj, "trigger", ""),
+                )
+            )
+            commit_claim = any(term in claim_text for term in commit_terms)
+            if (
+                evaluation.status in (HypothesisStatus.supported, HypothesisStatus.selected)
+                and commit_claim
+                and evaluation.supporting_evidence_ids
+                and sources_support
+                and all(source == "git_history" for source in sources_support)
+            ):
+                temporal_only_blocked.append(
+                    {
+                        "hypothesis_id": evaluation.hypothesis_id,
+                        "action": "support_blocked_temporal_only",
+                    }
+                )
+                evaluation = evaluation.model_copy(
+                    update={
+                        "status": HypothesisStatus.active,
+                        "score": min(float(evaluation.score or 0.0), 0.49),
+                        "rationale": (
+                            (evaluation.rationale or "")
+                            + " Temporal commit proximity alone is not direct proof; a direct test is still required."
+                        ).strip(),
+                    }
+                )
+            if (
+                evaluation.status in (HypothesisStatus.refuted, HypothesisStatus.rejected)
+                and evaluation.contradicting_evidence_ids
+                and sources_contra
+                and all(source == "git_history" for source in sources_contra)
+            ):
+                temporal_only_blocked.append(
+                    {
+                        "hypothesis_id": evaluation.hypothesis_id,
+                        "action": "rejection_blocked_temporal_only",
+                    }
+                )
+                evaluation = evaluation.model_copy(
+                    update={
+                        "status": HypothesisStatus.active,
+                        "score": max(float(evaluation.score or 0.0), 0.5),
+                        "rationale": (
+                            (evaluation.rationale or "")
+                            + " Rejection requires a direct test; commit timing alone does not refute the hypothesis."
+                        ).strip(),
+                    }
+                )
+            evaluations[evaluation.hypothesis_id] = evaluation
         for hypothesis in self.hypotheses:
             evaluation = evaluations.get(hypothesis.id)
             if evaluation is None:
@@ -5539,6 +5631,7 @@ class IncidentAgent:
                 "model_requested_stop": result.value.stop,
                 "stop_condition_met": stop_condition,
                 "selected_hypothesis_id": result.value.selected_hypothesis_id,
+                "temporal_only_blocked": temporal_only_blocked,
                 "rounds": self.rounds,
                 "max_rounds": self.settings.max_rounds,
             },
