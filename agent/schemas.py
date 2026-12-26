@@ -1015,6 +1015,7 @@ class DiagnosisMetadata(BaseModel):
     fallback_reason: str = ""
     llm_successes: int = 0
     run_analysis: dict[str, Any] = Field(default_factory=dict)
+    upstream_inspection: dict[str, Any] = Field(default_factory=dict)
 
 
 class Diagnosis(BaseModel):

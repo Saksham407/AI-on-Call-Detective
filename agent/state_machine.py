@@ -61,6 +61,13 @@ from agent.metric_signals import (
 )
 from agent.platform_profile import load_platform_profile
 from agent.run_analysis import analyze_failed_run
+from agent.upstream_inspection import (
+    build_inspection_sql,
+    immediate_upstream,
+    inspection_summary,
+    schema_tables,
+    should_inspect,
+)
 from agent.playbooks import (
     PlaybookLibrary,
     playbook_context,
@@ -297,6 +304,8 @@ class IncidentAgent:
         self.loop_backs = 0
         self.generic_investigation = False
         self.run_analysis = {}
+        self.upstream_inspection = {}
+        self.upstream_inspected = False
         self.llm_errors = []
         self.model_successes = 0
 
@@ -3764,6 +3773,7 @@ class IncidentAgent:
                 fallback_reason=str(reason),
                 llm_successes=int(self.model_successes),
                 run_analysis=dict(self.run_analysis or {}),
+                upstream_inspection=dict(self.upstream_inspection or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -4762,6 +4772,7 @@ class IncidentAgent:
                 fallback_reason=str(getattr(self, "_fallback_reason", "") or ""),
                 llm_successes=int(getattr(self, "model_successes", 0)),
                 run_analysis=dict(self.run_analysis or {}),
+                upstream_inspection=dict(self.upstream_inspection or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -5197,6 +5208,106 @@ class IncidentAgent:
         )
         self.state = AgentState.GATHER
 
+    def _maybe_inspect_upstream(self):
+        if self.upstream_inspected:
+            return
+        self.upstream_inspected = True
+        if "sql_select" not in self.connector_registry:
+            return
+        triggers = self.playbook_library.upstream_inspection_triggers()
+        if not should_inspect(self.incident, self.evidence_store, triggers):
+            return
+        tables = schema_tables(self.evidence_store)
+        if not tables:
+            return
+        assets = list(getattr(self.incident, "assets", []) or [])
+        if self.triage is not None:
+            assets.extend(list(getattr(self.triage, "affected_components", []) or []))
+        target = {}
+        for asset in assets:
+            target = immediate_upstream(asset, self.lineage_walk, tables)
+            if target:
+                break
+        if not target:
+            target = immediate_upstream("", self.lineage_walk, tables)
+        if not target:
+            return
+        sql = build_inspection_sql(
+            target.get("table"), target.get("columns"), target.get("primary_key")
+        )
+        if not sql:
+            return
+        arguments = {"sql": sql, "limit": 1}
+        try:
+            evidence, latency_ms = self._call_tool("sql_select", arguments)
+        except ToolCallLimitExceeded:
+            raise
+        except Exception as exc:
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="error",
+                decision_summary="Upstream input inspection failed; continuing.",
+                tool_call={
+                    "tool": "sql_select",
+                    "arguments": arguments,
+                    "status": "error",
+                },
+                tokens=TokenUsage(),
+                latency_ms=0.0,
+                model=None,
+                error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                attributes={
+                    "automatic": True,
+                    "purpose": "upstream_input_inspection",
+                },
+            )
+            return
+        payload = self._evidence_content(evidence.get("id")) or {}
+        summary = inspection_summary(target, payload)
+        self.upstream_inspection = {
+            "seed": target.get("seed"),
+            "table": target.get("table"),
+            "columns_checked": target.get("columns", [])[:12],
+            "sql": sql,
+            "result": payload,
+            "evidence_id": evidence.get("id"),
+            "summary": summary,
+        }
+        if summary:
+            self._add_summary(summary)
+            self.bootstrap_summary = (
+                (self.bootstrap_summary or "") + "\n" + summary
+            )[:3800]
+        self._emit(
+            "GATHER",
+            state="GATHER",
+            status="ok",
+            decision_summary=(
+                "Inspected the immediate upstream input for missing, null, or "
+                f"duplicate values: {target.get('table')}"
+            ),
+            tool_call={
+                "tool": "sql_select",
+                "arguments": arguments,
+                "status": "ok",
+                "evidence_id": evidence.get("id"),
+                "latency_ms": latency_ms,
+            },
+            evidence_id=evidence.get("id"),
+            evidence_ids=[evidence.get("id")],
+            evidence=evidence,
+            tokens=TokenUsage(),
+            latency_ms=latency_ms,
+            model=None,
+            attributes={
+                "automatic": True,
+                "purpose": "upstream_input_inspection",
+                "upstream_table": target.get("table"),
+                "seed": target.get("seed"),
+            },
+        )
+
     def _step_gather(self):
         if not self.lineage_attempted:
             self.lineage_attempted = True
@@ -5267,6 +5378,7 @@ class IncidentAgent:
                         error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
                         attributes={"automatic": True},
                     )
+        self._maybe_inspect_upstream()
         if self.planned_tool is None:
             self.state = AgentState.EVALUATE
             return

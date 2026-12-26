@@ -60,6 +60,7 @@ class Playbook(BaseModel):
     symptom_vs_cause: str = Field(min_length=1)
     severity_hints: list[str] = Field(min_length=1)
     missing_to_report: list[str] = Field(min_length=1)
+    upstream_inspection_triggers: list[str] = Field(default_factory=list)
 
     @field_validator("id")
     @classmethod
@@ -122,6 +123,15 @@ class PlaybookLibrary:
 
     def ids(self):
         return sorted(self.load().keys())
+
+    def upstream_inspection_triggers(self):
+        triggers = []
+        for playbook in self.load().values():
+            for term in playbook.upstream_inspection_triggers:
+                cleaned = str(term or "").strip().lower()
+                if cleaned and cleaned not in triggers:
+                    triggers.append(cleaned)
+        return triggers
 
     def catalog(self):
         items = []

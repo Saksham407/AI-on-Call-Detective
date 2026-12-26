@@ -110,6 +110,10 @@ severity_hints:
   - Critical when invalid data reaches business-critical tables or blocks all loads.
   - High when a major dataset or consumer is blocked with a bounded workaround.
   - Medium when a subset of records or a non-critical field is affected.
+upstream_inspection_triggers:
+  - "missing"
+  - "null"
+  - "duplicate"
 missing_to_report:
   - Actual and expected schema for the affected dataset.
   - Contract or configuration definition and its recent history.

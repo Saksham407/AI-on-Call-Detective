@@ -108,6 +108,11 @@ severity_hints:
   - Critical when invalid or missing data affects critical reporting or decisions.
   - High when a major dataset fails reconciliation or completeness checks.
   - Medium when a bounded dataset or non-critical check fails.
+upstream_inspection_triggers:
+  - "missing"
+  - "null"
+  - "duplicate"
+  - "empty"
 missing_to_report:
   - Failed check names, measured values, and thresholds.
   - Source row counts and distributions around onset.
