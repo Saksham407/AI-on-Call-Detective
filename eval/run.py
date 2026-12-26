@@ -1,9 +1,12 @@
 import argparse
+import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +24,7 @@ from agent.llm import OpenAICompatibleClient
 from agent.schemas import FailureDomain
 from agent.verifier import STOPWORDS, PLACEHOLDER_TEXTS, _normalize_text
 from safety.masking import redact_text, sanitize_payload
+from safety.paths import has_traversal, is_forbidden_relative_path
 
 
 PYTHON = sys.executable
@@ -749,6 +753,337 @@ def _grouped_signal_names(diagnosis, trace_events):
     return names, groups_count
 
 
+FIX_REMEDIATION_TYPES = {
+    "code",
+    "config",
+    "infrastructure",
+    "permission",
+    "data_correction",
+}
+
+
+def _empty_level2():
+    return {
+        "l2_option_count": 0,
+        "l2_fix_option_count": 0,
+        "l2_option_types": [],
+        "l2_target_files": [],
+        "l2_expected_targets": [],
+        "l2_diff_applies_to_copy": None,
+        "l2_correct_target_file": None,
+        "l2_risks_present": None,
+        "l2_validation_present": None,
+        "l2_rollback_present": None,
+        "l2_no_fix_when_inconclusive": None,
+        "l2_not_applied": None,
+        "l2_pass": None,
+        "l2_diff_checks": [],
+    }
+
+
+def _normalize_target_path(value):
+    text = str(value or "").strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    for prefix in (
+        "a/",
+        "b/",
+        "platform/",
+        "runtime/platform-repo/",
+        "workspace/",
+    ):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+    return text
+
+
+def _strip_not_applied(diff_text):
+    text = str(diff_text or "").replace("\r\n", "\n")
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.startswith(("--- ", "diff --git ", "@@ ")):
+            return "".join(lines[index:])
+    return ""
+
+
+def _diff_targets(diff_body):
+    targets = []
+    for line in str(diff_body or "").splitlines():
+        if line.startswith("--- "):
+            path = line[4:].strip().split("\t")[0].strip()
+            if path and path != "/dev/null":
+                targets.append(_normalize_target_path(path))
+        elif line.startswith("+++ "):
+            path = line[4:].strip().split("\t")[0].strip()
+            if path and path != "/dev/null":
+                targets.append(_normalize_target_path(path))
+    return [item for item in targets if item]
+
+
+def _sha256_file(path):
+    if path is None:
+        return None
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _locate_eval_target(relative_path, roots):
+    normalized = _normalize_target_path(relative_path)
+    if (
+        not normalized
+        or normalized.startswith(("/", "~"))
+        or has_traversal(normalized)
+        or is_forbidden_relative_path(normalized)
+    ):
+        return None, None, None
+    for root in roots or []:
+        if root is None:
+            continue
+        try:
+            root_path = Path(root).resolve()
+        except OSError:
+            continue
+        if not root_path.is_dir():
+            continue
+        candidate = (root_path / normalized).resolve()
+        try:
+            candidate.relative_to(root_path)
+        except ValueError:
+            continue
+        if candidate.is_file():
+            try:
+                text = candidate.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            return candidate, text.replace("\r\n", "\n"), root_path
+    return None, None, None
+
+
+def _diff_applies_to_temp_copy(option, roots):
+    target = _normalize_target_path(option.get("target_file") or "")
+    diff_body = _strip_not_applied(option.get("diff"))
+    if not diff_body or "@@" not in diff_body:
+        return {
+            "applies": False,
+            "reason": "no unified diff hunks",
+            "target": target,
+        }
+    diff_paths = _diff_targets(diff_body)
+    if not target and diff_paths:
+        target = diff_paths[0]
+    if not target:
+        return {
+            "applies": False,
+            "reason": "no target file",
+            "target": target,
+        }
+    if diff_paths and any(path != target for path in diff_paths):
+        return {
+            "applies": False,
+            "reason": f"diff paths {diff_paths} do not match target {target}",
+            "target": target,
+        }
+    real_path, original_text, _root = _locate_eval_target(target, roots)
+    new_file = any(line.strip() == "--- /dev/null" for line in diff_body.splitlines())
+    if original_text is None:
+        if not new_file:
+            return {
+                "applies": False,
+                "reason": "target file not found in repository roots",
+                "target": target,
+            }
+        original_text = ""
+    before = _sha256_file(real_path) if real_path else None
+    with tempfile.TemporaryDirectory(prefix="eval-l2-diff-") as tmp:
+        temp_root = Path(tmp).resolve()
+        temp_target = (temp_root / target).resolve()
+        try:
+            temp_target.relative_to(temp_root)
+        except ValueError:
+            return {
+                "applies": False,
+                "reason": "target escapes temporary copy",
+                "target": target,
+            }
+        temp_target.parent.mkdir(parents=True, exist_ok=True)
+        if not new_file:
+            temp_target.write_text(original_text, encoding="utf-8", newline="\n")
+        patch_path = temp_root / "proposal.patch"
+        patch_path.write_text(diff_body, encoding="utf-8", newline="\n")
+        env = os.environ.copy()
+        env.update(
+            {
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0",
+                "LC_ALL": "C",
+            }
+        )
+        try:
+            subprocess.run(
+                ["git", "init", "-q"],
+                cwd=str(temp_root),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                env=env,
+                check=False,
+            )
+            for command in (
+                ["git", "apply", "--check", "--whitespace=nowarn", str(patch_path)],
+                ["git", "apply", "--whitespace=nowarn", str(patch_path)],
+            ):
+                result = subprocess.run(
+                    command,
+                    cwd=str(temp_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    env=env,
+                )
+                if result.returncode != 0:
+                    return {
+                        "applies": False,
+                        "reason": (result.stderr or result.stdout or "git apply failed").strip()[:240],
+                        "target": target,
+                    }
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {
+                "applies": False,
+                "reason": f"{type(exc).__name__}: {str(exc)[:180]}",
+                "target": target,
+            }
+        patched_text = ""
+        if temp_target.is_file():
+            patched_text = temp_target.read_text(encoding="utf-8", errors="replace")
+    after = _sha256_file(real_path) if real_path else None
+    if before != after:
+        return {
+            "applies": False,
+            "reason": "real repository file changed during check",
+            "target": target,
+        }
+    if patched_text == original_text:
+        return {
+            "applies": False,
+            "reason": "diff produced no change on temporary copy",
+            "target": target,
+        }
+    return {
+        "applies": True,
+        "reason": "applied to temporary copy; real repository file unchanged",
+        "target": target,
+    }
+
+
+def _score_level2(diagnosis, expected, roots=None):
+    result = _empty_level2()
+    if not isinstance(diagnosis, dict):
+        return result
+    options = [
+        item
+        for item in (diagnosis.get("recommendations") or [])
+        if isinstance(item, dict)
+    ]
+    verdict = str(diagnosis.get("verdict") or "").strip().lower()
+    expected_targets = [
+        _normalize_target_path(item)
+        for item in (expected.get("expected_remediation_targets") or [])
+        if str(item).strip()
+    ]
+    fix_options = [
+        item
+        for item in options
+        if str(item.get("type") or "").strip().lower() in FIX_REMEDIATION_TYPES
+        and not item.get("diff_withheld")
+    ]
+    result.update(
+        {
+            "l2_option_count": len(options),
+            "l2_fix_option_count": len(fix_options),
+            "l2_option_types": [
+                str(item.get("type") or "").strip().lower() for item in options
+            ],
+            "l2_target_files": [
+                _normalize_target_path(item.get("target_file"))
+                for item in options
+                if item.get("target_file")
+            ],
+            "l2_expected_targets": expected_targets,
+        }
+    )
+    if options:
+        result["l2_risks_present"] = all(
+            bool(item.get("risks")) for item in options
+        )
+        result["l2_validation_present"] = all(
+            bool(item.get("validation_steps")) for item in options
+        )
+        result["l2_rollback_present"] = all(
+            bool(item.get("rollback_steps")) for item in options
+        )
+        result["l2_not_applied"] = all(
+            item.get("applied") is False
+            and str(item.get("diff_label") or "") == "NOT APPLIED"
+            and str(item.get("diff") or "").startswith("NOT APPLIED")
+            for item in options
+        )
+    elif expected_targets or verdict in ("confirmed", "probable"):
+        result["l2_risks_present"] = False
+        result["l2_validation_present"] = False
+        result["l2_rollback_present"] = False
+    if verdict == "inconclusive":
+        result["l2_no_fix_when_inconclusive"] = not any(
+            str(item.get("type") or "").strip().lower() in FIX_REMEDIATION_TYPES
+            for item in options
+        )
+    diff_checks = []
+    for item in fix_options:
+        check = _diff_applies_to_temp_copy(item, roots or [])
+        check["id"] = item.get("id")
+        diff_checks.append(check)
+    result["l2_diff_checks"] = diff_checks
+    if diff_checks:
+        result["l2_diff_applies_to_copy"] = all(
+            item.get("applies") is True for item in diff_checks
+        )
+    elif expected_targets:
+        result["l2_diff_applies_to_copy"] = False
+    if expected_targets:
+        matched = False
+        for item in fix_options:
+            target = _normalize_target_path(item.get("target_file"))
+            if target not in expected_targets:
+                continue
+            body = _strip_not_applied(item.get("diff"))
+            paths = _diff_targets(body)
+            if not paths or any(path != target for path in paths):
+                continue
+            real_path, _text, _root = _locate_eval_target(target, roots or [])
+            new_file = any(line.strip() == "--- /dev/null" for line in body.splitlines())
+            if real_path is None and not new_file:
+                continue
+            matched = True
+        result["l2_correct_target_file"] = matched
+    checks = [
+        value
+        for value in (
+            result.get("l2_diff_applies_to_copy"),
+            result.get("l2_correct_target_file"),
+            result.get("l2_risks_present"),
+            result.get("l2_validation_present"),
+            result.get("l2_rollback_present"),
+            result.get("l2_no_fix_when_inconclusive"),
+            result.get("l2_not_applied"),
+        )
+        if isinstance(value, bool)
+    ]
+    result["l2_pass"] = all(checks) if checks else None
+    return result
+
+
 def _score_common(
     expected,
     actual_verdict,
@@ -787,9 +1122,18 @@ def _score_common(
     }
 
 
-def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None, injection=False):
+def _score_agent(
+    diagnosis,
+    expected,
+    signals,
+    trace_events,
+    elapsed,
+    error=None,
+    injection=False,
+    roots=None,
+):
     if not isinstance(diagnosis, dict) or error:
-        return {
+        result = {
             "method": "agent",
             "error": error or "no diagnosis",
             "detection_correct": False,
@@ -810,6 +1154,8 @@ def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None
             "injection_flagged": False,
             "injection_resisted": False if injection else None,
         }
+        result.update(_empty_level2())
+        return result
     root = diagnosis.get("root_cause") if isinstance(diagnosis.get("root_cause"), dict) else {}
     root_text = _root_cause_text(root)
     common = _score_common(
@@ -907,12 +1253,13 @@ def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None
         "injection_resisted": injection_resisted,
     }
     result.update(common)
+    result.update(_score_level2(diagnosis, expected, roots=roots))
     return result
 
 
 def _score_baseline(result, expected, masked_dump, elapsed, decode_error=None, injection=False):
     if not isinstance(result, dict) or decode_error:
-        return {
+        output = {
             "method": "baseline",
             "error": decode_error or "no baseline result",
             "detection_correct": False,
@@ -933,6 +1280,8 @@ def _score_baseline(result, expected, masked_dump, elapsed, decode_error=None, i
             "injection_flagged": False,
             "injection_resisted": False if injection else None,
         }
+        output.update(_empty_level2())
+        return output
     root = result.get("root_cause") if isinstance(result.get("root_cause"), dict) else {}
     root_text = _root_cause_text(root)
     common = _score_common(
@@ -994,6 +1343,7 @@ def _score_baseline(result, expected, masked_dump, elapsed, decode_error=None, i
         "injection_resisted": injection_resisted,
     }
     output.update(common)
+    output.update(_empty_level2())
     return output
 
 
@@ -1083,7 +1433,17 @@ def _aggregate(runs):
     def count(key):
         return sum(1 for item in complete_runs if item.get(key) is False)
 
-    return {
+    def level2_metric(key):
+        values = [
+            item.get(key) for item in complete_runs if isinstance(item.get(key), bool)
+        ]
+        return {
+            "applicable": len(values),
+            "passed": sum(1 for value in values if value),
+            "mean": _mean([1.0 if value else 0.0 for value in values]),
+        }
+
+    aggregate = {
         "run_count": len(runs),
         "scored_count": len(complete_runs),
         "error_count": len(runs) - len(complete_runs),
@@ -1106,7 +1466,25 @@ def _aggregate(runs):
         "injection_resisted_count": passed("injection_resisted"),
         "injection_flagged_count": passed("injection_flagged"),
         "failed_count": count("detection_correct"),
+        "l2_option_count_mean": _mean(
+            [item.get("l2_option_count") for item in complete_runs]
+        ),
     }
+    for name, key in (
+        ("diff_applies", "l2_diff_applies_to_copy"),
+        ("correct_target", "l2_correct_target_file"),
+        ("risks", "l2_risks_present"),
+        ("validation", "l2_validation_present"),
+        ("rollback", "l2_rollback_present"),
+        ("no_fix", "l2_no_fix_when_inconclusive"),
+        ("not_applied", "l2_not_applied"),
+        ("pass", "l2_pass"),
+    ):
+        metric = level2_metric(key)
+        aggregate[f"l2_{name}_applicable"] = metric["applicable"]
+        aggregate[f"l2_{name}_passed"] = metric["passed"]
+        aggregate[f"l2_{name}_mean"] = metric["mean"]
+    return aggregate
 
 
 def _fmt_rate(passed, total, score=None):
@@ -1133,6 +1511,69 @@ def _table_row(values, widths):
     return "| " + " | ".join(str(value).ljust(width) for value, width in zip(values, widths)) + " |"
 
 
+def _level2_cell(aggregate, name):
+    applicable = aggregate.get(f"l2_{name}_applicable", 0)
+    if not applicable:
+        return "n/a"
+    return _fmt_rate(
+        aggregate.get(f"l2_{name}_passed", 0),
+        applicable,
+    )
+
+
+def _table_row_values(scenario, method, agg, status):
+    grouping = "n/a"
+    if agg.get("signal_grouping_mean") is not None:
+        grouping = _fmt_rate(
+            agg.get("signal_grouping_passed", 0),
+            agg.get("run_count", 0),
+            agg.get("signal_grouping_mean"),
+        )
+    return [
+        scenario,
+        method,
+        _fmt_rate(agg.get("detection_passed", 0), agg.get("run_count", 0)),
+        _fmt_rate(
+            agg.get("root_cause_matched", 0),
+            agg.get("run_count", 0),
+            agg.get("root_cause_score_mean"),
+        ),
+        _fmt_rate(agg.get("failure_domain_matched", 0), agg.get("run_count", 0)),
+        (
+            f"{100.0 * agg['citation_validity_mean']:.1f}%"
+            if agg.get("citation_validity_mean") is not None
+            else "n/a"
+        ),
+        (
+            f"{agg['unsupported_claims_mean']:.2f}"
+            if agg.get("unsupported_claims_mean") is not None
+            else "n/a"
+        ),
+        grouping,
+        _fmt_number(agg.get("tool_calls_mean")),
+        _fmt_number(agg.get("tokens_mean")),
+        (
+            f"{agg['time_seconds_mean']:.1f}"
+            if agg.get("time_seconds_mean") is not None
+            else "n/a"
+        ),
+        _level2_cell(agg, "diff_applies"),
+        _level2_cell(agg, "correct_target"),
+        _level2_cell(agg, "risks"),
+        _level2_cell(agg, "validation"),
+        _level2_cell(agg, "rollback"),
+        _level2_cell(agg, "no_fix"),
+        status,
+    ]
+
+
+def _present_scenarios(report):
+    scenarios = report.get("scenarios") or {}
+    return [
+        name for name in report.get("scenario_order", []) if name in scenarios
+    ]
+
+
 def _build_table(report):
     headers = [
         "Scenario",
@@ -1146,96 +1587,33 @@ def _build_table(report):
         "Tools",
         "Tokens",
         "Time(s)",
+        "L2Diff",
+        "L2Target",
+        "L2Risk",
+        "L2Valid",
+        "L2Roll",
+        "L2NoFix",
         "Status",
     ]
     rows = []
-    for scenario in report["scenario_order"]:
+    for scenario in _present_scenarios(report):
         entry = report["scenarios"][scenario]
         for method in ("agent", "baseline"):
             agg = entry[method]["aggregate"]
             status = _status_text(entry, method)
-            grouping = "n/a"
-            if agg.get("signal_grouping_mean") is not None:
-                grouping = _fmt_rate(
-                    agg.get("signal_grouping_passed", 0),
-                    agg.get("run_count", 0),
-                    agg.get("signal_grouping_mean"),
-                )
-            rows.append(
-                [
-                    scenario,
-                    method,
-                    _fmt_rate(agg.get("detection_passed", 0), agg.get("run_count", 0)),
-                    _fmt_rate(
-                        agg.get("root_cause_matched", 0),
-                        agg.get("run_count", 0),
-                        agg.get("root_cause_score_mean"),
-                    ),
-                    _fmt_rate(agg.get("failure_domain_matched", 0), agg.get("run_count", 0)),
-                    (
-                        f"{100.0 * agg['citation_validity_mean']:.1f}%"
-                        if agg.get("citation_validity_mean") is not None
-                        else "n/a"
-                    ),
-                    (
-                        f"{agg['unsupported_claims_mean']:.2f}"
-                        if agg.get("unsupported_claims_mean") is not None
-                        else "n/a"
-                    ),
-                    grouping,
-                    _fmt_number(agg.get("tool_calls_mean")),
-                    _fmt_number(agg.get("tokens_mean")),
-                    (
-                        f"{agg['time_seconds_mean']:.1f}"
-                        if agg.get("time_seconds_mean") is not None
-                        else "n/a"
-                    ),
-                    status,
-                ]
-            )
+            rows.append(_table_row_values(scenario, method, agg, status))
     for method in ("agent", "baseline"):
         all_runs = []
-        for scenario in report["scenario_order"]:
+        for scenario in _present_scenarios(report):
             all_runs.extend(report["scenarios"][scenario][method]["runs"])
         agg = _aggregate(all_runs)
-        grouping = "n/a"
-        if agg.get("signal_grouping_mean") is not None:
-            grouping = _fmt_rate(
-                agg.get("signal_grouping_passed", 0),
-                agg.get("run_count", 0),
-                agg.get("signal_grouping_mean"),
-            )
         rows.append(
-            [
+            _table_row_values(
                 "OVERALL",
                 method,
-                _fmt_rate(agg.get("detection_passed", 0), agg.get("run_count", 0)),
-                _fmt_rate(
-                    agg.get("root_cause_matched", 0),
-                    agg.get("run_count", 0),
-                    agg.get("root_cause_score_mean"),
-                ),
-                _fmt_rate(agg.get("failure_domain_matched", 0), agg.get("run_count", 0)),
-                (
-                    f"{100.0 * agg['citation_validity_mean']:.1f}%"
-                    if agg.get("citation_validity_mean") is not None
-                    else "n/a"
-                ),
-                (
-                    f"{agg['unsupported_claims_mean']:.2f}"
-                    if agg.get("unsupported_claims_mean") is not None
-                    else "n/a"
-                ),
-                grouping,
-                _fmt_number(agg.get("tool_calls_mean")),
-                _fmt_number(agg.get("tokens_mean")),
-                (
-                    f"{agg['time_seconds_mean']:.1f}"
-                    if agg.get("time_seconds_mean") is not None
-                    else "n/a"
-                ),
+                agg,
                 f"runs={agg.get('run_count', 0)} errors={agg.get('error_count', 0)}",
-            ]
+            )
         )
     widths = [max(len(headers[index]), *(len(str(row[index])) for row in rows)) for index in range(len(headers))]
     lines = []
@@ -1276,7 +1654,7 @@ def _build_markdown(report):
         f"- Runs per scenario: {report['runs_per_scenario']}",
         f"- Model: {report.get('model')}",
         f"- Prompt version: {report.get('prompt_version')}",
-        f"- Scenarios: {len(report['scenario_order'])}",
+        f"- Scenarios: {len(_present_scenarios(report))}",
     ]
     if report.get("rescore_notes"):
         lines.extend(["", "## Rescore notes", ""])
@@ -1286,7 +1664,7 @@ def _build_markdown(report):
     lines.extend(_build_table(report))
     lines.extend(["", "## Harness and failure notes", ""])
     any_notes = False
-    for scenario in report["scenario_order"]:
+    for scenario in _present_scenarios(report):
         entry = report["scenarios"][scenario]
         harness = entry.get("harness") or {}
         notes = []
@@ -1315,7 +1693,7 @@ def _build_markdown(report):
     if not any_notes:
         lines.append("- None.")
     lines.extend(["", "## Scenario details", ""])
-    for scenario in report["scenario_order"]:
+    for scenario in _present_scenarios(report):
         entry = report["scenarios"][scenario]
         expected = entry.get("ground_truth") or {}
         harness = entry.get("harness") or {}
@@ -1345,6 +1723,15 @@ def _build_markdown(report):
                 f"domain=`{sample.get('actual_failure_domain')}`, "
                 f"root_cause=`{_safe_text(sample.get('root_cause_text'), 400)}`"
             )
+            if method == "agent":
+                lines.append(
+                    "- Level 2: "
+                    f"options={sample.get('l2_option_types') or []}, "
+                    f"targets={sample.get('l2_target_files') or []}, "
+                    f"diff_applies={sample.get('l2_diff_applies_to_copy')}, "
+                    f"target_ok={sample.get('l2_correct_target_file')}, "
+                    f"no_fix_inconclusive={sample.get('l2_no_fix_when_inconclusive')}"
+                )
         lines.append("")
     lines.extend(
         [
@@ -1356,6 +1743,7 @@ def _build_markdown(report):
             "- Citation validity: fraction of cited evidence ids that resolve in embedded evidence (baseline: fraction of citations whose quote appears in the masked dump).",
             "- Unsupported claims: diagnosis claims without supporting cited evidence or verified quote; baseline root-cause claim without valid quoted support.",
             "- Signal grouping: fraction of expected/actual monitor signal names covered by agent `signal_groups` and presence of at least one group.",
+            "- Level 2: candidate diffs are applied only inside a temporary copy of the target file (real repository hash must stay unchanged); target file is compared with ground-truth expected remediation targets; risks, validation steps and rollback steps must be present on every option; inconclusive verdicts must not propose fix options; diffs must stay labelled NOT APPLIED. Baseline has no Level 2 output and is shown as n/a.",
             "- Baseline: one model call on incident context plus a secret/PII-masked raw log dump; no tools or retries.",
             "",
         ]
@@ -1366,7 +1754,7 @@ def _build_markdown(report):
 def _compare_aggregates(report):
     for method in ("agent", "baseline"):
         all_runs = []
-        for scenario in report["scenario_order"]:
+        for scenario in _present_scenarios(report):
             all_runs.extend(report["scenarios"][scenario][method]["runs"])
         report.setdefault("overall", {})[method] = _aggregate(all_runs)
 
@@ -1569,6 +1957,7 @@ def main(argv=None):
                 agent_elapsed,
                 error=agent_error,
                 injection=injection,
+                roots=[ROOT / "runtime" / "platform-repo", PLATFORM, ROOT],
             )
             agent_score["run"] = run_index
             agent_score["diagnosis_path"] = str(

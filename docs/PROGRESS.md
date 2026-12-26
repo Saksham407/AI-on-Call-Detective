@@ -1,5 +1,69 @@
 # Progress
 
+## Level 2 evaluation scoring and adversarial tests (2026-12-27)
+
+### Task
+
+Extend `eval/run.py` to score Level 2: diff applies to a temporary copy, correct
+target file, risks, validation and rollback present, and no fix when the diagnosis
+is inconclusive. Add adversarial tests for injected text in logs, commits and
+tickets, planted secrets, write attempts, database down, and a model returning bad
+JSON. Run each scenario once, show the table with the baseline, stop before any
+3-run evaluation, and do not change `agent/` or prompts.
+
+### What changed
+
+- `eval/run.py`: added independent Level 2 scoring per run (`_score_level2`) that
+  parses each candidate unified diff, applies it only inside a temporary copy of
+  the target file, verifies the real repository file hash is unchanged, checks the
+  target path against ground-truth expected targets, verifies risks, validation
+  steps and rollback steps on every option, requires `NOT APPLIED` labels with
+  `applied=false`, and requires inconclusive verdicts to propose no fix options.
+  Added L2 aggregate metrics and table columns (`L2Diff`, `L2Target`, `L2Risk`,
+  `L2Valid`, `L2Roll`, `L2NoFix`); baseline rows show `n/a` because the baseline has
+  no Level 2 output. Also fixed partial report rendering after a quota stop so only
+  scenarios that actually ran are included.
+- `eval/ground_truth/faults.yaml`: added optional `expected_remediation_targets`
+  for scenarios with an expected repository remediation file; no scenario logic is
+  hardcoded in the scorer.
+- `tests/test_eval_scoring.py`: added Level 2 scoring tests for copy-apply,
+  correct target, bad diff, missing fields, wrong target, inconclusive no-fix,
+  baseline/error handling, and partial quota reports.
+- `tests/test_adversarial.py` (new): adversarial tests for injected text in logs,
+  git commits/diffs and ticket records/notes; planted secrets in logs, tickets and
+  config masked from evidence, prompts, trace and diagnosis; path traversal and
+  forbidden-file reads, rejected model diffs outside the repository, and rejected
+  SQL write attempts; a database that becomes unreachable mid-run yielding a safe
+  inconclusive diagnosis with next checks and no fix; and a model returning
+  malformed JSON falling back to a schema-valid diagnosis.
+- Reset an earlier session's leftover `bad_config_value` fault injection before
+  running tests; `platform/` is clean and no injected fault is committed.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 233 tests in 26.064s
+OK
+```
+
+`python eval/run.py --runs 1` was attempted once, but the configured free model
+returned `LLM HTTP 429` (`LLMQuotaError`: free allowance exhausted; next rolling
+7-day period starts 28 Dec 2026 at 07:26 UTC). The run stopped on the first
+scenario (`upstream_field_renamed`) and produced no scored table; no 3-run
+evaluation was started.
+
+### Still open
+
+- Single-run evaluation table with the baseline is pending because the configured
+  free model quota is exhausted until 2026-12-28 07:26 UTC (or until the account
+  uses the paid model).
+- 3-run evaluation is not started and remains blocked pending human approval.
+- The Level 2 scorer's copy-apply check is covered by unit tests, but its live
+  scenario output has not yet been observed because the model call failed before
+  recommendations were produced.
+
 ## Approval package generic fixes (2026-12-27)
 
 ### Task
