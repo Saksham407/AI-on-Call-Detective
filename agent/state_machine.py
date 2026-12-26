@@ -37,6 +37,7 @@ from agent.incident_status import (
     select_primary_detail,
 )
 from agent.llm import (
+    LLMQuotaError,
     LLMValidationError,
     OpenAICompatibleClient,
     ReplayClient,
@@ -294,6 +295,8 @@ class IncidentAgent:
         self._wall_started_monotonic = None
         self.loop_backs = 0
         self.generic_investigation = False
+        self.llm_errors = []
+        self.model_successes = 0
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -2890,15 +2893,51 @@ class IncidentAgent:
                 call_index=call_index,
                 max_tokens=call_max_tokens,
             )
+        except LLMQuotaError as exc:
+            self._record_llm_error(state, "LLMQuotaError", str(exc), quota=True)
+            raise ModelCallFailed(state, str(exc), cause=exc) from exc
         except LLMValidationError as exc:
             self.tokens_used += int(exc.usage.total_tokens)
             if exc.model:
                 self.last_actual_model = exc.model
+            error_types = [
+                str(item.get("error") or "")
+                for item in (getattr(exc, "attempts", []) or [])
+            ]
+            quota = any(
+                "LLMQuotaError" in item or "quota" in item.lower() or "429" in item
+                for item in error_types
+            )
+            self._record_llm_error(
+                state,
+                "LLMQuotaError" if quota else "LLMValidationError",
+                str(exc),
+                quota=quota,
+            )
             raise ModelCallFailed(state, str(exc), cause=exc) from exc
         self.tokens_used += int(result.usage.total_tokens)
+        self.model_successes += 1
         if result.model:
             self.last_actual_model = result.model
         return result
+
+    def _record_llm_error(self, state, error_type, message, quota=False):
+        entry = {
+            "state": str(state),
+            "type": str(error_type),
+            "message": redact_text(str(message))[:500],
+            "quota": bool(quota),
+        }
+        self.llm_errors.append(entry)
+        return entry
+
+    def _primary_llm_error(self):
+        if not self.llm_errors:
+            return None
+        for item in self.llm_errors:
+            if item.get("quota"):
+                return item
+        return self.llm_errors[-1]
 
     def _call_tool(self, name, arguments):
         if name not in self.connector_registry:
@@ -3495,15 +3534,18 @@ class IncidentAgent:
         false_alarm_assessment = self._fallback_false_alarm_assessment()
         self.false_alarm_assessment = false_alarm_assessment
         deterministic_output = None
-        try:
-            deterministic_output = self._evidence_based_output(
-                details=details,
-                reason=reason,
-                false_alarm_assessment=false_alarm_assessment,
-            )
-        except Exception:
-            deterministic_output = None
+        if self.model_successes > 0:
+            try:
+                deterministic_output = self._evidence_based_output(
+                    details=details,
+                    reason=reason,
+                    false_alarm_assessment=false_alarm_assessment,
+                )
+            except Exception:
+                deterministic_output = None
         if deterministic_output is not None:
+            self._fallback_used = True
+            self._fallback_reason = reason
             actual_stop_reason = stop_reason or "fail_safe"
             generator = (
                 self.last_actual_model
@@ -3641,7 +3683,9 @@ class IncidentAgent:
             severity_reasons=severity_decision["reasons"],
         )
         fail_safe_status = (
-            IncidentStatus.real_incident if details else IncidentStatus.unsure
+            IncidentStatus.real_incident
+            if details and self.model_successes > 0
+            else IncidentStatus.unsure
         )
         self.incident_status = fail_safe_status
         self.root_cause_certainty = RootCauseCertainty.unknown
@@ -3698,6 +3742,11 @@ class IncidentAgent:
                 false_alarm_assessment=dict(self.false_alarm_assessment or {}),
                 incident_status=fail_safe_status,
                 root_cause_certainty=RootCauseCertainty.unknown,
+                error=self._primary_llm_error()
+                or {"type": "FailSafe", "message": redact_text(str(reason))[:500]},
+                fallback=True,
+                fallback_reason=str(reason),
+                llm_successes=int(self.model_successes),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -4664,6 +4713,10 @@ class IncidentAgent:
                 incident_status=output.incident_status or self.incident_status,
                 root_cause_certainty=output.root_cause_certainty
                 or self.root_cause_certainty,
+                error=self._primary_llm_error(),
+                fallback=bool(getattr(self, "_fallback_used", False)),
+                fallback_reason=str(getattr(self, "_fallback_reason", "") or ""),
+                llm_successes=int(getattr(self, "model_successes", 0)),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -4774,6 +4827,19 @@ class IncidentAgent:
                     raise AgentError(f"unknown state: {self.state}")
             except ModelCallFailed as exc:
                 cause = exc.cause
+                if not any(
+                    item.get("state") == exc.state
+                    and item.get("message") == redact_text(str(exc))[:500]
+                    for item in self.llm_errors
+                ):
+                    self._record_llm_error(
+                        exc.state,
+                        "LLMQuotaError"
+                        if isinstance(cause, LLMQuotaError)
+                        else "LLMValidationError",
+                        str(exc),
+                        quota=isinstance(cause, LLMQuotaError),
+                    )
                 self._emit(
                     exc.state,
                     state=exc.state,
@@ -4800,7 +4866,11 @@ class IncidentAgent:
                     f"{exc.state} model output invalid after retry",
                     failed_state=exc.state,
                     error=exc,
-                    stop_reason="model_validation_failed",
+                    stop_reason=(
+                        "quota_error"
+                        if isinstance(cause, LLMQuotaError)
+                        else "model_validation_failed"
+                    ),
                 )
             except TokenBudgetReserveReached as exc:
                 state_value = self.state.value if isinstance(self.state, AgentState) else str(self.state)
@@ -5421,6 +5491,19 @@ class IncidentAgent:
             )
         except ModelCallFailed as exc:
             cause = exc.cause
+            if not any(
+                item.get("state") == "DIAGNOSE"
+                and item.get("message") == redact_text(str(exc))[:500]
+                for item in self.llm_errors
+            ):
+                self._record_llm_error(
+                    "DIAGNOSE",
+                    "LLMQuotaError"
+                    if isinstance(cause, LLMQuotaError)
+                    else "LLMValidationError",
+                    str(exc),
+                    quota=isinstance(cause, LLMQuotaError),
+                )
             self._emit(
                 "DIAGNOSE",
                 state="DIAGNOSE",
@@ -5439,7 +5522,11 @@ class IncidentAgent:
                 "DIAGNOSE model output invalid after retry",
                 failed_state="DIAGNOSE",
                 error=exc,
-                stop_reason="model_validation_failed",
+                stop_reason=(
+                    "quota_error"
+                    if isinstance(cause, LLMQuotaError)
+                    else "model_validation_failed"
+                ),
             )
         diagnose_usage = result.usage
         final_model_result = result
@@ -5521,6 +5608,11 @@ class IncidentAgent:
                     ),
                 )
                 if fallback is not None:
+                    self._fallback_used = True
+                    self._fallback_reason = (
+                        "DIAGNOSE output did not establish a valid real-incident "
+                        "diagnosis from gathered evidence"
+                    )
                     preserve_root = bool(
                         output.verdict not in (Verdict.no_incident, Verdict.false_alarm)
                         and not report.root_unsupported

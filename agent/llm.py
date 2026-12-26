@@ -22,6 +22,10 @@ class LLMRequestError(LLMError):
     pass
 
 
+class LLMQuotaError(LLMRequestError):
+    pass
+
+
 class LLMValidationError(LLMError):
     def __init__(self, message, attempts=None, usage=None, latency_ms=0.0, model=None, errors=None):
         super().__init__(message)
@@ -191,10 +195,22 @@ class OpenAICompatibleClient:
             response = self._post_payload(url, headers, payload)
         latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if getattr(response, "status_code", 200) >= 400:
+            status_code = int(getattr(response, "status_code", 0))
             body = _response_body(response)[:300]
-            raise LLMRequestError(
-                f"LLM HTTP {response.status_code}: {redact_text(body)}"
-            )
+            message = f"LLM HTTP {status_code}: {redact_text(body)}"
+            lowered = body.lower()
+            if status_code in (402, 429) or any(
+                token in lowered
+                for token in (
+                    "quota",
+                    "rate limit",
+                    "too many requests",
+                    "insufficient_quota",
+                    "billing",
+                )
+            ):
+                raise LLMQuotaError(message)
+            raise LLMRequestError(message)
         try:
             raw = response.json()
         except Exception as exc:
@@ -481,6 +497,8 @@ class ValidatingLLM:
                         raw=response.raw,
                         attempt_log=attempt_log,
                     )
+            except LLMQuotaError:
+                raise
             except Exception as exc:
                 attempt_error = redact_text(f"{type(exc).__name__}: {exc}")[:1500]
                 if response is None:

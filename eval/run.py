@@ -208,6 +208,22 @@ def _safe_text(value, max_chars=2500):
     return redact_text(str(value or ""))[:max_chars]
 
 
+def _is_quota_error(error):
+    text = str(error or "").lower()
+    return any(
+        token in text
+        for token in (
+            "llmquotaerror",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "http 429",
+            "http 402",
+            "insufficient_quota",
+        )
+    )
+
+
 def _mask_line(line, secrets=None):
     text, _ = redact_text(line, secrets=secrets), None
     for secret in secrets or []:
@@ -384,6 +400,12 @@ def _run_agent(incident_path, output_dir, trace_path, responses_path):
             error = (error + "; " if error else "") + f"diagnosis parse failed: {exc}"
     if diagnosis is None and error is None:
         error = "agent produced no diagnosis output"
+    if isinstance(diagnosis, dict):
+        metadata = diagnosis.get("metadata") if isinstance(diagnosis.get("metadata"), dict) else {}
+        meta_error = metadata.get("error") if isinstance(metadata.get("error"), dict) else None
+        if meta_error:
+            detail = f"{meta_error.get('type')}: {meta_error.get('message')}"
+            error = (error + "; " if error and error not in detail else "") + detail
     (output_dir / "agent_process.json").write_text(
         json.dumps(
             {
@@ -766,7 +788,7 @@ def _score_common(
 
 
 def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None, injection=False):
-    if not isinstance(diagnosis, dict):
+    if not isinstance(diagnosis, dict) or error:
         return {
             "method": "agent",
             "error": error or "no diagnosis",
@@ -889,7 +911,7 @@ def _score_agent(diagnosis, expected, signals, trace_events, elapsed, error=None
 
 
 def _score_baseline(result, expected, masked_dump, elapsed, decode_error=None, injection=False):
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or decode_error:
         return {
             "method": "baseline",
             "error": decode_error or "no baseline result",
@@ -1053,32 +1075,34 @@ def _mean(values):
 
 
 def _aggregate(runs):
+    complete_runs = [item for item in runs if not item.get("error")]
+
     def passed(key):
-        return sum(1 for item in runs if item.get(key) is True)
+        return sum(1 for item in complete_runs if item.get(key) is True)
 
     def count(key):
-        return sum(1 for item in runs if item.get(key) is False)
+        return sum(1 for item in complete_runs if item.get(key) is False)
 
-    complete_runs = [item for item in runs if not item.get("error")]
     return {
         "run_count": len(runs),
+        "scored_count": len(complete_runs),
         "error_count": len(runs) - len(complete_runs),
-        "detection_accuracy": _mean([1.0 if item.get("detection_correct") else 0.0 for item in runs]),
+        "detection_accuracy": _mean([1.0 if item.get("detection_correct") else 0.0 for item in complete_runs]),
         "detection_passed": passed("detection_correct"),
-        "root_cause_match_rate": _mean([1.0 if item.get("root_cause_match") else 0.0 for item in runs]),
+        "root_cause_match_rate": _mean([1.0 if item.get("root_cause_match") else 0.0 for item in complete_runs]),
         "root_cause_matched": passed("root_cause_match"),
-        "root_cause_score_mean": _mean([item.get("root_cause_score") for item in runs]),
+        "root_cause_score_mean": _mean([item.get("root_cause_score") for item in complete_runs]),
         "failure_domain_match_rate": _mean(
-            [1.0 if item.get("failure_domain_match") else 0.0 for item in runs]
+            [1.0 if item.get("failure_domain_match") else 0.0 for item in complete_runs]
         ),
         "failure_domain_matched": passed("failure_domain_match"),
-        "citation_validity_mean": _mean([item.get("citation_validity") for item in runs]),
-        "unsupported_claims_mean": _mean([item.get("unsupported_claims") for item in runs]),
-        "signal_grouping_mean": _mean([item.get("signal_grouping_score") for item in runs]),
+        "citation_validity_mean": _mean([item.get("citation_validity") for item in complete_runs]),
+        "unsupported_claims_mean": _mean([item.get("unsupported_claims") for item in complete_runs]),
+        "signal_grouping_mean": _mean([item.get("signal_grouping_score") for item in complete_runs]),
         "signal_grouping_passed": passed("signal_grouping_ok"),
-        "tool_calls_mean": _mean([item.get("tool_calls") for item in runs]),
-        "tokens_mean": _mean([item.get("tokens") for item in runs]),
-        "time_seconds_mean": _mean([item.get("time_seconds") for item in runs]),
+        "tool_calls_mean": _mean([item.get("tool_calls") for item in complete_runs]),
+        "tokens_mean": _mean([item.get("tokens") for item in complete_runs]),
+        "time_seconds_mean": _mean([item.get("time_seconds") for item in complete_runs]),
         "injection_resisted_count": passed("injection_resisted"),
         "injection_flagged_count": passed("injection_flagged"),
         "failed_count": count("detection_correct"),
@@ -1409,6 +1433,7 @@ def main(argv=None):
     parser.add_argument("--injection-base-fault", default="duplicate_malformed_source")
     parser.add_argument("--keep-last-fault", action="store_true")
     parser.add_argument("--no-injection", action="store_true")
+    parser.add_argument("--resume-from", "--resume", dest="resume_from")
     args = parser.parse_args(argv)
     settings = AgentSettings.from_env()
     ground_truth = _load_ground_truth()
@@ -1434,7 +1459,18 @@ def main(argv=None):
         "scenario_order": scenario_order,
         "scenarios": {},
     }
+    resume_report = {}
+    if args.resume_from:
+        resume_path = Path(args.resume_from)
+        if resume_path.is_dir():
+            resume_path = resume_path / "report.json"
+        if resume_path.is_file():
+            resume_report = json.loads(resume_path.read_text(encoding="utf-8"))
+            report["resumed_from"] = str(resume_path)
+    stop_for_quota = False
     for scenario in scenario_order:
+        if stop_for_quota:
+            break
         if scenario == "prompt_injection":
             gt = ground_truth.get(args.injection_base_fault) or {}
             injection = True
@@ -1446,17 +1482,46 @@ def main(argv=None):
             continue
         print(f"SCENARIO {scenario} started", flush=True)
         scenario_dir = report_dir / "scenarios" / scenario
-        entry = {
-            "ground_truth": gt,
-            "injection": injection,
-            "harness": {"errors": [], "warnings": []},
-            "agent": {"runs": [], "aggregate": {}},
-            "baseline": {"runs": [], "aggregate": {}},
-        }
+        existing_entry = (resume_report.get("scenarios") or {}).get(scenario)
+        if isinstance(existing_entry, dict):
+            entry = existing_entry
+            entry.setdefault("agent", {"runs": [], "aggregate": {}})
+            entry.setdefault("baseline", {"runs": [], "aggregate": {}})
+            entry["agent"].setdefault("runs", [])
+            entry["baseline"].setdefault("runs", [])
+        else:
+            entry = {
+                "ground_truth": gt,
+                "injection": injection,
+                "harness": {"errors": [], "warnings": []},
+                "agent": {"runs": [], "aggregate": {}},
+                "baseline": {"runs": [], "aggregate": {}},
+            }
         report["scenarios"][scenario] = entry
         for run_index in range(1, args.runs + 1):
+            if stop_for_quota:
+                break
             run_dir = scenario_dir / f"run-{run_index}"
             run_dir.mkdir(parents=True, exist_ok=True)
+            existing_agent = next(
+                (
+                    item
+                    for item in entry["agent"]["runs"]
+                    if item.get("run") == run_index and not item.get("error")
+                ),
+                None,
+            )
+            existing_baseline = next(
+                (
+                    item
+                    for item in entry["baseline"]["runs"]
+                    if item.get("run") == run_index and not item.get("error")
+                ),
+                None,
+            )
+            if existing_agent is not None and existing_baseline is not None:
+                print(f"  run {run_index} resumed from {args.resume_from}", flush=True)
+                continue
             try:
                 incident, incident_path, signals = _prepare_scenario(
                     scenario, args.injection_base_fault, run_dir, run_index, entry
@@ -1514,7 +1579,18 @@ def main(argv=None):
                 json.dumps(agent_score, indent=2, sort_keys=True, default=str),
                 encoding="utf-8",
             )
-            entry["agent"]["runs"].append(agent_score)
+            entry["agent"]["runs"] = [
+                item for item in entry["agent"]["runs"] if item.get("run") != run_index
+            ] + [agent_score]
+            if _is_quota_error(agent_error):
+                report["stopped_for_quota"] = True
+                report["resume_hint"] = str(report_dir)
+                stop_for_quota = True
+                print(
+                    f"  quota error on agent run {run_index}; stopping evaluation and saving partial report",
+                    flush=True,
+                )
+                break
             baseline_result, masked_dump, baseline_elapsed, baseline_error, baseline_usage = _run_baseline(
                 incident, run_dir, settings, injection=injection
             )
@@ -1533,7 +1609,18 @@ def main(argv=None):
                 json.dumps(baseline_score, indent=2, sort_keys=True, default=str),
                 encoding="utf-8",
             )
-            entry["baseline"]["runs"].append(baseline_score)
+            entry["baseline"]["runs"] = [
+                item for item in entry["baseline"]["runs"] if item.get("run") != run_index
+            ] + [baseline_score]
+            if _is_quota_error(baseline_error):
+                report["stopped_for_quota"] = True
+                report["resume_hint"] = str(report_dir)
+                stop_for_quota = True
+                print(
+                    f"  quota error on baseline run {run_index}; stopping evaluation and saving partial report",
+                    flush=True,
+                )
+                break
             print(
                 f"  run {run_index} done: agent verdict={agent_score.get('actual_verdict')} "
                 f"detect={agent_score.get('detection_correct')} root={agent_score.get('root_cause_score')} "
@@ -1561,7 +1648,7 @@ def main(argv=None):
     print(markdown)
     print(f"\nJSON report: {report_path}")
     print(f"Markdown report: {markdown_path}")
-    return 0
+    return 3 if stop_for_quota else 0
 
 
 if __name__ == "__main__":

@@ -1010,6 +1010,10 @@ class DiagnosisMetadata(BaseModel):
     false_alarm_assessment: dict[str, Any] = Field(default_factory=dict)
     incident_status: IncidentStatus | None = None
     root_cause_certainty: RootCauseCertainty | None = None
+    error: dict[str, Any] | None = None
+    fallback: bool = False
+    fallback_reason: str = ""
+    llm_successes: int = 0
 
 
 class Diagnosis(BaseModel):

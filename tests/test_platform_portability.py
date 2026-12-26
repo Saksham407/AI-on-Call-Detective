@@ -81,6 +81,226 @@ class AlwaysInvalidClient:
         )
 
 
+
+
+class ScriptedGridClient:
+    def __init__(self):
+        self.calls = 0
+        self.message_log = []
+
+    def chat(self, messages, **kwargs):
+        self.calls += 1
+        self.message_log.append(messages)
+        responses = [
+            {
+                "incident_summary": "Meter ingest failed after an upstream schema change.",
+                "primary_symptom": "hourly grid totals stopped updating",
+                "affected_components": ["meter-ingest", "gold.grid_hourly"],
+                "initial_hypothesis_areas": ["schema", "configuration", "no incident"],
+                "recommended_connectors": ["schema", "logs", "lineage"],
+                "playbook_ids": ["schema_data_contract"],
+            },
+            {
+                "hypotheses": [
+                    {
+                        "id": "hyp-schema",
+                        "statement": "Upstream meter feed changed its schema and removed the expected field.",
+                        "failure_domain": "schema_contract",
+                        "component": "landing.meter_reads",
+                        "mechanism": "missing expected column breaks ingest load",
+                        "trigger": "upstream schema change",
+                        "predictions": ["schema shows no expected field and run failed on missing column"],
+                        "disproof": ["schema still contains expected field and load succeeded"],
+                        "is_no_incident": False,
+                        "prior": 0.6,
+                    },
+                    {
+                        "id": "hyp-config",
+                        "statement": "A configuration change introduced the wrong source field name.",
+                        "failure_domain": "configuration",
+                        "component": "meter-ingest",
+                        "mechanism": "config reads a field absent from source",
+                        "trigger": "recent config commit",
+                        "predictions": ["recent diff changed source field"],
+                        "disproof": ["diff matches available source schema"],
+                        "is_no_incident": False,
+                        "prior": 0.25,
+                    },
+                    {
+                        "id": "hyp-no",
+                        "statement": "No real incident occurred.",
+                        "failure_domain": "unknown",
+                        "component": "unknown",
+                        "mechanism": "normal variation",
+                        "trigger": "none",
+                        "predictions": ["runs succeed and outputs update"],
+                        "disproof": ["failed run and missing output observed"],
+                        "is_no_incident": True,
+                        "prior": 0.15,
+                    },
+                ]
+            },
+            {
+                "decision_summary": "Confirm the failed run error chain.",
+                "tool_call": {
+                    "tool": "logs",
+                    "arguments": {"level": "ERROR", "limit": 50},
+                    "rationale": "Read the failed run error.",
+                    "discriminates": {
+                        "hyp-schema": "missing source column error",
+                        "hyp-config": "config field error",
+                        "hyp-no": "no errors",
+                    },
+                    "separation_score": 0.8,
+                    "targets": ["hyp-schema", "hyp-config", "hyp-no"],
+                },
+            },
+            {
+                "decision_summary": "Schema contract failure is supported; rivals refuted.",
+                "evaluations": [
+                    {
+                        "hypothesis_id": "hyp-schema",
+                        "status": "supported",
+                        "score": 0.9,
+                        "supporting_evidence_ids": [
+                            "ev:run_history:c832e04642a891dd",
+                            "ev:schema:ae7fc385dba8dc9d",
+                            "ev:lineage:f07359954ebabf6c",
+                        ],
+                        "contradicting_evidence_ids": [],
+                        "missing_evidence": [],
+                        "rationale": "Failed run and schema evidence show missing expected column.",
+                    },
+                    {
+                        "hypothesis_id": "hyp-config",
+                        "status": "refuted",
+                        "score": 0.1,
+                        "supporting_evidence_ids": [],
+                        "contradicting_evidence_ids": [
+                            "ev:schema:ae7fc385dba8dc9d",
+                            "ev:git_diff:19de19c55679b845",
+                        ],
+                        "missing_evidence": [],
+                        "rationale": "Source schema lacks the field named by config; upstream schema drift.",
+                    },
+                    {
+                        "hypothesis_id": "hyp-no",
+                        "status": "refuted",
+                        "score": 0.05,
+                        "supporting_evidence_ids": [],
+                        "contradicting_evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "missing_evidence": [],
+                        "rationale": "Run failed with missing column.",
+                    },
+                ],
+                "stop": True,
+                "selected_hypothesis_id": "hyp-schema",
+            },
+            {
+                "verdict": "confirmed",
+                "failure_domain": "schema_contract",
+                "severity": "high",
+                "root_cause": {
+                    "summary": "Upstream meter feed schema no longer contains expected column kwh_reading, so meter-ingest failed on load.",
+                    "component": "meter-ingest",
+                    "mechanism": "expected source column kwh_reading is missing after upstream schema change",
+                    "trigger": "upstream meter feed schema change",
+                    "onset_at": "2026-03-04T01:09:00Z",
+                    "evidence_ids": [
+                        "ev:run_history:c832e04642a891dd",
+                        "ev:logs:5ce074e91920a547",
+                        "ev:schema:ae7fc385dba8dc9d",
+                        "ev:lineage:f07359954ebabf6c",
+                    ],
+                    "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
+                },
+                "causal_chain": [
+                    {
+                        "step": 1,
+                        "claim": "Meter ingest failed because source column kwh_reading does not exist in landing.meter_reads.",
+                        "component": "meter-ingest",
+                        "mechanism": "missing source column",
+                        "at": "2026-03-04T01:09:00Z",
+                        "evidence_ids": [
+                            "ev:run_history:c832e04642a891dd",
+                            "ev:logs:5ce074e91920a547",
+                        ],
+                        "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
+                    }
+                ],
+                "timeline": [
+                    {
+                        "timestamp": "2026-03-04T01:09:00Z",
+                        "phase": "onset",
+                        "description": "meter-ingest run failed on missing source column",
+                        "service": "meter-ingest",
+                        "asset": "gold.grid_hourly",
+                        "evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
+                    }
+                ],
+                "affected_assets": [
+                    {
+                        "asset": "gold.grid_hourly",
+                        "service": "meter-ingest",
+                        "impact": "hourly grid totals stopped updating",
+                        "first_seen": "2026-03-04T01:09:00Z",
+                        "evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
+                    }
+                ],
+                "confidence": {
+                    "level": "high",
+                    "score": 0.9,
+                    "reasons": ["Run history and logs show the missing column error; schema confirms it."],
+                },
+                "rejected_hypotheses": [
+                    {
+                        "hypothesis_id": "hyp-config",
+                        "statement": "Configuration introduced wrong source field.",
+                        "failure_domain": "configuration",
+                        "component": "meter-ingest",
+                        "reason_rejected": "Source schema lacks expected field; upstream drift.",
+                        "contradicting_evidence_ids": [
+                            "ev:schema:ae7fc385dba8dc9d",
+                            "ev:git_diff:19de19c55679b845",
+                        ],
+                        "score_at_rejection": 0.1,
+                        "evidence_quote": "energy_kwh",
+                    },
+                    {
+                        "hypothesis_id": "hyp-no",
+                        "statement": "No real incident occurred.",
+                        "failure_domain": "unknown",
+                        "component": "unknown",
+                        "reason_rejected": "Run failed with missing column error.",
+                        "contradicting_evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "score_at_rejection": 0.05,
+                        "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
+                    },
+                ],
+                "missing_evidence": [],
+                "decision_summary": "Confirmed schema contract failure in meter-ingest.",
+            },
+            {
+                "assessment": "No contradiction found.",
+                "verdict": "uncontradicted",
+                "contradictions": [],
+                "unsupported_claims": [],
+                "missing_evidence": [],
+                "residual_uncertainty": [],
+            },
+        ]
+        payload = responses[min(self.calls - 1, len(responses) - 1)]
+        return LLMResponse(
+            content=json.dumps(payload),
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20),
+            latency_ms=1.0,
+            model="fake-model",
+            raw={},
+        )
+
+
 class PlatformProfilePortabilityTests(unittest.TestCase):
     def test_agent_and_service_contain_no_first_platform_names(self):
         offenders = []
@@ -193,7 +413,7 @@ class PlatformProfilePortabilityTests(unittest.TestCase):
             )
             agent = IncidentAgent(
                 settings=settings,
-                llm=AlwaysInvalidClient(),
+                llm=ScriptedGridClient(),
                 trace_path=root / "trace.jsonl",
                 bundle_dir=SECOND_BUNDLE,
             )
@@ -238,6 +458,9 @@ class PlatformProfilePortabilityTests(unittest.TestCase):
 
             diagnosis = result.diagnosis
             self.assertEqual(diagnosis.verdict.value, "confirmed")
+            self.assertIsNone(diagnosis.metadata.error)
+            self.assertFalse(diagnosis.metadata.fallback)
+            self.assertGreaterEqual(diagnosis.metadata.llm_successes, 1)
             self.assertEqual(diagnosis.failure_domain.value, "schema_contract")
             self.assertEqual(diagnosis.root_cause.component, "meter-ingest")
             self.assertIn("kwh_reading", diagnosis.root_cause.evidence_quote)

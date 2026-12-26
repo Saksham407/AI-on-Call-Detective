@@ -104,6 +104,12 @@ def main(argv=None):
         path.write_text(json.dumps(diagnosis_payload, indent=2, sort_keys=True), encoding="utf-8")
     else:
         print(json.dumps(diagnosis_payload, indent=2, sort_keys=True))
+    metadata = diagnosis_payload.get("metadata") or {}
+    error = metadata.get("error") if isinstance(metadata, dict) else None
+    if error:
+        message = error.get("message") if isinstance(error, dict) else str(error)
+        print(f"ERROR: {message}", file=sys.stderr)
+        return 3 if isinstance(error, dict) and "quota" in str(error.get("type", "")).lower() else 1
     return 0
 
 
