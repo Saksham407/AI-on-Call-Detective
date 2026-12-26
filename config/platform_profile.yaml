@@ -291,3 +291,9 @@ remediation:
     - SELECT
     - INSERT
     - UPDATE
+  # Platform fact: which lineage nodes a changed repository item feeds into.
+  # RECOMMEND reports only components downstream of these nodes.
+  changed_item_lineage_nodes:
+    config/pipeline.yaml:
+      - raw.shipments
+      - raw.scan_events

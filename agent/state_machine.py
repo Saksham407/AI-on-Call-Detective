@@ -4282,72 +4282,19 @@ class IncidentAgent:
             reasons.append("competing hypotheses were not all refuted")
         return direct and rivals_refuted, reasons
 
-    def _finalize_verified_output(self, output, report, skeptic_output=None):
-        failed_details = self._failed_run_details()
-        if failed_details and output.verdict not in (
-            Verdict.false_alarm,
-            Verdict.no_incident,
-        ):
-            domain_unknown = output.failure_domain == FailureDomain.unknown
-            echoes_error = self._root_cause_echoes_error(output, failed_details)
-            if domain_unknown or echoes_error:
-                reason = (
-                    "Failed-run diagnosis had an unknown failure domain"
-                    if domain_unknown and not echoes_error
-                    else (
-                        "Failed-run root cause only repeated the error line"
-                        if echoes_error and not domain_unknown
-                        else "Failed-run diagnosis had an unknown domain and repeated the error line"
-                    )
-                )
-                fallback = self._evidence_based_output(
-                    details=failed_details, reason=reason
-                )
-                if fallback is not None:
-                    update = {}
-                    if domain_unknown:
-                        update["failure_domain"] = fallback.failure_domain
-                    if echoes_error:
-                        repaired_root = fallback.root_cause
-                        original_mechanism = str(output.root_cause.mechanism or "").strip()
-                        if original_mechanism.lower() in {
-                            "",
-                            "unknown",
-                            "none",
-                            "undetermined",
-                            "unclear",
-                            "n/a",
-                        }:
-                            repaired_root = repaired_root.model_copy(
-                                update={"mechanism": original_mechanism or "unknown"}
-                            )
-                        update["root_cause"] = repaired_root
-                        if not output.causal_chain:
-                            update["causal_chain"] = fallback.causal_chain
-                        if not output.timeline:
-                            update["timeline"] = fallback.timeline
-                        if not output.affected_assets:
-                            update["affected_assets"] = fallback.affected_assets
-                        if not output.missing_evidence:
-                            update["missing_evidence"] = fallback.missing_evidence
-                    if update:
-                        output = output.model_copy(update=update)
-                        report = verify_diagnosis_output(
-                            output, self.evidence_store, incident=self.incident
-                        )
-                        self._fallback_used = True
-                        self._fallback_reason = reason
+    def _confidence_decision(
+        self,
+        output,
+        report,
+        attempted_sources,
+        honor_output_inconclusive=True,
+    ):
         timing_ok, timing_note, _cause_time, _symptom_time = evaluate_timing(
             output, self.incident
         )
         cited_ids = collect_cited_evidence(output)
         source_types = []
         source_evidence_ids = []
-        attempted_sources = {
-            str(item.get("tool"))
-            for item in self.tool_call_history
-            if item.get("tool")
-        }
         for evidence_id in cited_ids:
             evidence = self.evidence_store.get(evidence_id) or {}
             source = str(evidence.get("source") or "").strip().lower()
@@ -4385,13 +4332,10 @@ class IncidentAgent:
                     if evidence_id not in rejected_evidence_ids:
                         rejected_evidence_ids.append(evidence_id)
         requested_inconclusive = bool(
-            output.verdict == Verdict.inconclusive
+            (honor_output_inconclusive and output.verdict == Verdict.inconclusive)
             or report.root_unsupported
             or report.unknown_evidence_ids
-            or (
-                not timing_ok
-                and output.verdict != Verdict.no_incident
-            )
+            or (not timing_ok and output.verdict != Verdict.no_incident)
         )
         if (
             output.verdict in (Verdict.confirmed, Verdict.probable)
@@ -4497,6 +4441,83 @@ class IncidentAgent:
                     "how_to_get": "Collect direct evidence containing the root-cause value or quote, or re-run DIAGNOSE after resolving verification feedback.",
                 }
             )
+        return (
+            decision,
+            force_false_alarm,
+            false_alarm_assessment,
+            attempted_sources,
+            open_contradictions,
+        )
+
+    def _finalize_verified_output(self, output, report, skeptic_output=None):
+        failed_details = self._failed_run_details()
+        if failed_details and output.verdict not in (
+            Verdict.false_alarm,
+            Verdict.no_incident,
+        ):
+            domain_unknown = output.failure_domain == FailureDomain.unknown
+            echoes_error = self._root_cause_echoes_error(output, failed_details)
+            if domain_unknown or echoes_error:
+                reason = (
+                    "Failed-run diagnosis had an unknown failure domain"
+                    if domain_unknown and not echoes_error
+                    else (
+                        "Failed-run root cause only repeated the error line"
+                        if echoes_error and not domain_unknown
+                        else "Failed-run diagnosis had an unknown domain and repeated the error line"
+                    )
+                )
+                fallback = self._evidence_based_output(
+                    details=failed_details, reason=reason
+                )
+                if fallback is not None:
+                    update = {}
+                    if domain_unknown:
+                        update["failure_domain"] = fallback.failure_domain
+                    if echoes_error:
+                        repaired_root = fallback.root_cause
+                        original_mechanism = str(output.root_cause.mechanism or "").strip()
+                        if original_mechanism.lower() in {
+                            "",
+                            "unknown",
+                            "none",
+                            "undetermined",
+                            "unclear",
+                            "n/a",
+                        }:
+                            repaired_root = repaired_root.model_copy(
+                                update={"mechanism": original_mechanism or "unknown"}
+                            )
+                        update["root_cause"] = repaired_root
+                        if not output.causal_chain:
+                            update["causal_chain"] = fallback.causal_chain
+                        if not output.timeline:
+                            update["timeline"] = fallback.timeline
+                        if not output.affected_assets:
+                            update["affected_assets"] = fallback.affected_assets
+                        if not output.missing_evidence:
+                            update["missing_evidence"] = fallback.missing_evidence
+                    if update:
+                        output = output.model_copy(update=update)
+                        report = verify_diagnosis_output(
+                            output, self.evidence_store, incident=self.incident
+                        )
+                        self._fallback_used = True
+                        self._fallback_reason = reason
+        attempted_sources = {
+            str(item.get("tool"))
+            for item in self.tool_call_history
+            if item.get("tool")
+        }
+        (
+            decision,
+            force_false_alarm,
+            false_alarm_assessment,
+            attempted_sources,
+            open_contradictions,
+        ) = self._confidence_decision(
+            output, report, attempted_sources, honor_output_inconclusive=True
+        )
         degraded_run = any(
             item.get("kind") == "degraded_run" for item in failed_details
         )
@@ -4534,6 +4555,7 @@ class IncidentAgent:
                     "does not replace a valid false-alarm conclusion."
                 )
             else:
+                repaired = False
                 if not output.root_cause.evidence_ids or not output.affected_assets:
                     try:
                         fallback = self._evidence_based_output(
@@ -4566,6 +4588,27 @@ class IncidentAgent:
                             report = verify_diagnosis_output(
                                 output, self.evidence_store, incident=self.incident
                             )
+                            repaired = True
+                if repaired:
+                    (
+                        decision,
+                        force_false_alarm,
+                        false_alarm_assessment,
+                        attempted_sources,
+                        open_contradictions,
+                    ) = self._confidence_decision(
+                        output,
+                        report,
+                        attempted_sources,
+                        honor_output_inconclusive=(
+                            output.verdict == Verdict.inconclusive
+                        ),
+                    )
+                    merge_decision = {
+                        **decision,
+                        "inconclusive": decision.get("inconclusive"),
+                        "missing_reasons": list(decision.get("missing_reasons") or []),
+                    }
                 root_uncertain = bool(
                     decision["inconclusive"]
                     or output.verdict == Verdict.inconclusive
@@ -4655,6 +4698,18 @@ class IncidentAgent:
                         else RootCauseCertainty.probable
                     )
                 )
+        if final_verdict != Verdict.inconclusive:
+            decision["force_reasons"] = [
+                reason
+                for reason in decision.get("force_reasons") or []
+                if reason != "requested_inconclusive"
+            ]
+            decision["inconclusive"] = False
+            decision["reasons"] = [
+                reason
+                for reason in decision.get("reasons") or []
+                if not str(reason).startswith("Inconclusive rule triggered:")
+            ]
         missing = self._merge_missing_evidence(
             output.missing_evidence,
             skeptic_output,
@@ -5281,14 +5336,23 @@ class IncidentAgent:
                         start_index=1,
                         max_options=3,
                     )
-                    if model_options:
-                        alternatives = [
-                            item
-                            for item in options
-                            if item.type in (RemediationType.wait, RemediationType.escalate)
-                        ]
+                    fix_types = {
+                        RemediationType.code,
+                        RemediationType.config,
+                        RemediationType.infrastructure,
+                        RemediationType.permission,
+                        RemediationType.data_correction,
+                    }
+                    safe_model_options = [
+                        item
+                        for item in model_options
+                        if item.type in fix_types
+                        and item.safe
+                        and not item.diff_withheld
+                    ]
+                    if safe_model_options:
                         merged = []
-                        for index, item in enumerate((model_options + alternatives)[:3], start=1):
+                        for index, item in enumerate(safe_model_options[:3], start=1):
                             if item.id == f"opt-{index}":
                                 merged.append(item)
                             else:

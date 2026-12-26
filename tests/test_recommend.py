@@ -179,16 +179,29 @@ class RecommendTests(unittest.TestCase):
                     "evidence_ids": ["ev:git_diff:1", "ev:config:1"],
                 }
             ]
+            profile = PlatformProfile(
+                {
+                    "pipeline": {
+                        "job_name": "orders-job",
+                        "service": "orders-pipeline",
+                    },
+                    "remediation": {
+                        "changed_item_lineage_nodes": {
+                            "config/pipeline.yaml": ["raw.orders"]
+                        }
+                    },
+                }
+            )
             options, checks, info = build_recommendations(
                 diagnosis,
                 evidence_store=store,
-                profile=load_platform_profile(explicit=ROOT / "config" / "platform_profile.yaml"),
+                profile=profile,
                 lineage_walk=walk_lineage(lineage_payload, ["raw.orders"]),
                 setting_history=setting_history,
                 roots=[root],
             )
             self.assertEqual(checks, [])
-            self.assertEqual(len(options), 3)
+            self.assertEqual(len(options), 1)
             self.assertTrue(1 <= len(options) <= 3)
             config_option = options[0]
             self.assertEqual(config_option.type.value, "config")
@@ -206,16 +219,21 @@ class RecommendTests(unittest.TestCase):
             self.assertTrue(check.temp_copy_only)
             self.assertTrue(check.real_repo_unchanged)
             self.assertEqual(check.target_file, "config/pipeline.yaml")
-            self.assertIn("raw.orders", config_option.impacted_components)
+            self.assertNotIn("raw.orders", config_option.impacted_components)
+            self.assertNotIn("source-api:/orders", config_option.impacted_components)
+            self.assertIn("staging.stg_orders", config_option.impacted_components)
             self.assertIn("marts.orders_summary", config_option.impacted_components)
             self.assertTrue(config_option.citations)
+            validation_text = " | ".join(config_option.validation_steps)
+            self.assertIn("100", validation_text)
+            self.assertNotIn("50000", validation_text)
             validate_recommendations(options, checks, diagnosis, store)
             self.assertEqual(file_sha(config_path), before)
             self.assertEqual(
                 config_path.read_text(encoding="utf-8"),
                 "pipeline:\n  name: demo\nquality:\n  min_summary_rows: 50000\n",
             )
-            self.assertEqual({item.type.value for item in options}, {"config", "wait", "escalate"})
+            self.assertEqual({item.type.value for item in options}, {"config"})
 
     def test_permission_option_proposes_grant_diff_on_temp_copy_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -363,16 +381,13 @@ class RecommendTests(unittest.TestCase):
                 setting_history=setting_history,
                 roots=[root],
             )
-            config_option = options[0]
-            self.assertEqual(config_option.type.value, "config")
-            self.assertFalse(config_option.safe)
-            self.assertTrue(config_option.diff_withheld)
-            self.assertIn("instruction-like", config_option.unsafe_reason)
-            self.assertIn("withheld", config_option.diff.lower())
-            self.assertNotIn("min_summary_rows: 100", config_option.diff)
-            self.assertFalse(config_option.temp_copy_check.checked)
+            self.assertEqual(len(options), 1)
+            escalate_option = options[0]
+            self.assertEqual(escalate_option.type.value, "escalate")
+            self.assertIn("NOT APPLIED", escalate_option.diff)
+            self.assertNotIn("min_summary_rows: 100", escalate_option.diff)
+            self.assertNotIn("min_summary_rows: 50000", escalate_option.diff)
             self.assertEqual(file_sha(config_path), before)
-            self.assertGreaterEqual(info["unsafe_count"], 1)
             validate_recommendations(options, checks, diagnosis, store)
 
     def test_agent_run_emits_recommend_state_and_leaves_bundle_unchanged(self):
@@ -570,7 +585,8 @@ class ModelFallbackRecommendationTests(unittest.TestCase):
         self.assertTrue(check.applies)
         self.assertTrue(check.temp_copy_only)
         self.assertTrue(check.real_repo_unchanged)
-        self.assertIn("resolver", model_option.impacted_components)
+        self.assertNotIn("resolver", model_option.impacted_components)
+        self.assertEqual(model_option.impacted_components, [])
         self.assertTrue(model_option.citations)
         self.assertTrue(model_option.risks)
         self.assertTrue(model_option.validation_steps)
@@ -610,9 +626,9 @@ class ModelFallbackRecommendationTests(unittest.TestCase):
         }
         result, recommend_event, _client = self._run_unfamiliar_cause(recommend_payload)
         options = result.diagnosis.recommendations
-        self.assertTrue(1 <= len(options) <= 3)
-        self.assertTrue(all(option.type.value in {"wait", "escalate"} for option in options))
-        self.assertTrue(all(option.diff.startswith("NOT APPLIED") for option in options))
+        self.assertEqual(len(options), 1)
+        self.assertEqual(options[0].type.value, "escalate")
+        self.assertTrue(options[0].diff.startswith("NOT APPLIED"))
         self.assertTrue(recommend_event.attributes.get("model_fallback_used"))
         self.assertEqual(recommend_event.attributes.get("model_fallback_options"), 0)
 

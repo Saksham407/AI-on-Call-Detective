@@ -1354,8 +1354,6 @@ def validate_diagnosis(diagnosis, evidence_ids=None):
                 errors.append(
                     f"recommendation {option.id} requires risks, validation steps and rollback steps"
                 )
-            if not option.impacted_components:
-                errors.append(f"recommendation {option.id} requires impacted components")
     if diagnosis.next_checks and not (1 <= len(diagnosis.next_checks) <= 3):
         errors.append("next_checks must contain 1 to 3 checks")
     if diagnosis.verdict == Verdict.inconclusive:

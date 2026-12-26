@@ -237,63 +237,146 @@ def _run_history_evidence_ids(diagnosis):
     ]
 
 
-def _lineage_components(lineage_walk, seed, diagnosis):
-    components = []
+def _lineage_payloads(diagnosis):
+    payloads = []
+    for evidence in diagnosis.evidence:
+        if not isinstance(evidence, dict):
+            continue
+        if str(evidence.get("source") or "") != "lineage":
+            continue
+        content = _unwrap_content(evidence)
+        if isinstance(content, dict):
+            inner = content.get("data") if isinstance(content.get("data"), dict) else None
+            if inner and ("datasets" in inner or "sources" in inner or "pipeline" in inner):
+                content = inner
+            payloads.append(content)
+    return payloads
+
+
+def _lineage_components(
+    lineage_walk,
+    seed,
+    diagnosis,
+    changed_files=None,
+    profile=None,
+):
+    nodes = []
+    edges = []
+    for payload in _lineage_payloads(diagnosis):
+        for section in ("datasets", "sources"):
+            for item in payload.get(section) or []:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name")
+                if not name:
+                    continue
+                name = str(name)
+                if name not in nodes:
+                    nodes.append(name)
+                upstream = item.get("upstream") or []
+                if isinstance(upstream, str):
+                    upstream = [upstream]
+                for up in upstream:
+                    if up and (name, str(up)) not in edges:
+                        edges.append((name, str(up)))
     if isinstance(lineage_walk, dict):
-        nodes = []
-        edges = []
         for node in lineage_walk.get("nodes") or []:
             if not isinstance(node, dict) or not node.get("name"):
                 continue
             name = str(node["name"])
-            nodes.append(name)
+            if name not in nodes:
+                nodes.append(name)
             for upstream in node.get("upstream") or []:
-                if upstream:
+                if upstream and (name, str(upstream)) not in edges:
                     edges.append((name, str(upstream)))
         for edge in lineage_walk.get("edges") or []:
             if isinstance(edge, dict) and edge.get("from") and edge.get("to"):
                 pair = (str(edge["from"]), str(edge["to"]))
                 if pair not in edges:
                     edges.append(pair)
-        adjacency = {}
-        for left, right in edges:
-            adjacency.setdefault(left, set()).add(right)
-            adjacency.setdefault(right, set()).add(left)
-        lookup = {name.lower(): name for name in nodes}
-        start = None
-        if seed and str(seed).strip():
-            seed_text = str(seed).strip()
-            if seed_text.lower() in lookup:
-                start = lookup[seed_text.lower()]
-            else:
-                for name in nodes:
-                    if seed_text.lower() in name.lower() or name.lower() in seed_text.lower():
-                        start = name
-                        break
-        if start is not None:
-            components.append(start)
-            frontier = [start]
-            seen = {start}
-            while frontier:
-                current = frontier.pop(0)
-                for neighbor in sorted(adjacency.get(current, set())):
-                    if neighbor in seen:
-                        continue
-                    seen.add(neighbor)
-                    components.append(neighbor)
-                    frontier.append(neighbor)
-        elif nodes:
-            for name in (lineage_walk.get("upstream_order") or []) + nodes:
-                if str(name) not in components:
-                    components.append(str(name))
-    if seed and str(seed).strip() and str(seed) not in components:
-        components.insert(0, str(seed))
-    for asset in diagnosis.affected_assets:
-        name = asset.asset or asset.service
-        if name and name not in components:
-            components.append(name)
-    if not components:
-        components.append(str(seed or diagnosis.root_cause.component or "unknown"))
+    if not nodes:
+        return []
+    dependents = {}
+    for child, upstream in edges:
+        dependents.setdefault(upstream, set()).add(child)
+        if upstream not in nodes:
+            nodes.append(upstream)
+        if child not in nodes:
+            nodes.append(child)
+    lookup = {name.lower(): name for name in nodes}
+    seeds = []
+    changed_files = [str(item) for item in (changed_files or []) if str(item or "").strip()]
+    terms = [seed] + changed_files
+    for term in terms:
+        text = str(term or "").strip().replace("\\", "/")
+        if not text:
+            continue
+        lowered = text.lower()
+        basename = lowered.rsplit("/", 1)[-1]
+        if lowered in lookup:
+            seeds.append(lookup[lowered])
+        elif basename in lookup:
+            seeds.append(lookup[basename])
+        else:
+            for name in nodes:
+                nl = name.lower()
+                if len(nl) >= 4 and (nl in lowered or lowered in nl):
+                    seeds.append(name)
+    for payload in _lineage_payloads(diagnosis):
+        for item in payload.get("datasets") or []:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            files = []
+            for key in ("transform_file", "loaded_by", "schema_file"):
+                value = item.get(key)
+                if value:
+                    files.append(str(value).replace("\\", "/").lower())
+            written_by = item.get("written_by")
+            if isinstance(written_by, str):
+                files.append(written_by.replace("\\", "/").lower())
+            elif isinstance(written_by, list):
+                files.extend(str(v).replace("\\", "/").lower() for v in written_by if v)
+            for changed in changed_files:
+                changed_norm = changed.replace("\\", "/").lower()
+                if any(
+                    f == changed_norm
+                    or f.endswith("/" + changed_norm)
+                    or changed_norm.endswith("/" + f)
+                    for f in files
+                ):
+                    seeds.append(str(item["name"]))
+    mapping = None
+    if profile is not None:
+        mapping = profile.get("remediation.changed_item_lineage_nodes")
+    if isinstance(mapping, dict):
+        for term in terms:
+            text = str(term or "").strip().replace("\\", "/")
+            if not text:
+                continue
+            basename = text.lower().rsplit("/", 1)[-1]
+            for key, values in mapping.items():
+                key_text = str(key).replace("\\", "/").lower()
+                if key_text not in {text.lower(), basename}:
+                    continue
+                if isinstance(values, str):
+                    values = [values]
+                for value in values or []:
+                    if str(value).lower() in lookup:
+                        seeds.append(lookup[str(value).lower()])
+    seeds = _unique(seeds)
+    if not seeds:
+        return []
+    components = []
+    seen = set(seeds)
+    frontier = list(seeds)
+    while frontier:
+        current = frontier.pop(0)
+        for dependent in sorted(dependents.get(current, set())):
+            if dependent in seen:
+                continue
+            seen.add(dependent)
+            components.append(dependent)
+            frontier.append(dependent)
     return components[:12]
 
 
@@ -856,9 +939,9 @@ def _option_citations_base(
     component_preferred,
 ):
     claim = (
-        f"Lineage connects the incident to impacted components: {', '.join(components[:8])}."
+        f"Downstream lineage components affected by the changed item: {', '.join(components[:8])}."
         if components
-        else "No lineage components were resolved; affected assets from the diagnosis are listed."
+        else "No downstream lineage components are affected by the changed item."
     )
     _add_citation(
         citations,
@@ -879,6 +962,7 @@ def _build_config_option(
     roots,
     risky_ids,
     option_id,
+    profile=None,
 ):
     candidates = _setting_change_candidates(diagnosis, evidence_store, setting_history)
     if not candidates:
@@ -902,10 +986,14 @@ def _build_config_option(
             continue
         leaf = candidate.setting_path.split(".")[-1]
         components = _lineage_components(
-            lineage_walk, diagnosis.root_cause.component, diagnosis
+            lineage_walk,
+            diagnosis.root_cause.component,
+            diagnosis,
+            changed_files=[candidate.config_path],
+            profile=profile,
         )
         lineage_ids = _lineage_citation_ids(diagnosis, components)
-        component_preferred = [diagnosis.root_cause.component] + components
+        component_preferred = list(components)
         influencing_ids = _unique(list(candidate.evidence_ids) + root_ids)
         unsafe_hits = sorted(set(influencing_ids) & risky_ids)
         citations = []
@@ -977,16 +1065,22 @@ def _build_config_option(
             )
             threshold = record.get("threshold")
             observed = record.get("metric_value")
+            new_threshold = candidate.previous_value
+            if threshold is not None and not _values_equal(
+                threshold, candidate.current_value
+            ):
+                new_threshold = str(threshold)
             validation_two = (
-                f"Re-run the affected job and confirm {name} passes with threshold "
-                f"{threshold} against the previous observed value {observed}."
+                f"Re-run the affected job and confirm {name} passes against the new "
+                f"threshold {new_threshold} after {candidate.setting_path} becomes "
+                f"{candidate.previous_value}."
             )
             _add_citation(
                 citations,
                 "validation_steps[1]",
                 validation_two,
-                [failed_checks[0].get("evidence_id")],
-                [str(name), str(threshold), str(observed)],
+                _unique(candidate.evidence_ids + [failed_checks[0].get("evidence_id")]),
+                [str(name), str(new_threshold), candidate.previous_value, str(observed)],
                 evidence_store,
             )
             nothing = (
@@ -1247,9 +1341,15 @@ def _build_permission_option(
     failed_preferred = _failed_preferred(failed_checks)
     root_ids, root_preferred = _root_context(diagnosis, evidence_store)
     run_ids = _run_history_evidence_ids(diagnosis)
-    components = _lineage_components(lineage_walk, diagnosis.root_cause.component, diagnosis)
+    components = _lineage_components(
+        lineage_walk,
+        diagnosis.root_cause.component,
+        diagnosis,
+        changed_files=[permission_file],
+        profile=profile,
+    )
     lineage_ids = _lineage_citation_ids(diagnosis, components)
-    component_preferred = [diagnosis.root_cause.component] + components
+    component_preferred = list(components)
     perm_ids = [record["evidence_id"]]
     influencing_ids = _unique(perm_ids + root_ids)
     unsafe_hits = sorted(set(influencing_ids) & risky_ids)
@@ -1424,6 +1524,7 @@ def _build_code_option(
     roots,
     risky_ids,
     option_id,
+    profile=None,
 ):
     if diagnosis.failure_domain != FailureDomain.application_code:
         return None
@@ -1447,7 +1548,11 @@ def _build_code_option(
             if updated_text is None or updated_text == original_text:
                 continue
             components = _lineage_components(
-                lineage_walk, diagnosis.root_cause.component, diagnosis
+                lineage_walk,
+                diagnosis.root_cause.component,
+                diagnosis,
+                changed_files=[path],
+                profile=profile,
             )
             lineage_ids = _lineage_citation_ids(diagnosis, components)
             root_ids, root_preferred = _root_context(diagnosis, evidence_store)
@@ -1584,43 +1689,102 @@ def _build_code_option(
     return None
 
 
+SELF_CLEAR_TERMS = (
+    "transient",
+    "temporary",
+    "will clear",
+    "clears on its own",
+    "clear on its own",
+    "self-heal",
+    "self heal",
+    "auto-recover",
+    "automatic recovery",
+    "recover automatically",
+    "expected to clear",
+    "retrying",
+    "retry scheduled",
+    "backoff",
+    "maintenance window",
+    "upstream outage",
+    "rate limit",
+    "rate-limit",
+    "throttled",
+    "throttling",
+)
+
+
+def self_clearing_evidence_ids(diagnosis, evidence_store):
+    matched = []
+    for evidence in diagnosis.evidence:
+        if not isinstance(evidence, dict) or not evidence.get("id"):
+            continue
+        source = str(evidence.get("source") or "").lower()
+        if source not in {"logs", "run_history", "metrics", "monitor"}:
+            continue
+        text = str(evidence_search_text(evidence) or "").lower()
+        if any(term in text for term in SELF_CLEAR_TERMS):
+            matched.append(str(evidence["id"]))
+    return _unique(matched)
+
+
 def _build_wait_option(
-    diagnosis, evidence_store, profile, lineage_walk, rule_trace, option_id
+    diagnosis,
+    evidence_store,
+    profile,
+    lineage_walk,
+    rule_trace,
+    option_id,
+    self_clear_ids=None,
 ):
     root_ids, root_preferred = _root_context(diagnosis, evidence_store)
     failed_checks = _failed_check_records(diagnosis, evidence_store, rule_trace)
     failed_ids = _failed_citation_ids(failed_checks, root_ids)
     failed_preferred = _failed_preferred(failed_checks)
     run_ids = _run_history_evidence_ids(diagnosis)
-    components = _lineage_components(lineage_walk, diagnosis.root_cause.component, diagnosis)
+    self_clear_ids = [eid for eid in (self_clear_ids or []) if eid in evidence_store]
+    self_clear_quote = (
+        _pick_quote(self_clear_ids, evidence_store, []) if self_clear_ids else ""
+    )
+    components = _lineage_components(
+        lineage_walk,
+        diagnosis.root_cause.component,
+        diagnosis,
+        profile=profile,
+    )
     lineage_ids = _lineage_citation_ids(diagnosis, components)
     job_name = "pipeline"
     if profile is not None:
         job_name = str(profile.get("pipeline.job_name") or profile.get("pipeline.service") or "pipeline")
     target_setting = f"{job_name}.next_scheduled_run"
     citations = []
-    preferred = failed_preferred + [job_name, diagnosis.root_cause.component] + root_preferred
+    preferred = (
+        [self_clear_quote]
+        + failed_preferred
+        + [job_name, diagnosis.root_cause.component]
+        + root_preferred
+    )
     why_claim = (
-        f"Wait for the next scheduled run of {job_name} without changing repository files "
-        "or settings, to observe whether the diagnosed condition persists."
+        f"Evidence indicates the condition can clear on its own (e.g. transient/retry "
+        f"or temporary signal); wait for the next scheduled run of {job_name} without "
+        "changing repository files or settings."
     )
     _add_citation(
         citations,
         "why",
         why_claim,
-        _unique(failed_ids[:1] + run_ids[:1] + root_ids[:1]),
+        _unique(self_clear_ids + failed_ids[:1] + run_ids[:1] + root_ids[:1]),
         preferred,
         evidence_store,
     )
     risk_one = (
-        f"If the condition persists, {job_name} may record another failed run before "
-        "human mitigation begins."
+        f"If the condition does not clear as evidenced, {job_name} may record another "
+        "failed run before human mitigation begins."
     )
     _add_citation(
         citations,
         "risks[0]",
         risk_one,
-        _unique(failed_ids[:1] + run_ids[:1] + root_ids[:1]),
+        _unique(self_clear_ids + failed_ids[:1] + run_ids[:1] + root_ids[:1]),
         preferred,
         evidence_store,
     )
@@ -1648,14 +1812,14 @@ def _build_wait_option(
         threshold = record.get("threshold")
         observed = record.get("metric_value")
         validation_two = (
-            f"Confirm {name} passes with observed value {observed} relative to threshold {threshold}."
+            f"Confirm on the next run that {name} passes under the unchanged configuration."
         )
         _add_citation(
             citations,
             "validation_steps[1]",
             validation_two,
             [failed_checks[0].get("evidence_id")],
-            [str(name), str(threshold), str(observed)],
+            [str(name)],
             evidence_store,
         )
         nothing = (
@@ -1761,7 +1925,12 @@ def _build_escalate_option(
     failed_checks = _failed_check_records(diagnosis, evidence_store, rule_trace)
     failed_ids = _failed_citation_ids(failed_checks, root_ids)
     failed_preferred = _failed_preferred(failed_checks)
-    components = _lineage_components(lineage_walk, diagnosis.root_cause.component, diagnosis)
+    components = _lineage_components(
+        lineage_walk,
+        diagnosis.root_cause.component,
+        diagnosis,
+        profile=profile,
+    )
     lineage_ids = _lineage_citation_ids(diagnosis, components)
     service = "pipeline"
     if profile is not None:
@@ -2223,15 +2392,14 @@ def _build_model_option(
     if not base_ids:
         return None
     root_ids, root_preferred = _root_context(diagnosis, evidence_store)
-    lineage_components = _lineage_components(
-        lineage_walk, diagnosis.root_cause.component, diagnosis
+    changed_files = [target_file] if target_file else []
+    components = _lineage_components(
+        lineage_walk,
+        diagnosis.root_cause.component,
+        diagnosis,
+        changed_files=changed_files,
+        profile=profile,
     )
-    components = _unique(
-        [str(item).strip() for item in (proposal.impacted_components or []) if str(item).strip()]
-        + lineage_components
-    )[:12]
-    if not components:
-        components = [diagnosis.root_cause.component or "unknown"]
     lineage_ids = _lineage_citation_ids(diagnosis, components)
     citations = []
     preferred_quote = [str(proposal.evidence_quote or "").strip()]
@@ -2487,6 +2655,7 @@ def build_recommendations(
             roots,
             risky_ids,
             "opt-1",
+            profile=profile,
         )
         if config_option is not None:
             options.append(config_option)
@@ -2512,26 +2681,38 @@ def build_recommendations(
                 roots,
                 risky_ids,
                 f"opt-{len(options) + 1}",
+                profile=profile,
             )
             if code_option is not None:
                 options.append(code_option)
-    if len(options) < 3:
-        wait_option = _build_wait_option(
-            diagnosis,
-            evidence,
-            profile,
-            lineage_walk,
-            rule_trace,
-            f"opt-{len(options) + 1}",
-        )
-        if wait_option is not None:
-            options.append(wait_option)
-    if len(options) < 3:
-        incident_id = (
-            getattr(incident, "incident_id", None)
-            or diagnosis.incident_id
-            or "unknown"
-        )
+    safe_fixes = [
+        item
+        for item in options
+        if item.type in FIX_TYPES and item.safe and not item.diff_withheld
+    ]
+    unsafe_proposals = [item for item in options if not item.safe or item.diff_withheld]
+    incident_id = (
+        getattr(incident, "incident_id", None)
+        or diagnosis.incident_id
+        or "unknown"
+    )
+    if safe_fixes:
+        final_options = list(safe_fixes)
+        self_clear_ids = self_clearing_evidence_ids(diagnosis, evidence)
+        if self_clear_ids and len(final_options) < 3:
+            wait_option = _build_wait_option(
+                diagnosis,
+                evidence,
+                profile,
+                lineage_walk,
+                rule_trace,
+                f"opt-{len(final_options) + 1}",
+                self_clear_ids=self_clear_ids,
+            )
+            if wait_option is not None:
+                final_options.append(wait_option)
+        options = final_options
+    else:
         escalate_option = _build_escalate_option(
             diagnosis,
             evidence,
@@ -2539,10 +2720,9 @@ def build_recommendations(
             lineage_walk,
             rule_trace,
             incident_id,
-            f"opt-{len(options) + 1}",
+            "opt-1",
         )
-        if escalate_option is not None:
-            options.append(escalate_option)
+        options = [escalate_option] if escalate_option is not None else unsafe_proposals[:1]
     options = options[:3]
     next_checks = []
     validate_recommendations(options, next_checks, diagnosis, evidence)

@@ -200,3 +200,8 @@ paths:
   lineage: docs/lineage.yaml
   schema_file: config/schema.sql
   incidents: docs/incidents
+
+remediation:
+  changed_item_lineage_nodes:
+    config/ingest.yaml:
+      - landing.meter_reads

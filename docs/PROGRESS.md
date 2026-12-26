@@ -133,3 +133,72 @@ Skipped tests and reasons:
 - FastAPI route integration test runs only where `fastapi` and `httpx` are installed; in
   this environment those packages are absent, so the unskipped tests exercise the same
   logic through `JobManager`.
+
+
+## Approval package generic fixes (2026-12-26)
+
+### Task
+
+Fix approval package/recommender generically: confidence and verdict must never
+contradict (why `requested_inconclusive` lowered a confirmed result); validation steps
+must test the post-change new value; impacted components only downstream of the changed
+item; `wait` only with self-clearing evidence and `escalate` alone when no safe fix;
+timeline must include change, failure and detection; short report.md with one-screen
+summary first, each fact once, citations as evidence IDs and raw evidence only in
+package.json. Regenerate one real package and show its summary and options.
+
+### What changed
+
+- `agent/state_machine.py`: extracted `_confidence_decision`; failed-run fallback repair
+  now triggers confidence recomputation using the repaired verified output, so stale
+  `requested_inconclusive`/`no_verified_affected_asset` no longer lower a confirmed
+  result; non-inconclusive verdicts reconcile stale inconclusive reasons/force flags
+  without relaxing any verifier, timing, direct-evidence or contradiction rules.
+- `agent/recommend.py`: config validation steps now check the new value/threshold
+  (`previous_value` / new threshold) and never the old value; wait validation no longer
+  checks old metric values; impacted components come only from downstream lineage
+  dependents (profile maps changed items to lineage nodes; evidence files map through
+  lineage metadata) and exclude the changed item and upstream sources;
+  `self_clearing_evidence_ids` gates `wait` to transient/retry/self-clearing evidence;
+  no safe fix returns `escalate` alone (no wait/escalate combo). Model fallback merge
+  uses safe model fixes or escalate alone.
+- `agent/approval.py`: timeline builder normalizes change/failure/detection from
+  diagnosis timeline, git diff/history, failed checks/run history/logs and incident
+  signal metadata; report rewritten to be short with one-screen summary first, concise
+  incident/timeline/evidence IDs/rejected causes/options/risks/trace link, citations as
+  evidence IDs only, raw evidence left in `package.json`.
+- `config/platform_profile.yaml` and `bundles/grid-incident/platform_profile.yaml`:
+  added `remediation.changed_item_lineage_nodes` platform facts for downstream lineage.
+- `tests/test_approval_fixes.py` (new): one test per fix (confidence/verdict after
+  failed-run repair, post-change validation value, downstream-only impact, wait/escalate
+  gating, timeline phases, short report/raw evidence exclusion); updated
+  `tests/test_recommend.py` expectations.
+- `README.md`, `docs/DESIGN.md`: documented downstream impact, wait/escalate gating,
+  timeline phases and concise report behavior.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 214 tests in 15.261s
+OK
+```
+
+Skipped tests: none in this environment (Docker, live Postgres and fastapi/httpx are
+available).
+
+### Regenerated real package
+
+Live API job `job-20261226T180132Z-1f31eaa1` regenerated package v1 under
+`runtime/agent_runs/job-20261226T180132Z-1f31eaa1/approval_packages/v1/`; summary
+verdict confirmed, confidence low (0.54) with no inconclusive-rule contradiction,
+timeline change/failure/detection, single `escalate` option with no wait and short
+report (~5.3 KB).
+
+### Still open
+
+- UI controls for the approval gate and report rendering are still not implemented.
+- The live platform database returned empty run/check rows during regeneration, so the
+  regenerated real package exercised the escalate-alone path; config-fix validation and
+  downstream-impact paths are covered by the new tests.

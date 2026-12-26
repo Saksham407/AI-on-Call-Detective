@@ -204,6 +204,259 @@ def _safe_option(option):
     return item
 
 
+def _evidence_plain_content(item):
+    if not isinstance(item, dict):
+        return {}
+    content = item.get("masked_content")
+    if content is None:
+        content = item.get("content")
+    if isinstance(content, dict):
+        if content.get("trust") == "untrusted" and isinstance(content.get("data"), dict):
+            content = content["data"]
+        if isinstance(content.get("data"), dict) and (
+            "datasets" in content["data"]
+            or "sources" in content["data"]
+            or "pipeline" in content["data"]
+        ):
+            content = content["data"]
+    return content if isinstance(content, dict) else {}
+
+
+def _parse_iso(value):
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _first_text(*values):
+    for value in values:
+        if value is None:
+            continue
+        text = " ".join(str(value).split())
+        if text:
+            return text
+    return ""
+
+
+def _phase_name(value):
+    lowered = str(value or "").strip().lower()
+    mapping = {
+        "onset": "change",
+        "trigger": "change",
+        "config": "change",
+        "configuration": "change",
+        "change": "change",
+        "changed": "change",
+        "deploy": "change",
+        "deployment": "change",
+        "symptom": "failure",
+        "impact": "failure",
+        "failure": "failure",
+        "failed": "failure",
+        "error": "failure",
+        "detected": "detection",
+        "detection": "detection",
+        "alert": "detection",
+        "signal": "detection",
+    }
+    for key, phase in mapping.items():
+        if key in lowered:
+            return phase
+    return lowered or "other"
+
+
+def _build_timeline(diagnosis, incident, evidence):
+    timeline = []
+    for entry in diagnosis.get("timeline") or []:
+        if not isinstance(entry, dict):
+            continue
+        item = dict(_to_plain(entry))
+        item["phase"] = _phase_name(item.get("phase") or item.get("description"))
+        if item["phase"] not in {"change", "failure", "detection"}:
+            continue
+        timeline.append(item)
+    phases = {item.get("phase") for item in timeline}
+    root = diagnosis.get("root_cause") or {}
+    evidence_items = [item for item in (evidence or []) if isinstance(item, dict)]
+
+    if "change" not in phases:
+        timestamp = root.get("onset_at")
+        evidence_ids = []
+        generic = {"unknown", "none", "n/a", "na", "undetermined", "unclear"}
+        trigger = _first_text(root.get("trigger"))
+        if trigger.lower() in generic:
+            trigger = ""
+        summary = _first_text(root.get("summary"))
+        if summary.lower() in generic:
+            summary = ""
+        description = _first_text(
+            trigger,
+            summary,
+            "repository history and configuration reviewed; no causal change established",
+        )
+        for item in evidence_items:
+            source = str(item.get("source") or "")
+            if source not in {"git_diff", "git_history"}:
+                continue
+            content = _evidence_plain_content(item)
+            if not timestamp:
+                timestamp = content.get("commit_date_utc") or content.get("date")
+            if item.get("id") and item["id"] not in evidence_ids:
+                evidence_ids.append(item["id"])
+            if description:
+                break
+        if not timestamp:
+            for item in evidence_items:
+                if str(item.get("source") or "") in {"git_diff", "config"}:
+                    timestamp = item.get("timestamp")
+                    break
+        if timestamp or description:
+            timeline.append(
+                {
+                    "timestamp": timestamp or "",
+                    "phase": "change",
+                    "description": f"Change: {description[:300]}" if description else "Change: repository configuration changed.",
+                    "evidence_ids": evidence_ids or list(root.get("evidence_ids") or [])[:2],
+                }
+            )
+            phases.add("change")
+
+    if "failure" not in phases:
+        failure = None
+        for item in evidence_items:
+            content = _evidence_plain_content(item)
+            records = content.get("records")
+            if not isinstance(records, list):
+                continue
+            source = str(item.get("source") or "")
+            if source == "sql_select":
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    passed = record.get("passed")
+                    if passed is False or str(passed).lower() in {"false", "failed", "0"}:
+                        name = (
+                            record.get("metric_name")
+                            or record.get("check_name")
+                            or record.get("check")
+                            or "check"
+                        )
+                        failure = {
+                            "timestamp": record.get("recorded_at")
+                            or item.get("timestamp")
+                            or "",
+                            "phase": "failure",
+                            "description": (
+                                f"Failure: {name} failed (metric_value "
+                                f"{record.get('metric_value')} vs threshold {record.get('threshold')})."
+                            ),
+                            "evidence_ids": [item.get("id")] if item.get("id") else [],
+                        }
+                        break
+                if failure:
+                    break
+            if source == "run_history":
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    status = str(record.get("status") or "").lower()
+                    if status in {"failed", "error", "failure"}:
+                        failure = {
+                            "timestamp": record.get("finished_at")
+                            or record.get("started_at")
+                            or item.get("timestamp")
+                            or "",
+                            "phase": "failure",
+                            "description": (
+                                f"Failure: run {record.get('run_id') or 'run'} status {status}"
+                                + (
+                                    f" ({record.get('error_message')})"
+                                    if record.get("error_message")
+                                    else ""
+                                )
+                                + "."
+                            ),
+                            "evidence_ids": [item.get("id")] if item.get("id") else [],
+                        }
+                        break
+                if failure:
+                    break
+            if source == "logs":
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    level = str(record.get("level") or "").upper()
+                    if level in {"ERROR", "CRITICAL", "FATAL"}:
+                        failure = {
+                            "timestamp": record.get("ts") or record.get("timestamp") or item.get("timestamp") or "",
+                            "phase": "failure",
+                            "description": f"Failure: {_first_text(record.get('message'), record.get('event'))[:240]}",
+                            "evidence_ids": [item.get("id")] if item.get("id") else [],
+                        }
+                        break
+                if failure:
+                    break
+        if failure is None:
+            failure = {
+                "timestamp": incident.get("window", {}).get("start") if isinstance(incident.get("window"), dict) else "",
+                "phase": "failure",
+                "description": f"Failure: {_first_text(incident.get('symptom'), root.get('summary'))[:240]}",
+                "evidence_ids": list(root.get("evidence_ids") or [])[:2],
+            }
+        timeline.append(failure)
+        phases.add("failure")
+
+    if "detection" not in phases:
+        metadata = incident.get("metadata") if isinstance(incident.get("metadata"), dict) else {}
+        signal = metadata.get("signal") if isinstance(metadata.get("signal"), dict) else {}
+        signals = metadata.get("signals") if isinstance(metadata.get("signals"), list) else []
+        first_signal = signals[0] if signals and isinstance(signals[0], dict) else {}
+        timestamp = _first_text(
+            metadata.get("signal_timestamp"),
+            signal.get("timestamp"),
+            first_signal.get("timestamp"),
+            incident.get("timestamp"),
+        )
+        signal_name = _first_text(
+            metadata.get("signal_name"),
+            signal.get("name"),
+            first_signal.get("name"),
+            incident.get("incident_id"),
+        )
+        detection_evidence_ids = [
+            item.get("id")
+            for item in evidence_items
+            if str(item.get("source") or "") in {"metrics", "monitor"}
+            and item.get("id")
+        ][:2]
+        if not detection_evidence_ids:
+            detection_evidence_ids = list(root.get("evidence_ids") or [])[:1]
+        timeline.append(
+            {
+                "timestamp": timestamp or "",
+                "phase": "detection",
+                "description": (
+                    f"Detection: signal {signal_name} detected "
+                    f"{_first_text(incident.get('symptom'), 'the incident')[:240]}."
+                ),
+                "evidence_ids": detection_evidence_ids,
+            }
+        )
+        phases.add("detection")
+
+    phase_rank = {"change": 0, "failure": 1, "detection": 2}
+    def sort_key(item):
+        parsed = _parse_iso(item.get("timestamp"))
+        return (
+            parsed is None,
+            parsed.timestamp() if parsed else 0.0,
+            phase_rank.get(item.get("phase"), 3),
+        )
+    timeline.sort(key=sort_key)
+    return timeline
+
+
 def build_approval_package(
     *,
     job_id,
@@ -229,7 +482,7 @@ def build_approval_package(
     )
     options = [_safe_option(item) for item in (diagnosis_dict.get("recommendations") or [])]
     next_checks = _to_plain(diagnosis_dict.get("next_checks") or [])
-    timeline = _to_plain(diagnosis_dict.get("timeline") or [])
+    timeline = _build_timeline(diagnosis_dict, incident_dict, evidence_list)
     rejected = _rejected_causes(diagnosis_dict, _to_plain(hypotheses or []))
     confidence = _to_plain(diagnosis_dict.get("confidence") or {})
     root = diagnosis_dict.get("root_cause") or {}
@@ -393,151 +646,114 @@ def render_approval_report(package):
     incident = package.get("incident") or {}
     confidence = summary.get("confidence") or {}
     version = package.get("package_version")
+    incident_id = package.get("incident_id") or package.get("job_id")
     lines = [
-        f"# Approval Package v{version} - {package.get('incident_id') or package.get('job_id')}",
+        f"# Approval Package v{version} - {incident_id}",
         "",
         f"Schema `{package.get('schema')}` v{package.get('schema_version')} | "
-        f"Package `{package.get('package_id')}` v{version} | "
-        f"Hash `{package.get('package_hash')}`",
+        f"Package `{package.get('package_id')}` v{version} | Hash `{package.get('package_hash')}`",
         "",
         "## One-screen summary",
         "",
-        f"**What broke:** {summary.get('what_broke') or incident.get('symptom') or '-'}",
-        "",
-        f"**Why:** {summary.get('why') or '-'}",
-        "",
-        f"**Verdict:** {summary.get('verdict') or '-'} | "
-        f"**Severity:** {summary.get('severity') or '-'} | "
-        f"**Domain:** {summary.get('failure_domain') or '-'}",
-        "",
-        "**What to change:**",
+        f"- **What broke:** {summary.get('what_broke') or incident.get('symptom') or '-'}",
+        f"- **Why:** {summary.get('why') or '-'}",
+        "- **What to change:** "
+        + ("; ".join(summary.get("what_to_change") or []) or "No change proposed."),
     ]
-    for item in summary.get("what_to_change") or []:
-        lines.append(f"- {item}")
-    confidence_level = confidence.get("level") if isinstance(confidence, dict) else confidence
-    confidence_score = confidence.get("score") if isinstance(confidence, dict) else ""
-    lines.extend(
-        [
-            "",
-            f"**Confidence:** {confidence_level or 'unknown'}"
-            + (f" ({confidence_score})" if confidence_score not in (None, "") else ""),
-        ]
-    )
     if isinstance(confidence, dict):
-        for reason in confidence.get("reasons") or []:
-            lines.append(f"- {reason}")
+        level = confidence.get("level") or "unknown"
+        score = confidence.get("score")
+        reasons = confidence.get("reasons") or []
+        conf_text = f"{level}" + (f" ({score})" if score not in (None, "") else "")
+        if reasons:
+            conf_text += f" - {str(reasons[0])[:180]}"
+    else:
+        conf_text = str(confidence or "unknown")
+    lines.append(f"- **Confidence:** {conf_text}")
     if package.get("guidance"):
-        lines.extend(["", f"**Human guidance for this version:** {package.get('guidance')}"])
-    if package.get("previous_package_version"):
-        lines.append(
-            f"**Previous package version:** v{package.get('previous_package_version')} "
-            f"({package.get('previous_package_hash')})"
-        )
+        lines.append(f"- **Human guidance:** {package.get('guidance')}")
     lines.extend(
         [
             "",
             "## Incident",
             "",
-            f"- Incident ID: {incident.get('incident_id') or package.get('incident_id')}",
-            f"- Symptom: {incident.get('symptom') or '-'}",
-            f"- Services: {', '.join(str(item) for item in (incident.get('services') or [])) or '-'}",
-            f"- Assets: {', '.join(str(item) for item in (incident.get('assets') or [])) or '-'}",
-            f"- Severity: {incident.get('severity') or '-'}",
-            f"- Window: {json.dumps(incident.get('window') or {}, sort_keys=True)}",
+            f"- ID: {incident.get('incident_id') or incident_id} | Symptom: {incident.get('symptom') or '-'}",
+            f"- Services: {', '.join(str(item) for item in (incident.get('services') or [])) or '-'} | "
+            f"Assets: {', '.join(str(item) for item in (incident.get('assets') or [])) or '-'}",
+            f"- Severity: {incident.get('severity') or '-'} | Verdict: {summary.get('verdict') or '-'} | "
+            f"Domain: {summary.get('failure_domain') or '-'}",
+        ]
+    )
+    window = incident.get("window") or {}
+    if isinstance(window, dict) and (window.get("start") or window.get("end")):
+        lines.append(f"- Window: {window.get('start') or '-'} to {window.get('end') or '-'}")
+    lines.extend(["", "## Timeline", ""])
+    timeline = package.get("timeline") or []
+    if not timeline:
+        lines.append("- No timeline entries recorded.")
+    for entry in timeline:
+        evidence_ids = ", ".join(entry.get("evidence_ids") or [])
+        lines.append(
+            f"- {entry.get('timestamp') or '-'} [{entry.get('phase') or '-'}] "
+            f"{entry.get('description') or ''}"
+            + (f" (evidence: {evidence_ids})" if evidence_ids else "")
+        )
+    lines.extend(
+        [
             "",
-            "## Timeline",
+            "## Evidence",
+            "",
+            "- " + (
+                ", ".join(
+                    f"`{item.get('id')}` ({item.get('source') or '-'})"
+                    for item in (package.get("evidence") or [])
+                )
+                or "No evidence items recorded."
+            ),
+            "- Raw evidence is in `package.json` under `evidence[]`.",
+            "",
+            "## Rejected causes",
             "",
         ]
     )
-    timeline = package.get("timeline") or []
-    if not timeline:
-        lines.append("- No timeline entries were recorded.")
-    for entry in timeline:
-        timestamp = entry.get("timestamp")
-        phase = entry.get("phase")
-        description = entry.get("description") or entry.get("claim") or ""
-        evidence_ids = ", ".join(entry.get("evidence_ids") or [])
-        lines.append(
-            f"- {timestamp} [{phase}] {description}"
-            + (f" (evidence: {evidence_ids})" if evidence_ids else "")
-        )
-    lines.extend(["", "## Evidence", ""])
-    evidence_items = package.get("evidence") or []
-    if not evidence_items:
-        lines.append("- No evidence items were recorded.")
-    for item in evidence_items:
-        evidence_id = item.get("id")
-        source = item.get("source")
-        timestamp = item.get("timestamp")
-        sha = item.get("sha256")
-        flags = item.get("injection_flags") or []
-        content = item.get("masked_content", item.get("content"))
-        preview = json.dumps(_to_plain(content), sort_keys=True, default=str)
-        if len(preview) > 500:
-            preview = preview[:500] + "...[truncated]"
-        lines.append(
-            f"- `{evidence_id}` source={source} time={timestamp} sha256={sha}"
-            + (f" injection_flags={flags}" if flags else "")
-        )
-        lines.append(f"  - content: {preview}")
-    lines.extend(["", "## Rejected causes", ""])
     rejected = package.get("rejected_causes") or []
     if not rejected:
-        lines.append("- No rejected causes were recorded.")
+        lines.append("- None recorded.")
     for item in rejected:
+        evidence_ids = ", ".join(item.get("contradicting_evidence_ids") or [])
         lines.append(
-            f"- **{item.get('hypothesis_id')}** ({item.get('component') or '-'}, "
-            f"{item.get('failure_domain') or '-'}): {item.get('statement')}"
+            f"- `{item.get('hypothesis_id')}` {item.get('component') or '-'}: "
+            f"{item.get('statement')} - rejected: {item.get('reason_rejected')}"
+            + (f" (evidence: {evidence_ids})" if evidence_ids else "")
         )
-        lines.append(f"  - Reason rejected: {item.get('reason_rejected')}")
-        if item.get("contradicting_evidence_ids"):
-            lines.append(
-                "  - Contradicting evidence: "
-                + ", ".join(item.get("contradicting_evidence_ids") or [])
-            )
-        if item.get("evidence_quote"):
-            lines.append(f"  - Quote: {item.get('evidence_quote')}")
     lines.extend(["", "## Options", ""])
     options = package.get("options") or []
     if not options:
-        lines.append("- No remediation options were proposed.")
+        lines.append("- No remediation options proposed.")
     for option in options:
+        evidence_ids = ", ".join(option.get("evidence_ids") or [])
         lines.append(
-            f"### Option {option.get('id')} - {option.get('type')}: {option.get('title')}"
+            f"### {option.get('id')} - {option.get('type')}: {option.get('title')}"
         )
         lines.append(
-            f"- **Target file:** `{option.get('target_file') or '-'}` | "
-            f"**Target setting:** `{option.get('target_setting') or '-'}`"
+            f"- **Target:** `{option.get('target_file') or '-'}` | "
+            f"`{option.get('target_setting') or '-'}` | "
+            f"**Status:** NOT APPLIED (applied={bool(option.get('applied'))})"
+        )
+        lines.append(f"- **Why:** {option.get('why') or '-'}")
+        lines.append(
+            "- **Impacted (downstream lineage):** "
+            + (", ".join(option.get("impacted_components") or []) or "none")
         )
         lines.append(
-            f"- **Diff status:** {option.get('diff_label') or 'NOT APPLIED'} | "
-            f"applied={bool(option.get('applied'))}"
+            "- **Validation:** "
+            + (" | ".join(option.get("validation_steps") or []) or "-")
         )
-        if option.get("safe") is False:
-            lines.append(f"- **Unsafe:** {option.get('unsafe_reason') or 'marked unsafe'}")
-        lines.append(f"- **Why:** {option.get('why')}")
         lines.append(
-            "- **Impacted components (lineage):** "
-            + (", ".join(option.get("impacted_components") or []) or "-")
+            "- **Rollback:** " + (" | ".join(option.get("rollback_steps") or []) or "-")
         )
-        lines.append("- **Risks:**")
-        for risk in option.get("risks") or []:
-            lines.append(f"  - {risk}")
-        lines.append("- **Validation steps:**")
-        for step in option.get("validation_steps") or []:
-            lines.append(f"  - {step}")
-        lines.append("- **Rollback steps:**")
-        for step in option.get("rollback_steps") or []:
-            lines.append(f"  - {step}")
-        lines.append(f"- **If nothing is done:** {option.get('if_nothing_done')}")
-        if option.get("citations"):
-            lines.append("- **Citations:**")
-            for citation in option.get("citations") or []:
-                lines.append(
-                    f"  - [{citation.get('field')}] {citation.get('claim')} "
-                    f"(evidence: {', '.join(citation.get('evidence_ids') or [])}; "
-                    f"quote: {citation.get('evidence_quote')!r})"
-                )
+        lines.append(f"- **If nothing is done:** {option.get('if_nothing_done') or '-'}")
+        lines.append(f"- **Evidence IDs:** {evidence_ids or 'none'}")
         lines.append("- **Proposed diff (NOT APPLIED):**")
         lines.append("")
         lines.append("```diff")
@@ -545,25 +761,22 @@ def render_approval_report(package):
         lines.append("```")
         lines.append("")
     if package.get("next_checks"):
-        lines.append("## Next checks")
-        lines.append("")
+        lines.extend(["## Next checks", ""])
         for check in package.get("next_checks") or []:
-            lines.append(f"- **{check.get('id')}**: {check.get('description')}")
-            if check.get("how_to_get"):
-                lines.append(f"  - How: {check.get('how_to_get')}")
+            lines.append(
+                f"- {check.get('id')}: {check.get('description')}"
+                + (f" - {check.get('how_to_get')}" if check.get("how_to_get") else "")
+            )
         lines.append("")
     lines.extend(["## Risks", ""])
     risks = package.get("risks") or []
     if not risks:
-        lines.append("- No option risks were recorded.")
+        lines.append("- None recorded.")
     for item in risks:
+        evidence_ids = ", ".join(item.get("evidence_ids") or [])
         lines.append(
-            f"- [{item.get('option_id')}] {item.get('risk')}"
-            + (
-                f" (evidence: {', '.join(item.get('evidence_ids') or [])})"
-                if item.get("evidence_ids")
-                else ""
-            )
+            f"- {item.get('option_id')}: {item.get('risk')}"
+            + (f" (evidence: {evidence_ids})" if evidence_ids else "")
         )
     lines.extend(
         [
@@ -571,15 +784,11 @@ def render_approval_report(package):
             "## Trace link",
             "",
             f"- Trace ID: `{package.get('trace_id')}`",
-            f"- Trace link: `{package.get('trace_link')}`",
-            f"- Trace path: `{package.get('trace_path')}`",
-            f"- Report path: `{package.get('report_path')}`",
+            f"- Trace: `{package.get('trace_link')}` (`{package.get('trace_path')}`)",
             "",
-            "## Gate",
-            "",
-            "- Decisions: approve, reject, or send_back with a comment.",
-            "- Approve/reject only append a decision log entry; nothing is executed or applied.",
-            f"- Decision log: `{package.get('decision_log_path')}`",
+            f"Gate: decisions are approve, reject, or send_back with a comment. "
+            f"Approve/reject only append to `{package.get('decision_log_path')}`; "
+            "nothing is executed or applied.",
             "",
         ]
     )
