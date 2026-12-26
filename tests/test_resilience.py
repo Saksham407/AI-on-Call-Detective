@@ -344,6 +344,22 @@ def diagnose_inconclusive_unknown_cause():
     }
 
 
+def evaluate_one_rival_active():
+    payload = evaluate_separated()
+    for item in payload["evaluations"]:
+        if item["hypothesis_id"] == "hyp-2":
+            item.update(
+                {
+                    "status": "active",
+                    "score": 0.5,
+                    "supporting_evidence_ids": [],
+                    "contradicting_evidence_ids": [],
+                    "rationale": "Not yet directly tested.",
+                }
+            )
+    return payload
+
+
 def skeptic():
     return {
         "assessment": "No contradiction.",
@@ -611,6 +627,70 @@ class ValidModelOutputPreservationTests(unittest.TestCase):
                 any(
                     event.step == "DIAGNOSE" and event.status == "fallback"
                     for event in result.trace_events
+                )
+            )
+
+
+class ConfirmedVerdictBasisTests(unittest.TestCase):
+    def test_confirmed_downgrades_when_a_rival_is_not_refuted(self):
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_one_rival_active(),
+                    diagnose_confirmed(),
+                    skeptic(),
+                ]
+            )
+            settings = replace(make_settings(tmp), max_rounds=1)
+            agent = IncidentAgent(
+                settings=settings,
+                llm=client,
+                connector_registry=connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict.value, "probable")
+            self.assertEqual(result.diagnosis.metadata.incident_status.value, "real_incident")
+            self.assertTrue(
+                any(
+                    "downgraded" in reason.lower()
+                    for reason in result.diagnosis.confidence.reasons
+                )
+            )
+
+    def test_confirmed_downgrades_without_direct_mechanism_evidence(self):
+        output = diagnose_confirmed()
+        output["failure_domain"] = "unknown"
+        output["root_cause"]["mechanism"] = "unknown"
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    output,
+                    skeptic(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            self.assertEqual(result.diagnosis.verdict.value, "probable")
+            self.assertEqual(result.diagnosis.metadata.incident_status.value, "real_incident")
+            self.assertTrue(
+                any(
+                    "direct verified mechanism" in reason.lower()
+                    for reason in result.diagnosis.confidence.reasons
                 )
             )
 

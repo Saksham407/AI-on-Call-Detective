@@ -3430,8 +3430,33 @@ class IncidentAgent:
                     )
                 ],
             )
+            fallback_verdict = Verdict.confirmed
+            hypotheses = list(self.hypotheses or [])
+            if hypotheses and self.stopped_reason != "evaluate_model_failed":
+                winners = [
+                    item
+                    for item in hypotheses
+                    if item.status
+                    in (HypothesisStatus.supported, HypothesisStatus.selected)
+                ]
+                rivals = [
+                    item
+                    for item in hypotheses
+                    if not winners or item.id != winners[0].id
+                ]
+                rivals_refuted = (
+                    len(winners) == 1
+                    and bool(rivals)
+                    and all(
+                        item.status
+                        in (HypothesisStatus.refuted, HypothesisStatus.rejected)
+                        for item in rivals
+                    )
+                )
+                if not rivals_refuted:
+                    fallback_verdict = Verdict.probable
             return DiagnoseOutput(
-                verdict=Verdict.confirmed,
+                verdict=fallback_verdict,
                 failure_domain=failure_domain,
                 severity=self.incident.severity or Severity.high,
                 root_cause=root_cause,
@@ -4003,6 +4028,56 @@ class IncidentAgent:
                 )
         return merged
 
+    def _confirmation_basis(self, output, report=None):
+        reasons = []
+        mechanism = str(output.root_cause.mechanism or "").strip().lower()
+        direct = bool(
+            output.root_cause.evidence_ids
+            and str(output.root_cause.evidence_quote or "").strip()
+            and mechanism
+            and mechanism not in {"unknown", "none", "undetermined", "unclear", "n/a"}
+            and not (report is not None and report.root_unsupported)
+        )
+        if direct:
+            sources = [
+                self._evidence_source(item)
+                for item in output.root_cause.evidence_ids
+                if item in self.evidence_store
+            ]
+            if sources and all(source == "git_history" for source in sources):
+                direct = False
+        if not direct:
+            reasons.append("direct verified mechanism evidence is missing")
+        hypotheses = list(self.hypotheses or [])
+        if not hypotheses:
+            rivals_refuted = True
+        elif self.stopped_reason == "evaluate_model_failed":
+            rivals_refuted = True
+        else:
+            winners = [
+                item
+                for item in hypotheses
+                if item.status
+                in (HypothesisStatus.supported, HypothesisStatus.selected)
+            ]
+            rivals = [
+                item
+                for item in hypotheses
+                if not winners or item.id != winners[0].id
+            ]
+            rivals_refuted = (
+                len(winners) == 1
+                and bool(rivals)
+                and all(
+                    item.status
+                    in (HypothesisStatus.refuted, HypothesisStatus.rejected)
+                    for item in rivals
+                )
+            )
+        if not rivals_refuted:
+            reasons.append("competing hypotheses were not all refuted")
+        return direct and rivals_refuted, reasons
+
     def _finalize_verified_output(self, output, report, skeptic_output=None):
         timing_ok, timing_note, _cause_time, _symptom_time = evaluate_timing(
             output, self.incident
@@ -4259,6 +4334,16 @@ class IncidentAgent:
                             ),
                         }
                     )
+                if final_verdict == Verdict.confirmed:
+                    allowed_confirmed, blocked_reasons = self._confirmation_basis(
+                        output, report
+                    )
+                    if not allowed_confirmed:
+                        final_verdict = Verdict.probable
+                        decision["reasons"].append(
+                            "Confirmed verdict downgraded to probable: "
+                            + "; ".join(blocked_reasons)
+                        )
                 incident_status = IncidentStatus.real_incident
                 if root_uncertain:
                     root_certainty = RootCauseCertainty.unknown
@@ -4287,6 +4372,16 @@ class IncidentAgent:
                 incident_status = IncidentStatus.false_alarm
                 root_certainty = RootCauseCertainty.confirmed
             else:
+                if final_verdict == Verdict.confirmed:
+                    allowed_confirmed, blocked_reasons = self._confirmation_basis(
+                        output, report
+                    )
+                    if not allowed_confirmed:
+                        final_verdict = Verdict.probable
+                        decision["reasons"].append(
+                            "Confirmed verdict downgraded to probable: "
+                            + "; ".join(blocked_reasons)
+                        )
                 incident_status = IncidentStatus.real_incident
                 root_certainty = (
                     RootCauseCertainty.unknown
