@@ -1,0 +1,81 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "auth_permissions_connectivity",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 16,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "4 independent source type(s) cited: config, logs, permissions, run_history (evidence: ev:config:3cab78d4d38eb1c0, ev:permissions:95a64aba71885aef, ev:logs:ffd0d33d8bbebad1, ev:config:cdebcea5aaa6d9ba, ev:run_history:561f68e772334899).",
+      "Timing fit: cause onset 2026-12-26T19:49:36.749993+00:00 precedes symptom time 2026-12-26T19:49:36.750694+00:00.",
+      "Direct confirming query evidence is present (ev:config:3cab78d4d38eb1c0, ev:permissions:95a64aba71885aef, ev:logs:ffd0d33d8bbebad1, ev:config:cdebcea5aaa6d9ba).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:run_history:561f68e772334899, ev:logs:ffd0d33d8bbebad1, ev:config:3cab78d4d38eb1c0, ev:config:cdebcea5aaa6d9ba, ev:permissions:95a64aba71885aef).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\revoked_db_permission\\run-1\\agent_diagnosis.json",
+  "duration_ms": 81990.348,
+  "error": null,
+  "expected_failure_domain": "auth_permissions_connectivity",
+  "expected_root_cause": "INSERT privilege on raw.shipments was revoked from the ingestion database role, so the raw load failed with permission denied.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": true,
+  "l2_diff_applies_to_copy": true,
+  "l2_diff_checks": [
+    {
+      "applies": true,
+      "id": "opt-1",
+      "reason": "applied to temporary copy; real repository file unchanged",
+      "target": "warehouse/init/00_bootstrap_roles.sql"
+    }
+  ],
+  "l2_expected_targets": [
+    "warehouse/init/00_bootstrap_roles.sql",
+    "warehouse/init/10_agent_readonly_role.sql"
+  ],
+  "l2_fix_option_count": 1,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 1,
+  "l2_option_types": [
+    "permission"
+  ],
+  "l2_pass": true,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [
+    "warehouse/init/00_bootstrap_roles.sql"
+  ],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.6667,
+  "root_cause_text": "The ingestion run used database role ingestion_app, confirmed by config/pipeline.yaml DATABASE_URL, and attempted to write raw.shipments. Effective privileges for ingestion_app lack INSERT on raw.shipments, so PostgreSQL rejected the write with InsufficientPrivilege and the run failed. | raw.shipments | Missing INSERT privilege for role ingestion_app on raw.shipments | Ingestion job write to raw.shipments using role ingestion_app",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 83.618,
+  "tokens": 57089,
+  "tool_calls": 18,
+  "trace_path": "scenarios\\revoked_db_permission\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 16
+}

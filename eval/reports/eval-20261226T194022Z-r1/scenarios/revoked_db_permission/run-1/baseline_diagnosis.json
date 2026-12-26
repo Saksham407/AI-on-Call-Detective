@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: InsufficientPrivilege: permission denied for table shipments",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"error_type\": \"InsufficientPrivilege\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "permission denied for table shipments",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "postgres connection verified",
+      "source": "ops.pipeline_logs"
+    }
+  ],
+  "failure_domain": "auth_permissions_connectivity",
+  "root_cause": {
+    "component": "ingestion/postgres",
+    "mechanism": "The ingestion run for ing-20261226T194935Z-5b562e9d raised InsufficientPrivilege: permission denied for table shipments, causing the pipeline status to be failed.",
+    "summary": "Ingestion job failed because the database principal lacked permission to access the shipments table.",
+    "trigger": "An ingestion step attempted to read or load data involving the shipments table without sufficient database privileges."
+  },
+  "severity": "critical",
+  "tokens": 7071,
+  "verdict": "confirmed"
+}

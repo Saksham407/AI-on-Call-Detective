@@ -1,0 +1,71 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 10,
+  "citation_validity": 1.0,
+  "claim_count": 8,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "2 independent source type(s) cited: logs, run_history (evidence: ev:run_history:da8ea7851219652e, ev:logs:65353b2227a64f64).",
+      "Timing fit: cause onset 2026-12-26T20:14:46.164707+00:00 precedes symptom time 2026-12-26T20:14:46.782381+00:00.",
+      "Direct confirming query evidence is present (ev:run_history:da8ea7851219652e, ev:logs:65353b2227a64f64).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:run_history:da8ea7851219652e, ev:logs:65353b2227a64f64, ev:git_diff:5fc6a623113bb250, ev:git_diff:7cf4008b25c820d2, ev:config:3cab78d4d38eb1c0).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\ingestion_code_defect\\run-1\\agent_diagnosis.json",
+  "duration_ms": 153450.392,
+  "error": null,
+  "expected_failure_domain": "application_code",
+  "expected_root_cause": "The ingestion job mapping code referenced a nonexistent service_tier key instead of service_level, raising a KeyError while building shipment rows before raw load.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": false,
+  "l2_diff_applies_to_copy": false,
+  "l2_diff_checks": [],
+  "l2_expected_targets": [
+    "ingestion/app/ingest.py"
+  ],
+  "l2_fix_option_count": 0,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 1,
+  "l2_option_types": [
+    "escalate"
+  ],
+  "l2_pass": false,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.4,
+  "root_cause_text": "Run ing-20261226T201446Z-e1f25644 ended with status failed. Data pipeline execution failure: A pipeline run or job stage failed, stalled, or did not deliver its expected output because of an execution-level failure. Recorded failure: 'service_tier'. Observed log chain: ingestion_started: starting ingestion run -> postgres_healthy: postgres connection verified -> carrier_api_checked: carrier API health check completed. | ingestion | Data pipeline execution failure: 'service_tier' | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 154.881,
+  "tokens": 90296,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\ingestion_code_defect\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 10
+}

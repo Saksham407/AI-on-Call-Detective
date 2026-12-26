@@ -1,0 +1,30 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: RuntimeError: critical data quality failures: summary_populated",
+      "source": "ops.pipeline_logs run_id=ing-20261226T195625Z-6584d348 event=ingestion_failed"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json checks"
+    },
+    {
+      "quote": "\"failed_critical\": [\n        \"summary_populated\"\n      ]",
+      "source": "ops.pipeline_logs run_id=ing-20261226T195625Z-6584d348 event=quality_metrics_recorded"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    }
+  ],
+  "failure_domain": "data_quality",
+  "root_cause": {
+    "component": "ingestion data quality validation (summary_populated check)",
+    "mechanism": "A mandatory post-transform data quality check, summary_populated, was evaluated as false, triggering a RuntimeError that aborted the run and emitted critical job_failure and data_quality_failures signals.",
+    "summary": "Ingestion run ing-20261226T195625Z-6584d348 failed its critical data quality check summary_populated, causing a RuntimeError and failed pipeline status.",
+    "trigger": "The summary_populated critical data quality check returned false for run ing-20261226T195625Z-6584d348, producing failed_count=1 and failed_critical=[summary_populated]."
+  },
+  "severity": "critical",
+  "tokens": 7606,
+  "verdict": "confirmed"
+}

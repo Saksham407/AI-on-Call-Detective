@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "ingestion failed: KeyError: 'service_tier'",
+      "source": "ops.pipeline_logs (event=ingestion_failed, run_id=ing-20261226T201446Z-e1f25644)"
+    },
+    {
+      "quote": "\"error\": \"'service_tier'\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"summary_populated\": false",
+      "source": "artifacts/pipeline_status.json (checks)"
+    },
+    {
+      "quote": "\"service_level\": \"standard\"",
+      "source": "artifacts/raw/carrier_shipments_raw.jsonl"
+    },
+    {
+      "quote": "ingestion and transforms completed",
+      "source": "ops.pipeline_logs (event=ingestion_completed, run_id=ing-20261226T201424Z-87d97c16)"
+    },
+    {
+      "quote": "fetched carrier dataset",
+      "source": "ops.pipeline_logs (event=carrier_data_fetched, run_id=ing-20261226T201446Z-e1f25644)"
+    }
+  ],
+  "failure_domain": "schema_contract",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion transform (raw load / staging step)",
+    "mechanism": "Code accesses record['service_tier'] on carrier shipment JSON objects, raising KeyError when the key is absent; the pipeline aborts before raw_loaded, transforms_completed and summary population (summary_populated=false).",
+    "summary": "The ingestion job ing-20261226T201446Z-e1f25644 failed immediately after fetching carrier data with KeyError: 'service_tier' because the ingestion transform expects a 'service_tier' field, but the carrier shipment records only contain 'service_level'.",
+    "trigger": "Carrier dataset schema provides 'service_level' instead of 'service_tier'; an identical earlier run (ing-20261226T201424Z-87d97c16) succeeded, indicating a schema/contract change or newly-introduced field expectation."
+  },
+  "severity": "critical",
+  "tokens": 7287,
+  "verdict": "confirmed"
+}

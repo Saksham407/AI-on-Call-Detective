@@ -1,0 +1,90 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "confirmed",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 29,
+  "citation_validity": 1.0,
+  "claim_count": 13,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "5 independent source type(s) cited: config, git_diff, git_history, metrics, sql_select (evidence: ev:sql_select:9a4929334a95b4ab, ev:config:c1c9206580ab570a, ev:git_diff:fdd57afd1dcb1940, ev:git_history:9f53d67684ef97bd, ev:sql_select:96a000216d1c9708).",
+      "Timing fit: cause onset 2026-12-26T19:56:10+00:00 precedes symptom time 2026-12-26T19:56:28.229795+00:00.",
+      "Direct confirming query evidence is present (ev:sql_select:9a4929334a95b4ab, ev:config:c1c9206580ab570a, ev:sql_select:96a000216d1c9708, ev:metrics:9474b49cd833cd1e, ev:sql_select:1986199cc3b77601).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:sql_select:1986199cc3b77601, ev:sql_select:96a000216d1c9708, ev:sql_select:9a4929334a95b4ab, ev:config:c1c9206580ab570a, ev:git_diff:fdd57afd1dcb1940).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\bad_config_value\\run-1\\agent_diagnosis.json",
+  "duration_ms": 140201.652,
+  "error": null,
+  "expected_failure_domain": "infrastructure_config_change",
+  "expected_root_cause": "Recent configuration change raised quality.min_summary_rows from 100 to 50000, so the valid 252-row summary failed the summary_populated quality gate.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": true,
+  "l2_diff_applies_to_copy": true,
+  "l2_diff_checks": [
+    {
+      "applies": true,
+      "id": "opt-1",
+      "reason": "applied to temporary copy; real repository file unchanged",
+      "target": "config/pipeline.yaml"
+    },
+    {
+      "applies": true,
+      "id": "opt-2",
+      "reason": "applied to temporary copy; real repository file unchanged",
+      "target": "warehouse/init/00_bootstrap_roles.sql"
+    }
+  ],
+  "l2_expected_targets": [
+    "config/pipeline.yaml"
+  ],
+  "l2_fix_option_count": 2,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 2,
+  "l2_option_types": [
+    "config",
+    "permission"
+  ],
+  "l2_pass": true,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [
+    "config/pipeline.yaml",
+    "warehouse/init/00_bootstrap_roles.sql"
+  ],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.data_quality_failures",
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.9167,
+  "root_cause_text": "A configuration change in config/pipeline.yaml raised quality.min_summary_rows from 100 to 50000 immediately before the ingestion run. The quality gate then compared summary_populated=252.0 against the new 50000 threshold and failed the run, even though source and mart data reconciled across the covered range. | config/pipeline.yaml quality.min_summary_rows | The raised min_summary_rows threshold made a valid summary_populated count of 252.0 fail the critical data quality check. | Commit 4ebd72b6fc19573a943c7ab03b4f74b729e62a1e changed quality.min_summary_rows from 100 to 50000 at 2026-12-26T19:56:10Z.",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 141.923,
+  "tokens": 69479,
+  "tool_calls": 16,
+  "trace_path": "scenarios\\bad_config_value\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 29
+}

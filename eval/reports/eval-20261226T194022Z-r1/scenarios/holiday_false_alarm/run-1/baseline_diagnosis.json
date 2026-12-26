@@ -1,0 +1,42 @@
+{
+  "citations": [
+    {
+      "quote": "\"shipments\": 2191",
+      "source": "ops.pipeline_logs ingestion run ing-20261226T200458Z-c5e10ec5 carrier_data_fetched"
+    },
+    {
+      "quote": "\"shipments\": 2111",
+      "source": "ops.pipeline_logs ingestion run ing-20261226T200519Z-9f412de0 carrier_data_fetched"
+    },
+    {
+      "quote": "\"signals_emitted\": 6",
+      "source": "ops.pipeline_logs monitor_completed run mon-20261226T200522Z-5869a41f"
+    },
+    {
+      "quote": "\"summary_date\": \"2026-12-18\"",
+      "source": "ops.pipeline_logs monitor_completed signals labels"
+    },
+    {
+      "quote": "\"carrier\": \"NOVA_POST\"",
+      "source": "ops.pipeline_logs monitor_completed signals labels"
+    },
+    {
+      "quote": "\"value\": 1.0",
+      "source": "ops.pipeline_logs monitor_completed signals NOVA_POST/express"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs quality_metrics_recorded run ing-20261226T200519Z-9f412de0"
+    }
+  ],
+  "failure_domain": "data_pipeline",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion / carrier data fetch (monitor evaluation)",
+    "mechanism": "An incomplete or dropped subset of shipment records for summary_date 2026-12-18 was ingested, lowering daily_delivery_summary shipment_volume for every carrier/service_level on that date below the same-weekday baseline (e.g., NOVA_POST/express 1.0 vs median 9.0, z -4.44), causing the weekday-aware monitor to emit six volume warnings.",
+    "summary": "Six low-volume shipment_volume warnings fired simultaneously for all three carriers and both service levels on the same date (2026-12-18), while the pipeline reported zero quality failures. The monitor's signal list shows a uniform, date-wide volume drop rather than a carrier- or service-specific anomaly. The two ingestion runs with the same seed (20261217) fetched different shipment totals (2191 vs 2111), indicating non-deterministic/incomplete ingestion, so the low counts for 2026-12-18 most likely reflect missing shipment records for that date rather than a genuine volume collapse.",
+    "trigger": "Re-ingestion run ing-20261226T200519Z-9f412de0 fetched fewer shipments (2111) than the prior run (2191) with the same seed, producing a data-completeness gap on 2026-12-18 that the monitor flagged across all carrier/service combinations."
+  },
+  "severity": "medium",
+  "tokens": 9644,
+  "verdict": "probable"
+}

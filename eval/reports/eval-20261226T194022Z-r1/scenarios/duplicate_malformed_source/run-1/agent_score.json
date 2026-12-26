@@ -1,0 +1,72 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "high",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 18,
+  "citation_validity": 1.0,
+  "claim_count": 9,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "5 independent source type(s) cited: git_diff, git_history, logs, run_history, sql_select (evidence: ev:logs:0517186f230abeca, ev:run_history:95c7b905c285097f, ev:sql_select:1986199cc3b77601, ev:git_diff:a4230a20ed4cb1aa, ev:git_history:ca4478ddcb1a6d90).",
+      "Timing fit: cause onset 2026-11-23T00:00:00+00:00 precedes symptom time 2026-12-26T19:59:59.286969+00:00.",
+      "Direct confirming query evidence is present (ev:logs:0517186f230abeca, ev:run_history:95c7b905c285097f, ev:sql_select:1986199cc3b77601).",
+      "Rivals not fully refuted: 1/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review."
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\duplicate_malformed_source\\run-1\\agent_diagnosis.json",
+  "duration_ms": 238876.639,
+  "error": null,
+  "expected_failure_domain": "data_quality",
+  "expected_root_cause": "The carrier feed contained duplicate shipment/scan records plus a malformed shipment, causing raw load to fail on the shipment primary key and adding invalid records.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": false,
+  "l2_diff_applies_to_copy": false,
+  "l2_diff_checks": [],
+  "l2_expected_targets": [
+    "common/synthetic.py",
+    "ingestion/app/ingest.py"
+  ],
+  "l2_fix_option_count": 0,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 1,
+  "l2_option_types": [
+    "escalate"
+  ],
+  "l2_pass": false,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": false,
+  "root_cause_score": 0.375,
+  "root_cause_text": "Ingestion job ing-20261226T195957Z-95adc8ac attempted to insert shipment_id shp-20261123-00001 into raw.shipments when that key already existed. The insert was rejected, producing 'ingestion failed: UniqueViolation'. The shipment belongs to earlier source coverage ('2026-11-23..2026-12-20 rows=2191'), but the run trigger and carrier payload were not established. | raw.shipments ingestion loader | Plain insert of a shipment primary key that already exists in raw.shipments, so the unique constraint rejects the duplicate and fails the ingestion job. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 240.383,
+  "tokens": 111691,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\duplicate_malformed_source\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 18
+}

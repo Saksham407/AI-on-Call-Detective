@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "managed object storage and queue degradation: elevated latency and transient 503 responses",
+      "source": "ops.pipeline_logs event storage_queue_degraded run_id=ing-20261226T200941Z-5058f8c4"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: managed object storage and queue degradation: backend unavailable after 3 retries",
+      "source": "ops.pipeline_logs event ingestion_failed run_id=ing-20261226T200941Z-5058f8c4"
+    },
+    {
+      "quote": "\"retry_attempts\": 3",
+      "source": "ops.pipeline_logs event storage_queue_degraded run_id=ing-20261226T200941Z-5058f8c4"
+    },
+    {
+      "quote": "\"status_code\": 503",
+      "source": "ops.pipeline_logs event storage_queue_degraded run_id=ing-20261226T200941Z-5058f8c4"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "postgres connection verified",
+      "source": "ops.pipeline_logs event postgres_healthy run_id=ing-20261226T200941Z-5058f8c4"
+    }
+  ],
+  "failure_domain": "gcp_service_config",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion dependency: managed object storage and queue",
+    "mechanism": "The ingestion job verified Postgres successfully, then hit degraded managed object storage and queue behavior with elevated latency and transient HTTP 503 responses; after 3 retry attempts the backend was still unavailable, so the run raised RuntimeError and terminated as failed before ingestion or transforms completed.",
+    "summary": "Ingestion run ing-20261226T200941Z-5058f8c4 failed because the managed object storage and queue backend returned transient 503 responses and remained unavailable after 3 retries, causing a RuntimeError in the ingestion job.",
+    "trigger": "Managed object storage and queue degradation resulting in 503 backend unavailable responses during the ingestion run."
+  },
+  "severity": "critical",
+  "tokens": 7052,
+  "verdict": "confirmed"
+}

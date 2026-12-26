@@ -1,0 +1,38 @@
+{
+  "citations": [
+    {
+      "quote": "network connectivity failure: connection refused",
+      "source": "ops.pipeline_logs event carrier_api_connectivity_failed run_id ing-20261226T201831Z-e0c3d71b"
+    },
+    {
+      "quote": "ingestion failed: RuntimeError: carrier API health check failed",
+      "source": "ops.pipeline_logs event ingestion_failed run_id ing-20261226T201831Z-e0c3d71b"
+    },
+    {
+      "quote": "\"error\": \"carrier API health check failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"status\": \"failed\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"healthy\": false",
+      "source": "ops.pipeline_logs event carrier_api_checked run_id ing-20261226T201831Z-e0c3d71b"
+    },
+    {
+      "quote": "pipeline.job_failure",
+      "source": "ops.pipeline_logs event monitor_completed signal sig:monitor:7190654cb72de898"
+    }
+  ],
+  "failure_domain": "auth_permissions_connectivity",
+  "root_cause": {
+    "component": "logistics-pipeline ingestion service -> carrier API connectivity",
+    "mechanism": "carrier_api_connectivity_failed event (ConnectionRefusedError, path /health) yields healthy=false with dataset null; ingestion_failed raised RuntimeError: carrier API health check failed; pipeline_status.json records status failed with ingestion null and carrier API health check failed.",
+    "summary": "Ingestion job ing-20261226T201831Z-e0c3d71b failed because the carrier API health check could not connect (ConnectionRefusedError on /health), raising a RuntimeError and aborting ingestion before any data was fetched.",
+    "trigger": "Carrier API endpoint refusing connections at /health during the 2026-12-26T20:18:31Z ingestion run."
+  },
+  "severity": "critical",
+  "tokens": 6864,
+  "verdict": "confirmed"
+}

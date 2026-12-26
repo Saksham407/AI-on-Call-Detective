@@ -1,0 +1,34 @@
+{
+  "citations": [
+    {
+      "quote": "carrier API returned 429; retrying after backoff",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status_code\": 429",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"retry_events\": 3",
+      "source": "ops.pipeline_logs"
+    },
+    {
+      "quote": "\"status\": \"succeeded\"",
+      "source": "artifacts/pipeline_status.json"
+    },
+    {
+      "quote": "\"failed_count\": 0",
+      "source": "ops.pipeline_logs"
+    }
+  ],
+  "failure_domain": "api_rate_limit_dependency",
+  "root_cause": {
+    "component": "carrier_api_dependency / ingestion retry handling",
+    "mechanism": "Rate-limited carrier API responses (HTTP 429) triggered warning-level carrier_api_retry events before the dataset fetch succeeded.",
+    "summary": "Carrier API returned HTTP 429 for /v1/scans during ingestion run ing-20261226T195207Z-d2c79aac; the pipeline retried three times with backoff and completed successfully, but retry count and ingestion duration were elevated.",
+    "trigger": "Carrier API request to /v1/scans during the ingestion run returned status_code 429."
+  },
+  "severity": "medium",
+  "tokens": 8350,
+  "verdict": "confirmed"
+}

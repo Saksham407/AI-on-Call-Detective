@@ -1,0 +1,73 @@
+{
+  "actual_detection_class": "confirmed_incident",
+  "actual_failure_domain": "data_pipeline",
+  "actual_incident_status": "real_incident",
+  "actual_severity": "critical",
+  "actual_verdict": "probable",
+  "actual_verdict_class": "confirmed_incident",
+  "citation_count": 15,
+  "citation_validity": 1.0,
+  "claim_count": 7,
+  "confidence": {
+    "level": "medium",
+    "reasons": [
+      "6 independent source type(s) cited: git_diff, git_history, lineage, logs, run_history, sql_select (evidence: ev:logs:4976265d52d47c61, ev:sql_select:b3c0f5a56d5ab9d6, ev:sql_select:1986199cc3b77601, ev:lineage:1ce5a8086e7c9802, ev:run_history:b9e83ceb784c11f3).",
+      "Timing fit: cause onset 2026-11-23T00:00:00+00:00 precedes symptom time 2026-12-26T19:41:27.665578+00:00.",
+      "Direct confirming query evidence is present (ev:logs:4976265d52d47c61, ev:sql_select:b3c0f5a56d5ab9d6, ev:sql_select:1986199cc3b77601).",
+      "Rivals not fully refuted: 2/3 competing hypotheses rejected.",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "Confirmed verdict downgraded to probable: competing hypotheses were not all refuted"
+    ],
+    "score": 0.79
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\upstream_field_renamed\\run-1\\agent_diagnosis.json",
+  "duration_ms": 170918.901,
+  "error": null,
+  "expected_failure_domain": "schema_contract",
+  "expected_root_cause": "Carrier API shipment payloads renamed service_level to service_tier, leaving raw and staging service_level NULL and causing the mart load to fail on the not-null constraint for daily_delivery_summary.service_level.",
+  "expected_verdict_class": "confirmed_incident",
+  "failure_domain_match": false,
+  "grouped_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": false,
+  "l2_diff_applies_to_copy": false,
+  "l2_diff_checks": [],
+  "l2_expected_targets": [
+    "api/app/main.py",
+    "ingestion/app/ingest.py"
+  ],
+  "l2_fix_option_count": 0,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 1,
+  "l2_option_types": [
+    "escalate"
+  ],
+  "l2_pass": false,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "pipeline.job_failure"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.4783,
+  "root_cause_text": "The ingestion run attempted to insert a daily_delivery_summary row whose service_level was null, so the table's NOT NULL constraint rejected the row and aborted the job. The null originates in the upstream shipment data feeding the raw/staging layers for summary date 2026-11-23, not in a recent code change. | logistics-pipeline ingestion -> marts.daily_delivery_summary | Insert of a row with null service_level into daily_delivery_summary fails the NOT NULL check, raising NotNullViolation and failing the ingestion run. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 172.547,
+  "tokens": 105125,
+  "tool_calls": 14,
+  "trace_path": "scenarios\\upstream_field_renamed\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 15
+}

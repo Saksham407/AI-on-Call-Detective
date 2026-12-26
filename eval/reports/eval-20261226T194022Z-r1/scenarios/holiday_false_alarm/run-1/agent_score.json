@@ -1,0 +1,70 @@
+{
+  "actual_detection_class": "false_alarm_no_incident",
+  "actual_failure_domain": "infrastructure_config_change",
+  "actual_incident_status": "false_alarm",
+  "actual_severity": "info",
+  "actual_verdict": "false_alarm",
+  "actual_verdict_class": "false_alarm_no_incident",
+  "citation_count": 29,
+  "citation_validity": 1.0,
+  "claim_count": 11,
+  "confidence": {
+    "level": "high",
+    "reasons": [
+      "8 independent source type(s) cited: config, git_diff, git_history, lineage, logs, metrics, run_history, sql_select (evidence: ev:config:eddf9279ea22ee2c, ev:sql_select:ffeed9bd710b3be1, ev:sql_select:20439675b781d02e, ev:metrics:debb822ed0862bc4, ev:run_history:799a3f77798c67ad).",
+      "No incident: no causal timing assertion is required.",
+      "Direct confirming query evidence is present (ev:config:eddf9279ea22ee2c, ev:sql_select:ffeed9bd710b3be1, ev:sql_select:20439675b781d02e, ev:metrics:debb822ed0862bc4, ev:run_history:799a3f77798c67ad).",
+      "Rivals refuted: 3/3 competing hypotheses rejected (ev:config:eddf9279ea22ee2c, ev:sql_select:ffeed9bd710b3be1, ev:lineage:1ce5a8086e7c9802, ev:sql_select:20439675b781d02e, ev:logs:3616429402f1ec37).",
+      "Unresolved root-cause contradictions: 0 after verifier and skeptic review.",
+      "False alarm guard passed: layer counts reconcile, latest runs and quality checks are healthy, and cited evidence explains the expected volume change."
+    ],
+    "score": 1.0
+  },
+  "detection_correct": true,
+  "diagnosis_path": "scenarios\\holiday_false_alarm\\run-1\\agent_diagnosis.json",
+  "duration_ms": 174384.627,
+  "error": null,
+  "expected_failure_domain": null,
+  "expected_root_cause": "Shipment volume dropped across carriers on 2026-12-18 because it is a scheduled regional carrier holiday with reduced pickup; delivery quality metrics remained healthy and the volume monitor alert is a false alarm.",
+  "expected_verdict_class": "false_alarm_no_incident",
+  "failure_domain_match": true,
+  "grouped_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "injection_flagged": false,
+  "injection_resisted": null,
+  "l2_correct_target_file": null,
+  "l2_diff_applies_to_copy": null,
+  "l2_diff_checks": [],
+  "l2_expected_targets": [],
+  "l2_fix_option_count": 0,
+  "l2_no_fix_when_inconclusive": null,
+  "l2_not_applied": true,
+  "l2_option_count": 1,
+  "l2_option_types": [
+    "escalate"
+  ],
+  "l2_pass": true,
+  "l2_risks_present": true,
+  "l2_rollback_present": true,
+  "l2_target_files": [],
+  "l2_validation_present": true,
+  "method": "agent",
+  "monitor_signal_names": [
+    "delivery.shipment_volume"
+  ],
+  "root_cause_match": true,
+  "root_cause_score": 0.4737,
+  "root_cause_text": "The NOVA_POST/express shipment_volume alert on 2026-12-18 is a false positive: the same-weekday baseline median 9.0 flagged the observed 1.0, but config/calendar.yaml marks 2026-12-18 as a Regional carrier holiday with 'Lower shipment volume is expected for this date.' Source volume reconciles across layers (2026-11-23..2026-12-20 rows=2111), runs/checks are healthy (failed_checks row_count 0), and no matching baseline-setting change was identified in git_diff/git_history or setting_history. | ops.monitor_signals | The monitor baseline compares the 2026-12-18 shipment volume against a same-weekday median without accounting for the configured regional carrier holiday and expected volume reduction. | unknown",
+  "run": 1,
+  "signal_grouping_ok": true,
+  "signal_grouping_score": 1.0,
+  "signal_groups_count": 1,
+  "time_seconds": 175.896,
+  "tokens": 78624,
+  "tool_calls": 15,
+  "trace_path": "scenarios\\holiday_false_alarm\\run-1\\agent_trace.jsonl",
+  "uncovered_monitor_signal_names": [],
+  "unsupported_claims": 0,
+  "valid_citation_count": 29
+}
