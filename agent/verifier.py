@@ -201,6 +201,15 @@ def _support_hit(text, evidence_ids, evidence_store):
     return None, "", "no quoted value, number, or key term from the claim appears in cited evidence"
 
 
+def evidence_search_text(evidence):
+    return _evidence_search_text(evidence)
+
+
+def evidence_quote_supported(quote, evidence_ids, evidence_store):
+    check = _check_quote(quote, evidence_ids, evidence_store)
+    return bool(check is not None and check.status == "verified")
+
+
 def _check_quote(quote, evidence_ids, evidence_store):
     quote = str(quote or "").strip()
     if not quote:

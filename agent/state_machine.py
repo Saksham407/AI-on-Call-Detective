@@ -76,6 +76,7 @@ from agent.playbooks import (
 )
 from agent.preflight import ensure_database_available
 from agent.prompts import PromptLibrary
+from agent.recommend import build_recommendations, validate_recommendations
 from agent.schemas import (
     AffectedAsset,
     AgentRunResult,
@@ -3825,6 +3826,7 @@ class IncidentAgent:
                     },
                     error=error_payload,
                 )
+                diagnosis = self._finalize_with_recommendation(diagnosis, evidence_ids)
                 return AgentRunResult(
                     trace_id=self.trace.trace_id,
                     incident_id=self.incident.incident_id,
@@ -3996,6 +3998,7 @@ class IncidentAgent:
             },
             error=error_payload,
         )
+        diagnosis = self._finalize_with_recommendation(diagnosis, evidence_ids)
         return AgentRunResult(
             trace_id=self.trace.trace_id,
             incident_id=self.incident.incident_id,
@@ -5150,6 +5153,79 @@ class IncidentAgent:
         )
         validate_diagnosis(diagnosis, evidence_ids)
         return diagnosis
+
+    def _finalize_with_recommendation(self, diagnosis, evidence_ids):
+        self.state = AgentState.RECOMMEND
+        diagnosis_evidence = {
+            item.get("id"): item
+            for item in diagnosis.evidence
+            if isinstance(item, dict) and item.get("id")
+        }
+        roots = []
+        for root in (
+            self.bundle_dir,
+            getattr(self.connector_context, "runtime_repo", None),
+            getattr(self.settings, "runtime_repo", None),
+            getattr(self.connector_context, "platform_root", None),
+            getattr(self.settings, "platform_root", None),
+            getattr(self.connector_context, "workspace_root", None),
+            getattr(self.settings, "workspace_root", None),
+        ):
+            if root is not None:
+                roots.append(root)
+        status = "ok"
+        error_payload = None
+        info = {}
+        try:
+            options, next_checks, info = build_recommendations(
+                diagnosis=diagnosis,
+                evidence_store=diagnosis_evidence,
+                profile=self.profile,
+                lineage_walk=self.lineage_walk,
+                setting_history=self.setting_history,
+                rule_trace=self.rule_trace,
+                roots=roots,
+                flagged_evidence_ids=self.flagged_evidence_ids,
+                incident=self.incident,
+            )
+            validate_recommendations(options, next_checks, diagnosis, diagnosis_evidence)
+            updated = diagnosis.model_copy(
+                update={"recommendations": options, "next_checks": next_checks}
+            )
+            validate_diagnosis(updated, evidence_ids)
+        except Exception as exc:
+            status = "error"
+            error_payload = {
+                "type": type(exc).__name__,
+                "message": redact_text(str(exc))[:500],
+            }
+            updated = diagnosis
+        self._emit(
+            "RECOMMEND",
+            state="RECOMMEND",
+            status=status,
+            decision_summary=(
+                f"RECOMMEND proposed {info.get('option_count', 0)} read-only option(s) and "
+                f"{info.get('next_check_count', 0)} next check(s); nothing applied."
+                if status == "ok"
+                else "RECOMMEND failed to build a valid recommendation package."
+            ),
+            evidence_ids=list(evidence_ids),
+            tokens=TokenUsage(),
+            latency_ms=0.0,
+            model=None,
+            error=error_payload,
+            attributes={
+                **(info or {}),
+                "state": "RECOMMEND",
+                "read_only": True,
+                "applied": False,
+                "recommendation_ids": [item.id for item in updated.recommendations],
+                "recommendation_types": [item.type.value for item in updated.recommendations],
+                "next_check_ids": [item.id for item in updated.next_checks],
+            },
+        )
+        return updated
 
     def _result(self, diagnosis):
         return AgentRunResult(
@@ -6452,6 +6528,9 @@ class IncidentAgent:
                 if diagnosis.impact
                 else [],
             },
+        )
+        diagnosis = self._finalize_with_recommendation(
+            diagnosis, list(self.evidence_order)
         )
         return self._result(diagnosis)
 

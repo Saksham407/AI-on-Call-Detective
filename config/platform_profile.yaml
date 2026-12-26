@@ -281,3 +281,13 @@ paths:
   lineage: docs/lineage.yaml
   schema_file: warehouse/sql/00_schema.sql
   incidents: docs/incidents
+
+# Platform facts used by the read-only RECOMMEND state.  Proposals are never
+# applied; the permission file is only used to build and test a temporary-copy
+# patch for a human approval package.
+remediation:
+  permission_file: warehouse/init/00_bootstrap_roles.sql
+  permission_privilege_order:
+    - SELECT
+    - INSERT
+    - UPDATE

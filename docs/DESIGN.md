@@ -29,8 +29,9 @@ untrusted data. The agent never receives scenario-control tools.
 Signal JSON / bundle / monitor signal
   -> service/signals.py (derive incident context)
   -> TRIAGE -> HYPOTHESISE -> PLAN_TESTS -> GATHER -> EVALUATE (loop, bounded)
-  -> DIAGNOSE -> VERIFY -> SKEPTIC -> CONFIDENCE + IMPACT
-  -> Diagnosis (schema 1.0) + trace.jsonl (+ model_responses.jsonl when recorded)
+  -> DIAGNOSE -> VERIFY -> SKEPTIC -> CONFIDENCE + IMPACT -> RECOMMEND
+  -> Diagnosis (schema 1.0, includes recommendations/next_checks)
+     + trace.jsonl (+ model_responses.jsonl when recorded)
 ```
 
 ## Investigation workflow
@@ -46,8 +47,18 @@ Signal JSON / bundle / monitor signal
    with a diagnosis reserve, and `max_wall_clock_seconds`.
 3. **Finalization**: `VERIFY` is plain code; `SKEPTIC` is a fresh model review of the
    diagnosis and verification report; `CONFIDENCE` and `IMPACT` are computed in code;
-   `DIAGNOSE` produces the final structured output. Invalid model output retries with
-   shortened messages and then falls back to a schema-valid evidence-based diagnosis.
+   `DIAGNOSE` produces the final structured output; `RECOMMEND` deterministically
+   builds 1 to 3 typed remediation proposals (or next checks when the diagnosis is
+   inconclusive). Invalid model output retries with shortened messages and then falls
+   back to a schema-valid evidence-based diagnosis.
+4. **Read-only recommendations**: `RECOMMEND` never edits telemetry or the repository.
+   Config/permission/code proposals carry exact targets and unified diffs labelled
+   `NOT APPLIED`; each diff is applied only inside a temporary directory and checked
+   for a clean apply, with the real file hash confirmed unchanged. Proposals cite
+   evidence for every claim (why, risks, validation, rollback, if nothing done),
+   include lineage-impacted components, and are marked unsafe with withheld diffs if
+   instruction-like evidence influenced them. Inconclusive diagnoses propose next
+   checks, not fixes.
 
 ## Evidence, verification, confidence
 
@@ -93,7 +104,8 @@ anomaly as a `false_alarm` (confidence `high` `1.0`).
 
 - **Read-only telemetry**: the agent uses the `agent_ro` role with SELECT grants,
   read-only sessions, statement/lock timeouts, single-`SELECT` validation, forbidden
-  write keywords/functions, and bounded row limits. No remediation tool exists.
+  write keywords/functions, and bounded row limits. No remediation tool exists and
+  `RECOMMEND` never applies changes; proposals require explicit human approval.
 - **Path confinement**: bundle/file access is restricted to allowed roots; traversal and
   paths touching `faults/`, `eval/`, `traces/`, `tests/`, `.env`, caches, or fault state
   are rejected. The fault harness is reachable only from the separate demo panel.

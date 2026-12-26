@@ -6,7 +6,10 @@ read-only connectors, and emits a versioned `Diagnosis` (`schema_version` `1.0`)
 append-only JSONL trace. The model is used for triage, hypotheses, test planning,
 evaluation, and diagnosis prose; deterministic code validates claims, computes
 confidence and severity, and falls back safely when model output is invalid or budgets
-are exhausted. No remediation actions are performed.
+are exhausted. After diagnosis, the `RECOMMEND` state emits 1 to 3 read-only
+remediation proposals (or next checks when the diagnosis is inconclusive). Every diff is
+labelled `NOT APPLIED`, checked only against a temporary copy, and never applied to the
+real repository.
 
 ## Latest evaluation (read the caveats first)
 
@@ -106,9 +109,14 @@ python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.j
 1. `service/signals.py` normalizes arbitrary Signal input into an incident context
    (services, assets, symptom, UTC window, run id, signal group).
 2. `agent/state_machine.py` runs `TRIAGE -> HYPOTHESISE -> PLAN_TESTS/GATHER -> EVALUATE`
-   rounds until it reaches `DIAGNOSE`, then `VERIFY -> SKEPTIC -> CONFIDENCE -> IMPACT`.
-   Bootstrap evidence is collected before model triage; the model plans read-only tool
-   calls and evaluates competing hypotheses.
+   rounds until it reaches `DIAGNOSE`, then `VERIFY -> SKEPTIC -> CONFIDENCE -> IMPACT ->
+   RECOMMEND`. Bootstrap evidence is collected before model triage; the model plans
+   read-only tool calls and evaluates competing hypotheses. `RECOMMEND` proposes typed
+   code/config/infrastructure/permission/data-correction/wait/escalate options with
+   exact targets, `NOT APPLIED` diffs validated on temporary copies only, lineage
+   impact, risks, validation/rollback steps, and cited evidence; inconclusive diagnoses
+   get next checks instead of fixes, and instruction-like evidence makes influenced
+   diffs unsafe (withheld).
 3. Twelve read-only connectors are registered in `connectors/registry.py`: `logs`,
    `run_history`, `metrics`, `sql_select`, `schema`, `git_history`, `git_diff`, `config`,
    `lineage`, `service_health`, `past_incidents`, and `permissions`. Connectors return

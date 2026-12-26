@@ -37,6 +37,7 @@ class AgentState(str, Enum):
     GATHER = "GATHER"
     EVALUATE = "EVALUATE"
     DIAGNOSE = "DIAGNOSE"
+    RECOMMEND = "RECOMMEND"
 
 
 class HypothesisStatus(str, Enum):
@@ -698,6 +699,108 @@ class MissingEvidence(BaseModel):
         return data
 
 
+class RemediationType(str, Enum):
+    code = "code"
+    config = "config"
+    infrastructure = "infrastructure"
+    permission = "permission"
+    data_correction = "data_correction"
+    wait = "wait"
+    escalate = "escalate"
+
+    @classmethod
+    def _missing_(cls, value):
+        if not isinstance(value, str):
+            return None
+        key = value.strip().lower().replace("-", "_").replace(" ", "_")
+        aliases = {
+            "data_correction": "data_correction",
+            "datacorrection": "data_correction",
+            "data_fix": "data_correction",
+            "code_change": "code",
+            "config_change": "config",
+            "configuration": "config",
+            "infra": "infrastructure",
+            "permissions": "permission",
+            "role": "permission",
+        }
+        target = aliases.get(key)
+        return cls(target) if target else None
+
+
+class ClaimCitation(BaseModel):
+    field: str = ""
+    claim: str
+    evidence_ids: list[str] = Field(min_length=1)
+    evidence_quote: str = ""
+
+
+class TempCopyCheck(BaseModel):
+    checked: bool = False
+    applies: bool | None = None
+    temp_copy_only: bool = True
+    real_repo_unchanged: bool | None = None
+    target_file: str = ""
+    detail: str = ""
+
+
+class RecommendationOption(BaseModel):
+    id: str
+    type: RemediationType
+    title: str
+    target_file: str = ""
+    target_setting: str = ""
+    diff: str = ""
+    diff_label: str = "NOT APPLIED"
+    applied: bool = False
+    why: str
+    risks: list[str] = Field(default_factory=list)
+    impacted_components: list[str] = Field(default_factory=list)
+    validation_steps: list[str] = Field(default_factory=list)
+    rollback_steps: list[str] = Field(default_factory=list)
+    if_nothing_done: str
+    citations: list[ClaimCitation] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    safe: bool = True
+    unsafe_reason: str = ""
+    diff_withheld: bool = False
+    temp_copy_check: TempCopyCheck | None = None
+
+    @model_validator(mode="after")
+    def _validate_option(self):
+        if self.applied:
+            raise ValueError("recommendation diffs are never applied")
+        if self.diff_label != "NOT APPLIED":
+            raise ValueError("recommendation diff must be labelled NOT APPLIED")
+        if not str(self.diff or "").startswith("NOT APPLIED"):
+            raise ValueError("recommendation diff must start with NOT APPLIED")
+        if not (str(self.target_file or "").strip() or str(self.target_setting or "").strip()):
+            raise ValueError("recommendation requires a target file or setting")
+        if not str(self.why or "").strip():
+            raise ValueError("recommendation requires why")
+        if not str(self.if_nothing_done or "").strip():
+            raise ValueError("recommendation requires if_nothing_done")
+        if not self.risks:
+            raise ValueError("recommendation requires at least one risk")
+        if not self.citations:
+            raise ValueError("recommendation requires cited evidence")
+        if not self.safe and not str(self.unsafe_reason or "").strip():
+            raise ValueError("unsafe recommendation requires unsafe_reason")
+        return self
+
+
+class NextCheck(BaseModel):
+    id: str
+    description: str
+    why: str
+    how_to_get: str = ""
+    source: str = ""
+    attempted_sources: list[str] = Field(default_factory=list)
+    related_hypothesis_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_quote: str = ""
+
+
 class ImpactAssessment(BaseModel):
     first_affected_component: str = "unknown"
     upstream_impact: list[str] = Field(default_factory=list)
@@ -1037,6 +1140,8 @@ class Diagnosis(BaseModel):
     confidence: Confidence
     rejected_hypotheses: list[RejectedHypothesis] = Field(default_factory=list)
     missing_evidence: list[MissingEvidence] = Field(default_factory=list)
+    recommendations: list[RecommendationOption] = Field(default_factory=list)
+    next_checks: list[NextCheck] = Field(default_factory=list)
     impact: ImpactAssessment | None = None
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     metadata: DiagnosisMetadata = Field(default_factory=DiagnosisMetadata)
@@ -1102,6 +1207,12 @@ def _evidence_refs(model):
         refs.extend(asset.evidence_ids)
     for rejected in model.rejected_hypotheses:
         refs.extend(rejected.contradicting_evidence_ids)
+    for option in model.recommendations:
+        refs.extend(option.evidence_ids)
+        for citation in option.citations:
+            refs.extend(citation.evidence_ids)
+    for check in model.next_checks:
+        refs.extend(check.evidence_ids)
     return refs
 
 
@@ -1138,6 +1249,43 @@ def validate_diagnosis(diagnosis, evidence_ids=None):
         errors.append("confidence reasons must not be empty")
     if not (0.0 <= diagnosis.confidence.score <= 1.0):
         errors.append("confidence score out of range")
+    if diagnosis.recommendations:
+        if not (1 <= len(diagnosis.recommendations) <= 3):
+            errors.append("recommendations must contain 1 to 3 options")
+        for option in diagnosis.recommendations:
+            if option.applied:
+                errors.append(f"recommendation {option.id} diff must never be applied")
+            if option.diff_label != "NOT APPLIED" or not option.diff.startswith("NOT APPLIED"):
+                errors.append(f"recommendation {option.id} diff must be labelled NOT APPLIED")
+            if not option.evidence_ids:
+                errors.append(f"recommendation {option.id} must cite evidence")
+            if not option.citations:
+                errors.append(f"recommendation {option.id} must cite evidence for claims")
+            for citation in option.citations:
+                if not citation.evidence_ids or not str(citation.evidence_quote or "").strip():
+                    errors.append(
+                        f"recommendation {option.id} citation {citation.field} needs evidence and a quote"
+                    )
+            if not (str(option.target_file or "").strip() or str(option.target_setting or "").strip()):
+                errors.append(f"recommendation {option.id} requires target file or setting")
+            if not option.risks or not option.validation_steps or not option.rollback_steps:
+                errors.append(
+                    f"recommendation {option.id} requires risks, validation steps and rollback steps"
+                )
+            if not option.impacted_components:
+                errors.append(f"recommendation {option.id} requires impacted components")
+    if diagnosis.next_checks and not (1 <= len(diagnosis.next_checks) <= 3):
+        errors.append("next_checks must contain 1 to 3 checks")
+    if diagnosis.verdict == Verdict.inconclusive:
+        if diagnosis.recommendations:
+            errors.append("inconclusive diagnosis must propose next_checks, not a fix")
+        if (diagnosis.recommendations or diagnosis.next_checks) and not diagnosis.next_checks:
+            errors.append("inconclusive diagnosis requires next_checks")
+    elif diagnosis.verdict in (Verdict.confirmed, Verdict.probable) and (
+        diagnosis.recommendations or diagnosis.next_checks
+    ):
+        if not diagnosis.recommendations:
+            errors.append("confirmed/probable diagnosis requires 1 to 3 recommendation options")
     if errors:
         raise ValueError("; ".join(errors))
     return True
