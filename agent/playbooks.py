@@ -104,6 +104,8 @@ class PlaybookLibrary:
             raise FileNotFoundError(f"playbook directory not found: {self.root}")
         playbooks = {}
         for path in sorted(self.root.glob("*.yaml")):
+            if path.name == "failure_domains.yaml":
+                continue
             raw = _load_yaml(path)
             playbook = Playbook.model_validate(raw)
             if playbook.id != path.stem:

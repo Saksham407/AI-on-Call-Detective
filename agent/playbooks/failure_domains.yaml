@@ -1,0 +1,133 @@
+version: 1
+description: >
+  Versioned failure-domain definitions. Each domain is defined by the failure
+  mechanism it represents and generic mechanism indicators, not by scenario
+  names, platform objects, or expected answers.
+domains:
+  auth_permissions_connectivity:
+    title: Authentication, authorization, or connectivity failure
+    mechanism: >
+      A principal could not authenticate or was not authorized for an action,
+      or a required service/network connection could not be established or
+      stayed available.
+    indicators:
+      - permission denied
+      - insufficient privilege
+      - access denied
+      - not authorized
+      - unauthorized
+      - does not exist or you do not have permission
+      - forbidden
+      - authentication failed
+      - connection refused
+      - could not connect
+      - timeout
+      - timed out
+      - unavailable
+      - "503"
+      - "502"
+  schema_contract:
+    title: Schema or data contract mismatch
+    mechanism: >
+      Input or output data did not match the agreed schema/contract: a
+      required column, relation, field, type, nullability, or shape was
+      missing, renamed, or incompatible.
+    indicators:
+      - column
+      - relation
+      - table
+      - does not exist
+      - unknown field
+      - undefined column
+      - null value
+      - not null
+      - schema
+  sql_transformation:
+    title: SQL or transformation logic defect
+    mechanism: >
+      A query or transformation produced incorrect results or failed while
+      combining, casting, deduplicating, or transforming valid inputs.
+    indicators:
+      - duplicate key
+      - unique constraint
+      - unique violation
+      - syntax error
+      - invalid input syntax
+      - join
+      - cast
+  gcp_service_config:
+    title: Managed service configuration error
+    mechanism: >
+      A managed platform service was configured with an invalid or
+      incompatible setting that prevented expected operation.
+    indicators:
+      - service configuration
+      - managed service
+      - invalid configuration
+      - misconfigured service
+  infrastructure_config_change:
+    title: Infrastructure or application configuration change
+    mechanism: >
+      A change to infrastructure, pipeline, or application configuration
+      altered behavior relative to the previously working state.
+    indicators:
+      - configuration change
+      - setting changed
+      - threshold changed
+      - config changed
+      - deployment changed
+      - environment changed
+  api_rate_limit_dependency:
+    title: Dependency or API limit failure
+    mechanism: >
+      An external dependency rejected, throttled, or failed requests due to
+      rate limits, quotas, or dependency-side failure.
+    indicators:
+      - rate limit
+      - quota
+      - too many requests
+      - "429"
+      - dependency unavailable
+      - upstream unavailable
+  data_quality:
+    title: Data quality or rule failure
+    mechanism: >
+      Data violated a quality rule, threshold, completeness, freshness, or
+      validity expectation even though processing executed.
+    indicators:
+      - data quality
+      - quality check
+      - row count
+      - threshold
+      - validation
+  data_pipeline:
+    title: Data pipeline execution failure
+    mechanism: >
+      A pipeline run or job stage failed, stalled, or did not deliver its
+      expected output because of an execution-level failure.
+    indicators:
+      - pipeline failed
+      - job failed
+      - run failed
+      - job failure
+      - stalled run
+      - ingestion failed
+  application_code:
+    title: Application code defect
+    mechanism: >
+      Application code raised an error or took an invalid path while handling
+      otherwise available inputs.
+    indicators:
+      - keyerror
+      - attributeerror
+      - typeerror
+      - nameerror
+      - traceback
+      - exception
+      - runtimeerror
+      - nullpointer
+  unknown:
+    title: Unknown mechanism
+    mechanism: >
+      Available evidence does not establish a specific failure mechanism.
+    indicators: []
