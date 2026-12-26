@@ -125,8 +125,14 @@ metric_standard:
   quantity: shipments_by_shipped_date
   signal_names:
     - delivery.shipment_volume
+    - delivery.exception_rate
+    - delivery.on_time_rate
+    - delivery.avg_delivery_hours
   signal_name_terms:
     - shipment_volume
+    - exception_rate
+    - on_time_rate
+    - avg_delivery_hours
   date_labels:
     - summary_date
     - date

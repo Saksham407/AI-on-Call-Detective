@@ -91,8 +91,10 @@ metric_standard:
   quantity: meter_reads_by_interval_date
   signal_names:
     - grid.reading_count
+    - grid.feeder_voltage_sag
   signal_name_terms:
     - reading_count
+    - feeder_voltage_sag
   date_labels:
     - reading_date
   date_output_name: reading_date

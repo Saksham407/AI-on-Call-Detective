@@ -99,6 +99,17 @@ def _date_from_labels(record, inner, p):
                 if parsed:
                     return parsed
     for container in (record, inner):
+        attrs = container.get("attributes") if isinstance(container, dict) else None
+        if isinstance(attrs, dict):
+            for key in ("message", "description", "summary"):
+                parsed = normalize_date(str(attrs.get(key) or ""))
+                if parsed:
+                    return parsed
+        for key in ("message", "description", "summary"):
+            parsed = normalize_date(str(container.get(key) or ""))
+            if parsed:
+                return parsed
+    for container in (record, inner):
         for key in ("timestamp", "ts", "time", "emitted_at", "recorded_at"):
             parsed = parse_timestamp(container.get(key))
             if parsed is not None:
