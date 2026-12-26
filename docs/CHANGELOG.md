@@ -1,0 +1,120 @@
+# Changelog
+
+Baseline before this accuracy work: tag `baseline-before-accuracy`
+(commit `8687671`), `python -m unittest discover -s tests -v` passed 151
+tests with 1 skipped.
+
+Each entry lists the change, why it helps on an unrelated platform, its test,
+and how to undo it. Undo one entry with `git revert <commit>`.
+
+## 1. LLM errors mark the run ERROR and no-model runs never confirm
+
+- Commit: `d87eca4`
+- Change: added `LLMQuotaError`, recorded LLM errors and successful model
+  output counts in diagnosis metadata, blocked deterministic confirmation when
+  `llm_successes == 0`, made the agent CLI exit non-zero for LLM errors, and
+  made eval exclude error runs, stop on quota errors, and resume with
+  `--resume-from` / `--resume`.
+- Why it helps any platform: separates model/infrastructure failures from
+  scored diagnoses instead of rewarding or penalizing a platform for provider
+  errors, and makes long multi-scenario evals resumable after quota stops.
+- Test: `tests/test_error_handling.py`, plus updated
+  `tests/test_platform_portability.py` to use valid model output for the
+  second-platform confirmed diagnosis.
+- Undo: `git revert d87eca4`
+
+## 2. Preserve valid model diagnoses and label fallbacks
+
+- Commit: `aaba59d`
+- Change: stopped replacing valid `false_alarm` / `no_incident` model output
+  with the evidence-based template when a failed run exists elsewhere, and
+  labeled every deterministic/evidence-based fallback in diagnosis metadata
+  (`metadata.fallback`, `metadata.fallback_reason`).
+- Why it helps any platform: avoids overwriting a correct model conclusion
+  from another domain's failure evidence and makes any template answer
+  auditable.
+- Test: `tests/test_resilience.py` (`ValidModelOutputPreservationTests`).
+- Undo: `git revert aaba59d`
+
+## 3. Failed-run error chain, retries, and good-run comparisons
+
+- Commit: `22fe963`
+- Change: added `agent/run_analysis.py` to gather the full masked log chain
+  for the failed run, retry signals, and duration/volume comparisons against
+  earlier good runs using profile-defined `run_history_metrics`; collected
+  full failed-run logs and broader run history; added
+  `metadata.run_analysis` and prompt summary lines.
+- Why it helps any platform: run-history metric columns and layer facts are
+  profile-driven, so the same comparison works for any pipeline schema.
+- Test: `tests/test_run_analysis.py`.
+- Undo: `git revert 22fe963`
+
+## 4. Reconcile volume and value anomalies across layers and calendar
+
+- Commit: `e3d3d09`
+- Change: declared all configured volume and value-anomaly signal names in
+  the platform profile, allowed flagged dates to be parsed from signal
+  labels or messages, and verified that value anomalies trigger cross-layer
+  count reconciliation and generic calendar/planned-event matching.
+- Why it helps any platform: any platform can declare its metric signals in
+  its profile and get the same layer reconciliation without code changes.
+- Test: `tests/test_value_anomaly.py`.
+- Undo: `git revert e3d3d09`
+
+## 5. Inspect input one step upstream for missing/null/duplicate values
+
+- Commit: `281fcc9`
+- Change: added optional playbook `upstream_inspection_triggers` and
+  `agent/upstream_inspection.py`; when a failure mentions those playbook
+  terms, the agent automatically queries the immediate upstream dataset from
+  lineage/schema for row count, null counts, and duplicate key rows.
+- Why it helps any platform: uses lineage, schema evidence, and playbook
+  terms rather than hardcoded tables or column names.
+- Test: `tests/test_upstream_inspection.py`.
+- Undo: `git revert 281fcc9`
+
+## 6. Direct tests for commit causation and hypothesis rejection
+
+- Commit: `99d8c15`
+- Change: required non-empty contradicting evidence for refuted/rejected
+  hypotheses, blocked commit-timing-only support or rejection (including in
+  diagnosis validation), and added prompt v2 with explicit rules (default
+  prompt version bumped to `v2`, v1 retained).
+- Why it helps any platform: prevents commit/deploy proximity from being
+  treated as proof in any repository or domain.
+- Test: `tests/test_commit_causation.py`.
+- Undo: `git revert 99d8c15`
+
+## 7. Versioned failure-domain mechanisms
+
+- Commit: `6c15d8f`
+- Change: added `agent/playbooks/failure_domains.yaml` (versioned) and
+  `agent/failure_domains.py`; `incident_status` now delegates text inference
+  to that catalog instead of hardcoded error strings, and the playbook loader
+  skips the catalog file.
+- Why it helps any platform: failure-domain definitions are mechanism-based
+  data shared by all platforms and can evolve with a version number.
+- Test: `tests/test_failure_domains.py`.
+- Undo: `git revert 6c15d8f`
+
+## 8. Confirmed verdict requires direct mechanism evidence and refuted rivals
+
+- Commit: `5724c63`
+- Change: added a confirmation-basis check in code; `confirmed` is downgraded
+  to `probable` when direct verified mechanism evidence is missing or any
+  competing hypothesis is still active. `incident_status` remains independent.
+- Why it helps any platform: verdict strength is tied to evidence quality
+  rather than platform-specific assumptions.
+- Test: `tests/test_resilience.py` (`ConfirmedVerdictBasisTests`).
+- Undo: `git revert 5724c63`
+
+## Later improvement: token use under 80,000 per run
+
+- Commit: `728c8b3`
+- Change: compacted repeated prompt context (brief playbooks in planning,
+  smaller schema/bootstrap summaries, truncated repeated history fields) while
+  keeping all collected evidence in the diagnosis.
+- Why it helps any platform: reduces repeated prompt overhead for every
+  investigation regardless of domain.
+- Test: `tests/test_token_use.py`.
+- Undo: `git revert 728c8b3`
