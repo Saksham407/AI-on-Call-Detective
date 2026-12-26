@@ -173,15 +173,13 @@ package.json. Regenerate one real package and show its summary and options.
   failed-run repair, post-change validation value, downstream-only impact, wait/escalate
   gating, timeline phases, short report/raw evidence exclusion); updated
   `tests/test_recommend.py` expectations.
-- `README.md`, `docs/DESIGN.md`: documented downstream impact, wait/escalate gating,
-  timeline phases and concise report behavior.
 
 ### Test result
 
 `python -m unittest discover -s tests -v`
 
 ```
-Ran 214 tests in 15.261s
+Ran 214 tests in 15.086s
 OK
 ```
 
