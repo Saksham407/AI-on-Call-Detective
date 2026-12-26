@@ -4118,79 +4118,106 @@ class IncidentAgent:
             "missing_reasons": list(decision.get("missing_reasons") or []),
         }
         if real_incident_evidence:
-            if not output.root_cause.evidence_ids or not output.affected_assets:
-                try:
-                    fallback = self._evidence_based_output(
-                        details=failed_details,
-                        reason=(
-                            "Failed-run evidence confirms incident presence; "
-                            "supporting diagnosis fields were incomplete"
-                        ),
-                    )
-                except Exception:
-                    fallback = None
-                if fallback is not None:
-                    update = {}
-                    if not output.root_cause.evidence_ids:
-                        update["root_cause"] = fallback.root_cause
-                    if not output.affected_assets:
-                        update["affected_assets"] = fallback.affected_assets
-                    if not output.causal_chain:
-                        update["causal_chain"] = fallback.causal_chain
-                    if not output.timeline:
-                        update["timeline"] = fallback.timeline
-                    if not output.missing_evidence:
-                        update["missing_evidence"] = fallback.missing_evidence
-                    if update:
-                        output = output.model_copy(update=update)
-                        report = verify_diagnosis_output(
-                            output, self.evidence_store, incident=self.incident
-                        )
-            root_uncertain = bool(
-                decision["inconclusive"]
-                or output.verdict == Verdict.inconclusive
-                or decision["level"] == "low"
-                or output.failure_domain == FailureDomain.unknown
-                or not output.root_cause.evidence_ids
-                or not output.affected_assets
+            preserve_benign = bool(
+                output.verdict == Verdict.false_alarm
+                and (
+                    not self.volume_assessment.get("applicable")
+                    or false_alarm_assessment.get("allowed")
+                )
+            ) or bool(
+                output.verdict == Verdict.no_incident and force_false_alarm
             )
-            decision["inconclusive"] = False
-            if output.verdict in (Verdict.confirmed, Verdict.probable):
-                final_verdict = output.verdict
-            elif output.root_cause.evidence_ids and output.affected_assets:
-                final_verdict = Verdict.confirmed
-            else:
-                final_verdict = Verdict.inconclusive
-                decision["inconclusive"] = True
-                decision["missing_reasons"].append(
-                    {
-                        "description": (
-                            "Failed-run evidence confirms incident presence, but "
-                            "supporting root-cause and affected-asset evidence is incomplete."
-                        ),
-                        "importance": "high",
-                        "would_change_verdict": False,
-                        "attempted_sources": sorted(attempted_sources),
-                        "how_to_get": (
-                            "Collect direct evidence for the failing run and the "
-                            "affected asset."
-                        ),
-                    }
+            if preserve_benign:
+                final_verdict = (
+                    Verdict.false_alarm
+                    if output.verdict == Verdict.no_incident
+                    else output.verdict
                 )
-            incident_status = IncidentStatus.real_incident
-            if root_uncertain:
-                root_certainty = RootCauseCertainty.unknown
+                decision["inconclusive"] = False
+                incident_status = IncidentStatus.false_alarm
+                root_certainty = RootCauseCertainty.confirmed
                 decision["reasons"].append(
-                    "Failed-run evidence confirms a real incident independently of "
-                    "root-cause certainty; root-cause certainty is tracked separately "
-                    "from incident presence."
+                    "Verified benign model diagnosis preserved; failed-run evidence "
+                    "does not replace a valid false-alarm conclusion."
                 )
             else:
-                root_certainty = (
-                    RootCauseCertainty.confirmed
-                    if final_verdict == Verdict.confirmed
-                    else RootCauseCertainty.probable
+                if not output.root_cause.evidence_ids or not output.affected_assets:
+                    try:
+                        fallback = self._evidence_based_output(
+                            details=failed_details,
+                            reason=(
+                                "Failed-run evidence confirms incident presence; "
+                                "supporting diagnosis fields were incomplete"
+                            ),
+                        )
+                    except Exception:
+                        fallback = None
+                    if fallback is not None:
+                        self._fallback_used = True
+                        self._fallback_reason = (
+                            "Failed-run evidence filled incomplete diagnosis fields"
+                        )
+                        update = {}
+                        if not output.root_cause.evidence_ids:
+                            update["root_cause"] = fallback.root_cause
+                        if not output.affected_assets:
+                            update["affected_assets"] = fallback.affected_assets
+                        if not output.causal_chain:
+                            update["causal_chain"] = fallback.causal_chain
+                        if not output.timeline:
+                            update["timeline"] = fallback.timeline
+                        if not output.missing_evidence:
+                            update["missing_evidence"] = fallback.missing_evidence
+                        if update:
+                            output = output.model_copy(update=update)
+                            report = verify_diagnosis_output(
+                                output, self.evidence_store, incident=self.incident
+                            )
+                root_uncertain = bool(
+                    decision["inconclusive"]
+                    or output.verdict == Verdict.inconclusive
+                    or decision["level"] == "low"
+                    or output.failure_domain == FailureDomain.unknown
+                    or not output.root_cause.evidence_ids
+                    or not output.affected_assets
                 )
+                decision["inconclusive"] = False
+                if output.verdict in (Verdict.confirmed, Verdict.probable):
+                    final_verdict = output.verdict
+                elif output.root_cause.evidence_ids and output.affected_assets:
+                    final_verdict = Verdict.confirmed
+                else:
+                    final_verdict = Verdict.inconclusive
+                    decision["inconclusive"] = True
+                    decision["missing_reasons"].append(
+                        {
+                            "description": (
+                                "Failed-run evidence confirms incident presence, but "
+                                "supporting root-cause and affected-asset evidence is incomplete."
+                            ),
+                            "importance": "high",
+                            "would_change_verdict": False,
+                            "attempted_sources": sorted(attempted_sources),
+                            "how_to_get": (
+                                "Collect direct evidence for the failing run and the "
+                                "affected asset."
+                            ),
+                        }
+                    )
+                incident_status = IncidentStatus.real_incident
+                if root_uncertain:
+                    root_certainty = RootCauseCertainty.unknown
+                    decision["reasons"].append(
+                        "Failed-run evidence confirms a real incident independently of "
+                        "root-cause certainty; root-cause certainty is tracked separately "
+                        "from incident presence."
+                    )
+                else:
+                    root_certainty = (
+                        RootCauseCertainty.confirmed
+                        if final_verdict == Verdict.confirmed
+                        else RootCauseCertainty.probable
+                    )
         elif decision["inconclusive"] or output.verdict == Verdict.inconclusive:
             final_verdict = Verdict.inconclusive
             report.open_contradictions = max(
@@ -5593,11 +5620,14 @@ class IncidentAgent:
         failed_details = self._failed_run_details()
         if failed_details:
             needs_repair = bool(
-                output.verdict
-                in (Verdict.inconclusive, Verdict.no_incident, Verdict.false_alarm)
-                or report.root_unsupported
-                or not output.root_cause.evidence_ids
-                or not output.affected_assets
+                report.root_unsupported
+                or (
+                    output.verdict in (Verdict.confirmed, Verdict.probable)
+                    and (
+                        not output.root_cause.evidence_ids
+                        or not output.affected_assets
+                    )
+                )
             )
             if needs_repair:
                 fallback = self._evidence_based_output(

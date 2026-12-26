@@ -521,5 +521,99 @@ class RecoveryAndContextTests(unittest.TestCase):
                 self.assertIsNotNone(context.get("setting_history"))
 
 
+def diagnose_false_alarm_with_failed_run():
+    return {
+        "verdict": "false_alarm",
+        "failure_domain": "unknown",
+        "severity": "info",
+        "root_cause": {
+            "summary": "Transient permission error was resolved; no incident.",
+            "component": "orders_load",
+            "mechanism": "transient permission error",
+            "trigger": "unknown",
+            "onset_at": "2026-01-01T00:00:05Z",
+            "evidence_ids": [RUN_EVIDENCE_ID],
+            "evidence_quote": "permission denied for table shipments",
+        },
+        "causal_chain": [],
+        "timeline": [],
+        "affected_assets": [
+            {
+                "asset": "orders",
+                "service": "orders",
+                "impact": "no customer impact",
+                "first_seen": "2026-01-01T00:00:05Z",
+                "evidence_ids": [RUN_EVIDENCE_ID],
+                "evidence_quote": "permission denied for table shipments",
+            }
+        ],
+        "confidence": {"level": "high", "score": 0.9, "reasons": ["run_history"]},
+        "rejected_hypotheses": [],
+        "missing_evidence": [],
+        "decision_summary": "False alarm: transient permission error was resolved.",
+    }
+
+
+class ValidModelOutputPreservationTests(unittest.TestCase):
+    def test_valid_false_alarm_model_output_is_not_replaced_by_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    diagnose_false_alarm_with_failed_run(),
+                    skeptic(),
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(with_error=True),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            diagnosis = result.diagnosis
+            self.assertEqual(diagnosis.verdict.value, "false_alarm")
+            self.assertEqual(diagnosis.incident_status.value, "false_alarm")
+            self.assertEqual(
+                diagnosis.root_cause.summary,
+                "Transient permission error was resolved; no incident.",
+            )
+            self.assertFalse(diagnosis.metadata.fallback)
+
+    def test_evidence_based_fallback_is_labeled_in_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(
+                [
+                    triage(),
+                    hypotheses(),
+                    plan(),
+                    evaluate_separated(),
+                    "not json",
+                    "still not json",
+                    "truncated json {",
+                ]
+            )
+            agent = IncidentAgent(
+                settings=make_settings(tmp),
+                llm=client,
+                connector_registry=connectors(with_error=True),
+                trace_path=Path(tmp) / "trace.jsonl",
+            )
+            result = agent.run(incident_context())
+            diagnosis = result.diagnosis
+            self.assertTrue(diagnosis.metadata.fallback)
+            self.assertIn("DIAGNOSE model output", diagnosis.metadata.fallback_reason)
+            self.assertIsNotNone(diagnosis.metadata.error)
+            self.assertTrue(
+                any(
+                    event.step == "DIAGNOSE" and event.status == "fallback"
+                    for event in result.trace_events
+                )
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
