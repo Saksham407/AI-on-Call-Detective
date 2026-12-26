@@ -237,6 +237,14 @@ def _run_history_evidence_ids(diagnosis):
     ]
 
 
+def _missing_run_references(diagnosis):
+    metadata = getattr(diagnosis, "metadata", None)
+    refs = getattr(metadata, "missing_run_references", None)
+    if not refs and isinstance(metadata, dict):
+        refs = metadata.get("missing_run_references")
+    return [item for item in (refs or []) if isinstance(item, dict)]
+
+
 def _lineage_payloads(diagnosis):
     payloads = []
     for evidence in diagnosis.evidence:
@@ -2113,7 +2121,7 @@ def validate_recommendations(options, next_checks, diagnosis, evidence_store=Non
     known = set(evidence)
     errors = []
     if diagnosis.verdict == Verdict.inconclusive:
-        if options:
+        if any(option.type != RemediationType.escalate for option in options or []):
             errors.append("inconclusive diagnosis must propose next_checks, not a fix")
         if not (1 <= len(next_checks) <= 3):
             errors.append("inconclusive diagnosis requires 1 to 3 next_checks")
@@ -2634,15 +2642,31 @@ def build_recommendations(
     risky_ids = _risky_evidence_ids(diagnosis, evidence, flagged_evidence_ids)
     if diagnosis.verdict == Verdict.inconclusive:
         next_checks = _build_next_checks(diagnosis, evidence)
-        validate_recommendations([], next_checks, diagnosis, evidence)
+        options = []
+        if _missing_run_references(diagnosis):
+            incident_id = (
+                getattr(incident, "incident_id", None)
+                or diagnosis.incident_id
+                or "unknown"
+            )
+            escalate_option = _build_escalate_option(
+                diagnosis,
+                evidence,
+                profile,
+                lineage_walk,
+                rule_trace,
+                incident_id,
+                "opt-1",
+            )
+            if escalate_option is not None:
+                options = [escalate_option]
+        validate_recommendations(options, next_checks, diagnosis, evidence)
         return (
-            [],
+            options,
             next_checks,
-            {
-                "next_check_count": len(next_checks),
-                "option_count": 0,
-                "inconclusive": True,
-            },
+            summarize_recommendation_options(
+                options, next_checks, inconclusive=True
+            ),
         )
     options = []
     if diagnosis.verdict not in (Verdict.no_incident, Verdict.false_alarm):

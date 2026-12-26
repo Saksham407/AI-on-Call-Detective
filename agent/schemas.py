@@ -1201,6 +1201,7 @@ class DiagnosisMetadata(BaseModel):
     llm_successes: int = 0
     run_analysis: dict[str, Any] = Field(default_factory=dict)
     upstream_inspection: dict[str, Any] = Field(default_factory=dict)
+    missing_run_references: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Diagnosis(BaseModel):
@@ -1357,7 +1358,10 @@ def validate_diagnosis(diagnosis, evidence_ids=None):
     if diagnosis.next_checks and not (1 <= len(diagnosis.next_checks) <= 3):
         errors.append("next_checks must contain 1 to 3 checks")
     if diagnosis.verdict == Verdict.inconclusive:
-        if diagnosis.recommendations:
+        if any(
+            option.type != RemediationType.escalate
+            for option in diagnosis.recommendations
+        ):
             errors.append("inconclusive diagnosis must propose next_checks, not a fix")
         if (diagnosis.recommendations or diagnosis.next_checks) and not diagnosis.next_checks:
             errors.append("inconclusive diagnosis requires next_checks")

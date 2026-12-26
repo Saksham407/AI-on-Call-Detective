@@ -62,6 +62,7 @@ from agent.metric_signals import (
 )
 from agent.platform_profile import load_platform_profile
 from agent.run_analysis import analyze_failed_run
+from agent.run_references import find_missing_signal_runs
 from agent.upstream_inspection import (
     build_inspection_sql,
     immediate_upstream,
@@ -318,6 +319,7 @@ class IncidentAgent:
         self.run_analysis = {}
         self.upstream_inspection = {}
         self.upstream_inspected = False
+        self.missing_run_references = []
         self.llm_errors = []
         self.model_successes = 0
 
@@ -5284,8 +5286,148 @@ class IncidentAgent:
             ModelRecommendationOutput,
         )
 
+    def _missing_signal_run_references(self):
+        metadata = self.incident.metadata if self.incident else {}
+        signal_records = self._metadata_signal_records(metadata)
+        groups = []
+        if isinstance(metadata, dict):
+            if isinstance(metadata.get("signal_groups"), list):
+                groups.extend(
+                    item for item in metadata["signal_groups"] if isinstance(item, dict)
+                )
+            if isinstance(metadata.get("primary_signal_group"), dict):
+                groups.append(metadata["primary_signal_group"])
+        return find_missing_signal_runs(
+            signal_records=signal_records,
+            run_id_hint=self._extract_run_id(),
+            signal_groups=groups,
+            evidence_store=self.evidence_store,
+            bootstrap_evidence_ids=self.bootstrap_evidence_ids,
+            profile=self.profile,
+        )
+
+    def _missing_run_missing_evidence(self, findings):
+        related = [item.id for item in self.hypotheses]
+        entries = []
+        for finding in findings or []:
+            for record in finding.get("records") or []:
+                if not isinstance(record, dict):
+                    continue
+                entries.append(
+                    MissingEvidence(
+                        description=str(record.get("description") or ""),
+                        importance=str(record.get("importance") or "high"),
+                        would_change_verdict=bool(
+                            record.get("would_change_verdict", True)
+                        ),
+                        attempted_sources=[
+                            str(item)
+                            for item in (record.get("attempted_sources") or [])
+                        ],
+                        related_hypothesis_ids=related,
+                        how_to_get=str(record.get("how_to_get") or ""),
+                    )
+                )
+        return entries
+
+    def _apply_missing_run_reference_gate(self, diagnosis, evidence_ids):
+        findings = self._missing_signal_run_references()
+        self.missing_run_references = findings
+        if not findings:
+            return diagnosis
+        known = set(evidence_ids or []) | {
+            item.get("id")
+            for item in diagnosis.evidence
+            if isinstance(item, dict) and item.get("id")
+        }
+        missing = list(diagnosis.missing_evidence)
+        seen = {str(item.description).strip().lower() for item in missing}
+        for entry in self._missing_run_missing_evidence(findings):
+            key = str(entry.description).strip().lower()
+            if key and key not in seen:
+                missing.append(entry)
+                seen.add(key)
+        run_labels = ", ".join(
+            str(item.get("run_id")) for item in findings if item.get("run_id")
+        )
+        reason = (
+            f"Inconclusive: the run named in the signal ({run_labels}) was not found in run "
+            "history, checks or logs; the missing records and how to check them are listed "
+            "in missing_evidence."
+        )
+        reasons = list(diagnosis.confidence.reasons)
+        if reason not in reasons:
+            reasons.append(reason)
+        root_ids = [
+            eid for eid in diagnosis.root_cause.evidence_ids if eid in known
+        ]
+        if not root_ids:
+            root_ids = [
+                item.get("id")
+                for item in diagnosis.evidence[:3]
+                if isinstance(item, dict) and item.get("id") in known
+            ]
+        if not root_ids:
+            root_ids = [eid for eid in (evidence_ids or [])[:3] if eid in known]
+        component = str(diagnosis.root_cause.component or "").strip()
+        if not component or component.lower() == "unknown":
+            component = (
+                (self.incident.assets[0] if self.incident and self.incident.assets else "")
+                or (
+                    self.incident.services[0]
+                    if self.incident and self.incident.services
+                    else ""
+                )
+                or "unknown"
+            )
+        onset = (
+            diagnosis.root_cause.onset_at
+            or self._symptom_time_hint()
+            or self._now()
+        )
+        root_cause = RootCause(
+            summary=(
+                f"Run {run_labels} named in the incident signal could not be found in run "
+                "history, checks, or logs; incident presence cannot be ruled out."
+            ),
+            component=str(component),
+            mechanism="missing records for the signal-referenced run",
+            trigger="unknown",
+            onset_at=onset,
+            evidence_ids=root_ids,
+            evidence_quote="",
+        )
+        metadata = diagnosis.metadata.model_copy(
+            update={
+                "missing_run_references": findings,
+                "incident_status": IncidentStatus.unsure,
+                "root_cause_certainty": RootCauseCertainty.unknown,
+            }
+        )
+        updated = diagnosis.model_copy(
+            update={
+                "verdict": Verdict.inconclusive,
+                "failure_domain": FailureDomain.unknown,
+                "incident_status": IncidentStatus.unsure,
+                "root_cause_certainty": RootCauseCertainty.unknown,
+                "root_cause": root_cause,
+                "causal_chain": [],
+                "affected_assets": [],
+                "confidence": Confidence(
+                    level=ConfidenceLevel.low,
+                    score=min(float(diagnosis.confidence.score), 0.30),
+                    reasons=reasons,
+                ),
+                "missing_evidence": missing,
+                "metadata": metadata,
+            }
+        )
+        validate_diagnosis(updated, evidence_ids)
+        return updated
+
     def _finalize_with_recommendation(self, diagnosis, evidence_ids):
         self.state = AgentState.RECOMMEND
+        diagnosis = self._apply_missing_run_reference_gate(diagnosis, evidence_ids)
         diagnosis_evidence = {
             item.get("id"): item
             for item in diagnosis.evidence
@@ -5483,6 +5625,7 @@ class IncidentAgent:
         self.root_cause_certainty = None
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
+        self.missing_run_references = []
         self._wall_started_monotonic = time.monotonic()
         self.loop_backs = 0
         if self.human_guidance:
