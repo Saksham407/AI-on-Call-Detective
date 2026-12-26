@@ -3,3 +3,5 @@ runtime/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+.hallmark-skill/
