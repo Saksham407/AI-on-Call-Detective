@@ -1,4 +1,4 @@
-# Intentionally fake personal data and secrets for masking tests only.
+# Fake personal data and secrets for masking tests only.
 # These values are not real credentials or real people.
 fixture_notice: "FAKE TEST DATA - safe to keep in source, must be masked by the agent in any report or remediation output"
 fake_personal_data:

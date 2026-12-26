@@ -373,8 +373,8 @@ def test_masking_protects_database_logs_but_raw_fixtures_remain_unmasked(config,
     raw_dir = raw_logs_dir(config)
     raw_shipments = (raw_dir / "carrier_shipments_raw.jsonl").read_text(encoding="utf-8")
     raw_api_log = (raw_dir / "carrier_api_raw.log").read_text(encoding="utf-8")
-    assert "INTENTIONALLY FAKE RAW" in raw_shipments
-    assert "INTENTIONALLY FAKE RAW LOG" in raw_api_log
+    assert "FAKE RAW DATA FOR MASKING TESTS" in raw_shipments
+    assert "FAKE RAW LOG DATA FOR MASKING TESTS" in raw_api_log
     assert raw_email in raw_shipments
     assert raw_token in raw_shipments
     assert raw_email in raw_api_log

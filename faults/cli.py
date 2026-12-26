@@ -627,9 +627,8 @@ def apply_gcp_storage_queue_degradation():
         "        logger.info(\"postgres_healthy\", \"postgres connection verified\", {\"latency_ms\": pg_latency})\n"
         "        logger.warning(\n"
         "            \"storage_queue_degraded\",\n"
-        "            \"simulated managed object storage and queue degradation: elevated latency and transient 503 responses\",\n"
+        "            \"managed object storage and queue degradation: elevated latency and transient 503 responses\",\n"
         "            {\n"
-        "                \"simulated\": True,\n"
         "                \"dependency\": \"managed_object_storage_and_queue\",\n"
         "                \"retry_attempts\": 3,\n"
         "                \"status_code\": 503,\n"
@@ -642,14 +641,13 @@ def apply_gcp_storage_queue_degradation():
         "            \"unhealthy\",\n"
         "            1850.0,\n"
         "            {\n"
-        "                \"simulated\": True,\n"
         "                \"degradation\": \"elevated latency and transient 503 responses\",\n"
         "                \"error_type\": \"ServiceUnavailable\",\n"
         "            },\n"
         "        )\n"
         "        conn.commit()\n"
         "        raise RuntimeError(\n"
-        "            \"simulated managed object storage and queue degradation: backend unavailable after 3 retries\"\n"
+        "            \"managed object storage and queue degradation: backend unavailable after 3 retries\"\n"
         "        )\n",
     )
 
@@ -671,15 +669,14 @@ def apply_network_connectivity_failure():
         "        if self.logger is not None:\n"
         "            self.logger.warning(\n"
         "                \"carrier_api_connectivity_failed\",\n"
-        "                \"simulated network connectivity failure: connection refused\",\n"
+        "                \"network connectivity failure: connection refused\",\n"
         "                {\n"
-        "                    \"simulated\": True,\n"
         "                    \"error_type\": \"ConnectionRefusedError\",\n"
         "                    \"path\": path,\n"
         "                },\n"
         "            )\n"
         "        raise CarrierAPIError(\n"
-        "            \"simulated network connectivity failure: connection refused\"\n"
+        "            \"network connectivity failure: connection refused\"\n"
         "        )\n"
         "        url = f\"{self.base_url}{path}\"\n",
     )
@@ -696,11 +693,11 @@ def apply_job_crash_mid_run():
         "        transforms_started = time.perf_counter()\n",
         "        logger.error(\n"
         "            \"ingestion_crashed\",\n"
-        "            \"simulated mid-run job crash: worker terminated before transforms\",\n"
-        "            {\"simulated\": True, \"stage\": \"transforms\", \"error_type\": \"WorkerCrashed\"},\n"
+        "            \"mid-run job crash: worker terminated before transforms\",\n"
+        "            {\"stage\": \"transforms\", \"error_type\": \"WorkerCrashed\"},\n"
         "        )\n"
         "        raise RuntimeError(\n"
-        "            \"simulated mid-run job crash: ingestion worker terminated before transforms\"\n"
+        "            \"mid-run job crash: ingestion worker terminated before transforms\"\n"
         "        )\n"
         "        transforms_started = time.perf_counter()\n",
     )

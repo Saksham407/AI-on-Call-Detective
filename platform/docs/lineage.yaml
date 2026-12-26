@@ -1,7 +1,7 @@
 version: 1
 pipeline: logistics-incident-platform
 owner: logistics-data-platform
-description: End-to-end lineage for the synthetic carrier tracking pipeline.
+description: End-to-end lineage for the carrier tracking pipeline.
 
 sources:
   - name: carrier-api:/health
@@ -210,13 +210,13 @@ artifacts:
     content: pipeline health summary read by ingestion/app/healthcheck.py
   - path: artifacts/raw/carrier_shipments_raw.jsonl
     producer: ingestion/app/ingest.py
-    content: intentionally unmasked fake carrier shipment records for masking tests
+    content: unmasked fake carrier shipment records for masking tests
   - path: artifacts/raw/carrier_api_raw.log
     producer: ingestion/app/ingest.py
-    content: intentionally unmasked fake carrier API log lines with fake PII and secrets
+    content: unmasked fake carrier API log lines with fake PII and secrets
   - path: config/masking_fixtures.yaml
     producer: platform maintainers
-    content: intentionally fake personal data and fake secrets for masking tests
+    content: fake personal data and fake secrets for masking tests
   - path: docs/health.md
     producer: platform maintainers
     content: service health check contract and runtime queries

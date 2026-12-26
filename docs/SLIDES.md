@@ -42,8 +42,8 @@ mock carrier API, simulated faults injected by our own harness).
 
 ## 4. Live incident (simulated platform)
 
-- Saved trace `traces/live-run-20261223T042423Z/` with the simulated `bad_config_value`
-  fault; monitor signal `pipeline.job_failure`.
+- Saved trace `traces/live-run-20261223T042423Z/` with a simulated configuration fault;
+  monitor signal `pipeline.job_failure`.
 - Findings: `quality.min_summary_rows` raised from `100` to `50000` in commit
   `ebf49002…`; `summary_populated` measured `252.0` against threshold `50000.0`.
 - Result: `confirmed`, domain `configuration`, severity `critical`, confidence `high`

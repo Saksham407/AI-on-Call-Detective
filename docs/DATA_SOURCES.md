@@ -103,5 +103,5 @@ in `connectors/base.py`:
   variables in `docker-compose.yml`.
 - For a signal from the new source, include `service`/`asset` and, when available,
   `labels.run_id` so the agent's bootstrap and grouping queries target the right records.
-- Do not add fault-injection or write capabilities to connectors. Fault controls live only
+- Do not add fault-control or write capabilities to connectors. Fault controls live only
   in the separate `demo/` panel and are never registered as agent tools.

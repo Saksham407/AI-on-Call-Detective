@@ -87,12 +87,12 @@ def write_raw_logs(config, shipments, scans):
     ][:5]
     shipments_path = directory / "carrier_shipments_raw.jsonl"
     with shipments_path.open("w", encoding="utf-8") as handle:
-        handle.write("# INTENTIONALLY FAKE RAW DATA FOR MASKING TESTS - NOT REAL PII OR SECRETS\n")
+        handle.write("# FAKE RAW DATA FOR MASKING TESTS - NOT REAL PII OR SECRETS\n")
         for record in shipment_samples:
             handle.write(json.dumps(record, sort_keys=True) + "\n")
     api_log_path = directory / "carrier_api_raw.log"
     with api_log_path.open("w", encoding="utf-8") as handle:
-        handle.write("# INTENTIONALLY FAKE RAW LOG DATA FOR MASKING TESTS - NOT REAL PII OR SECRETS\n")
+        handle.write("# FAKE RAW LOG DATA FOR MASKING TESTS - NOT REAL PII OR SECRETS\n")
         for record in shipment_samples:
             recipient = record.get("recipient", {})
             handle.write(
@@ -211,7 +211,7 @@ def run_ingestion(config=None):
         scans = client.fetch_scans()
         logger.info(
             "carrier_data_fetched",
-            "fetched synthetic carrier dataset",
+            "fetched carrier dataset",
             {
                 "shipments": len(shipments),
                 "scans": len(scans),
@@ -231,7 +231,7 @@ def run_ingestion(config=None):
         raw_log_info = write_raw_logs(config, shipments, scans)
         logger.info(
             "raw_logs_written",
-            "intentional fake raw logs written for masking tests",
+            "raw log samples written for masking tests",
             {
                 "shipment_samples": raw_log_info["shipment_samples"],
                 "scan_samples": raw_log_info["scan_samples"],

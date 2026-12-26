@@ -17,13 +17,13 @@ contract is to consume `Diagnosis` unchanged.
 | `safety/` | Masking/redaction, untrusted wrapping, SQL single-select/read-only checks, path confinement, instruction-like text detection |
 | `service/` | FastAPI job API, Signal JSON normalization, job snapshots/SSE, CLI pass-through |
 | `ui/` | Streamlit operator view over the API |
-| `demo/`, `faults/` | Separate simulated fault-injection panel and harness (not registered as agent tools or API routes) |
+| `demo/`, `faults/` | Separate simulated demo panel and scenario harness (not registered as agent tools or API routes) |
 | `platform/` | **Simulated** synthetic logistics pipeline: **mock carrier API**, synthetic data, Postgres schema/transforms/quality checks, monitor, runtime git repo |
 | `eval/` | 12-scenario harness (11 injected faults plus `prompt_injection`), ground truth, reports |
 
 Telemetry sources are local Postgres tables and local files/git; the model provider is
 the only external network dependency. Connectors return masked evidence wrapped as
-untrusted data. The agent never receives fault-injection tools.
+untrusted data. The agent never receives scenario-control tools.
 
 ```
 Signal JSON / bundle / monitor signal
@@ -77,7 +77,7 @@ Signal JSON / bundle / monitor signal
 ## Live incident (simulated platform)
 
 Saved trace `traces/live-run-20261223T042423Z/` is a run against the local **simulated**
-platform with the simulated `bad_config_value` fault. Monitor signal
+platform with a simulated configuration fault. Monitor signal
 `pipeline.job_failure` led to bootstrap and model-planned queries. Evidence showed
 `quality.min_summary_rows` changed from `100` to `50000` in commit `ebf49002…` and
 `summary_populated` measured `252.0` against threshold `50000.0` with `passed=False`.

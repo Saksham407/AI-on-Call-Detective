@@ -160,9 +160,10 @@ later schema/field fixes (for example, it has no `incident_status` field).
   and local Postgres/SQL transforms/monitor.
 - `faults/` injects **simulated** faults into that local platform. Its CLI defines 11
   fault names; the latest eval ran 11 ground-truth faults plus a `prompt_injection`
-  scenario. Some injected effects explicitly record `simulated: true` (storage/queue
-  degradation, network connectivity failure, mid-run crash); the platform and all
-  datasets are synthetic regardless.
+  scenario. Injected effects write ordinary service error records with no marker
+  identifying them as injected; the local `platform/` is simulated and all datasets are
+  synthetic regardless. Simulation is documented here and in `docs/`, not in platform
+  logs or evidence.
 - The fault demo panel is a separate simulated demo surface, not part of the agent
   runtime.
 

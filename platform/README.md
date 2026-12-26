@@ -19,7 +19,7 @@ this repository are fake and exist only to test masking and secret handling.
   stdout, `artifacts/signals.jsonl`, and `ops.monitor_signals`.
 - `config/pipeline.yaml`: synthetic seed/date range, quality thresholds, monitor
   metric thresholds, paths, schedule.
-- `config/masking_fixtures.yaml`: intentionally fake personal data and fake secrets
+- `config/masking_fixtures.yaml`: fake personal data and fake secrets
   for masking tests (never real values).
 - `docs/lineage.yaml`: dataset and field lineage.
 - `docs/incidents/`: three past incident notes.
@@ -70,7 +70,7 @@ docker compose down -v
    webhook secrets, tokens embedded in scan notes) are masked before rows are written
    to the database or structured logs. Data quality metrics count masked fields and
    verify no unmasked patterns remain in `raw.*`.
-4. Intentional raw fixtures remain unmasked for later masking tests: a raw capture of
+4. Raw fixtures remain unmasked for later masking tests: a raw capture of
    fake carrier records/logs is written under `artifacts/raw/` and fake personal data
    and fake secrets are kept in `config/masking_fixtures.yaml` (clearly marked fake).
 5. SQL rebuilds staging and `marts.daily_delivery_summary`.
@@ -104,7 +104,7 @@ variables only (`CARRIER_API_TOKEN`, `POSTGRES_PASSWORD`, `DATABASE_URL`,
   weekday-aware baseline evaluation produces signals only for anomalous metric
   deviations.
 - Database tables and structured logs contain no unmasked fake PII or secrets, while
-  intentional raw fake logs under `artifacts/raw/` and `config/masking_fixtures.yaml`
+  raw fake logs under `artifacts/raw/` and `config/masking_fixtures.yaml`
   keep fake values for masking tests. The carrier API still requires auth and serves
   fake PII by design.
 - Service health rows for Postgres, carrier API, ingestion, transforms, and monitor are
