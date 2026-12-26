@@ -1,5 +1,33 @@
 # Progress
 
+## Missing signal-referenced run returns inconclusive (2026-12-27)
+
+### Task
+
+If the run named in a signal cannot be found in run history, checks or logs, the agent must never conclude that no incident happened. It must return inconclusive, say which records are missing and how to check them, and offer escalate only.
+
+### What changed
+
+- `agent/run_references.py` (new): extracts run IDs named in the incident signal/metadata (including signal groups), inspects collected run history, check and log evidence, and reports missing records only when one of those sources was actually queried. Missing record guidance uses platform profile table/column facts for run history, checks and logs, and lists concrete read-only queries to run. It never calls an LLM or external system.
+- `agent/state_machine.py`: added a final gate before recommendation generation. If a named run is absent from run history, checks and logs, the diagnosis is forced to inconclusive/unsure with low confidence, a neutral root cause that does not say no incident happened, and `missing_evidence` entries for each missing record type with `how_to_get`. The findings are recorded in `metadata.missing_run_references`.
+- `agent/schemas.py`: added additive `DiagnosisMetadata.missing_run_references`; allowed an inconclusive diagnosis to carry escalate-only recommendation options while still requiring `next_checks` and still forbidding fix options.
+- `agent/recommend.py`: inconclusive diagnoses with missing signal-run references now emit only the read-only `escalate` option plus next checks; other inconclusive diagnoses keep the existing next-checks-only behavior.
+- `tests/test_missing_run_reference.py` (new): missing run with a model `no_incident` output becomes inconclusive with missing run history/check/log records, how-to-check guidance, and a single NOT APPLIED escalate option; a run present in run history is not gated.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 216 tests in 23.456s
+OK
+```
+
+### Still open
+
+- The gate checks the evidence collected during the current run; if a later planned query finds the missing run, the gate correctly stops applying. There is no separate retry that automatically re-queries the missing run in a wider time window beyond the normal investigation loop.
+- No UI rendering for missing run references or the escalate-only outcome yet; they appear in `diagnosis.json` (including `metadata.missing_run_references` and `next_checks`).
+
 ## RECOMMEND state after diagnosis (2026-12-26)
 
 ### Task
