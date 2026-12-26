@@ -240,6 +240,15 @@ config:
       - planned_event
 
 # Lower numbers are higher priority when selecting the primary signal.
+# Numeric fields used to compare a failed run with earlier good runs.
+run_history_metrics:
+  duration: duration_ms
+  volume:
+    - rows_loaded_shipments
+    - rows_loaded_scans
+    - summary_rows
+    - signals_emitted
+
 signal_priorities:
   pipeline.job_failure: 0
   pipeline.data_quality_failures: 1

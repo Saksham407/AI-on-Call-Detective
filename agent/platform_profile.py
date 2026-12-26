@@ -150,6 +150,17 @@ class PlatformProfile:
         return self._list("config.expected_change.terms")
 
     @property
+    def run_history_metrics(self):
+        value = self.get("run_history_metrics")
+        if not isinstance(value, dict):
+            return {}
+        volume = value.get("volume")
+        return {
+            "duration": str(value.get("duration") or ""),
+            "volume": [str(item) for item in volume] if isinstance(volume, list) else [],
+        }
+
+    @property
     def signal_priorities(self):
         value = self.get("signal_priorities")
         if not isinstance(value, dict):

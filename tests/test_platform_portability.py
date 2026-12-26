@@ -163,7 +163,7 @@ class ScriptedGridClient:
                         "status": "supported",
                         "score": 0.9,
                         "supporting_evidence_ids": [
-                            "ev:run_history:c832e04642a891dd",
+                            "ev:run_history:5ac8ac04a9244329",
                             "ev:schema:ae7fc385dba8dc9d",
                             "ev:lineage:f07359954ebabf6c",
                         ],
@@ -188,7 +188,7 @@ class ScriptedGridClient:
                         "status": "refuted",
                         "score": 0.05,
                         "supporting_evidence_ids": [],
-                        "contradicting_evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "contradicting_evidence_ids": ["ev:run_history:5ac8ac04a9244329"],
                         "missing_evidence": [],
                         "rationale": "Run failed with missing column.",
                     },
@@ -207,7 +207,7 @@ class ScriptedGridClient:
                     "trigger": "upstream meter feed schema change",
                     "onset_at": "2026-03-04T01:09:00Z",
                     "evidence_ids": [
-                        "ev:run_history:c832e04642a891dd",
+                        "ev:run_history:5ac8ac04a9244329",
                         "ev:logs:5ce074e91920a547",
                         "ev:schema:ae7fc385dba8dc9d",
                         "ev:lineage:f07359954ebabf6c",
@@ -222,7 +222,7 @@ class ScriptedGridClient:
                         "mechanism": "missing source column",
                         "at": "2026-03-04T01:09:00Z",
                         "evidence_ids": [
-                            "ev:run_history:c832e04642a891dd",
+                            "ev:run_history:5ac8ac04a9244329",
                             "ev:logs:5ce074e91920a547",
                         ],
                         "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
@@ -235,7 +235,7 @@ class ScriptedGridClient:
                         "description": "meter-ingest run failed on missing source column",
                         "service": "meter-ingest",
                         "asset": "gold.grid_hourly",
-                        "evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "evidence_ids": ["ev:run_history:5ac8ac04a9244329"],
                         "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
                     }
                 ],
@@ -245,7 +245,7 @@ class ScriptedGridClient:
                         "service": "meter-ingest",
                         "impact": "hourly grid totals stopped updating",
                         "first_seen": "2026-03-04T01:09:00Z",
-                        "evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "evidence_ids": ["ev:run_history:5ac8ac04a9244329"],
                         "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
                     }
                 ],
@@ -274,7 +274,7 @@ class ScriptedGridClient:
                         "failure_domain": "unknown",
                         "component": "unknown",
                         "reason_rejected": "Run failed with missing column error.",
-                        "contradicting_evidence_ids": ["ev:run_history:c832e04642a891dd"],
+                        "contradicting_evidence_ids": ["ev:run_history:5ac8ac04a9244329"],
                         "score_at_rejection": 0.05,
                         "evidence_quote": "column kwh_reading does not exist in landing.meter_reads",
                     },

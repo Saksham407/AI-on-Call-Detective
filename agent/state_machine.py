@@ -60,6 +60,7 @@ from agent.metric_signals import (
     query_dates_for_targets,
 )
 from agent.platform_profile import load_platform_profile
+from agent.run_analysis import analyze_failed_run
 from agent.playbooks import (
     PlaybookLibrary,
     playbook_context,
@@ -295,6 +296,7 @@ class IncidentAgent:
         self._wall_started_monotonic = None
         self.loop_backs = 0
         self.generic_investigation = False
+        self.run_analysis = {}
         self.llm_errors = []
         self.model_successes = 0
 
@@ -2312,7 +2314,7 @@ class IncidentAgent:
         self.generic_investigation = bool(signal_records) and not self._has_known_signal()
         failed_sql = failed_checks_sql(self.profile, run_id=run_id)
         failed_params = [run_id] if run_id else []
-        run_args = {"source": "auto", "limit": 10}
+        run_args = {"source": "auto", "limit": 50}
         if run_id:
             run_args["run_id"] = run_id
         logs_args = {"source": "auto", "level": "ERROR", "limit": 50}
@@ -2326,6 +2328,11 @@ class IncidentAgent:
                 {"sql": failed_sql, "params": failed_params, "limit": 50},
             ),
             ("error_logs", "logs", logs_args),
+            *(
+                [("failed_run_logs", "logs", {"run_id": run_id, "limit": 100})]
+                if run_id
+                else []
+            ),
             ("git_history", "git_history", {"limit": 5}),
             ("git_diff", "git_diff", {"commit": "HEAD"}),
             ("config", "config", {"name": self.profile.config_primary}),
@@ -2507,10 +2514,7 @@ class IncidentAgent:
             "run_history" in self.connector_registry
             and "run_history" not in self.bootstrap_evidence_ids
         ):
-            arguments = {"limit": 10}
-            if run_id:
-                arguments["run_id"] = run_id
-            steps.append(("run_history", "run_history", arguments))
+            steps.append(("run_history", "run_history", {"limit": 50}))
         if (
             "logs" in self.connector_registry
             and "error_logs" not in self.bootstrap_evidence_ids
@@ -2519,6 +2523,18 @@ class IncidentAgent:
             if run_id:
                 arguments["run_id"] = run_id
             steps.append(("error_logs", "logs", arguments))
+        if (
+            "logs" in self.connector_registry
+            and run_id
+            and "failed_run_logs" not in self.bootstrap_evidence_ids
+        ):
+            steps.append(
+                (
+                    "failed_run_logs",
+                    "logs",
+                    {"run_id": run_id, "limit": 100},
+                )
+            )
         if (
             "config" in self.connector_registry
             and "config_listing" not in self.bootstrap_evidence_ids
@@ -3747,6 +3763,7 @@ class IncidentAgent:
                 fallback=True,
                 fallback_reason=str(reason),
                 llm_successes=int(self.model_successes),
+                run_analysis=dict(self.run_analysis or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -4744,6 +4761,7 @@ class IncidentAgent:
                 fallback=bool(getattr(self, "_fallback_used", False)),
                 fallback_reason=str(getattr(self, "_fallback_reason", "") or ""),
                 llm_successes=int(getattr(self, "model_successes", 0)),
+                run_analysis=dict(self.run_analysis or {}),
             ),
         )
         validate_diagnosis(diagnosis, evidence_ids)
@@ -4835,6 +4853,18 @@ class IncidentAgent:
             self._bootstrap_metric_signal_evidence()
         except ToolCallLimitExceeded:
             pass
+        try:
+            self.run_analysis = analyze_failed_run(
+                self.evidence_store, profile=self.profile
+            )
+            if self.run_analysis.get("summary"):
+                self.bootstrap_summary = (
+                    (self.bootstrap_summary or "")
+                    + "\n"
+                    + str(self.run_analysis["summary"])
+                )[:3600]
+        except Exception:
+            self.run_analysis = {}
 
         while self.state != AgentState.DIAGNOSE:
             if self._wall_clock_exceeded():

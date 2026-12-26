@@ -181,6 +181,10 @@ config:
       - expected
       - reduced
 
+run_history_metrics:
+  duration: duration_ms
+  volume: []
+
 signal_priorities:
   grid.meter_ingest_failure: 0
   grid.reading_count: 1
