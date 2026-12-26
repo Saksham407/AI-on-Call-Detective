@@ -140,18 +140,23 @@ def validate_decision_payload(payload):
 
 def _rejected_causes(diagnosis, hypotheses=None):
     rejected = []
-    seen = set()
+    seen_ids = set()
+    seen_statements = set()
 
     def add(item, fallback_reason):
         if not isinstance(item, dict):
             return
-        key = (
-            str(item.get("hypothesis_id") or ""),
-            str(item.get("statement") or ""),
-        )
-        if key in seen:
+        record_id = str(item.get("hypothesis_id") or item.get("id") or "").strip()
+        statement = " ".join(str(item.get("statement") or "").split())
+        statement_key = statement.casefold()
+        if record_id and record_id in seen_ids:
             return
-        seen.add(key)
+        if statement_key and statement_key in seen_statements:
+            return
+        if record_id:
+            seen_ids.add(record_id)
+        if statement_key:
+            seen_statements.add(statement_key)
         rejected.append(
             {
                 "hypothesis_id": item.get("hypothesis_id")
@@ -239,6 +244,19 @@ def _first_text(*values):
     return ""
 
 
+def _truncate_words(value, limit):
+    text = _first_text(value)
+    if limit <= 0 or len(text) <= limit:
+        return text
+    window = text[: limit + 1]
+    if " " not in window:
+        return text
+    head = window.rsplit(" ", 1)[0].rstrip(" ,;:-")
+    if not head:
+        return text
+    return f"{head}..."
+
+
 def _phase_name(value):
     lowered = str(value or "").strip().lower()
     mapping = {
@@ -267,20 +285,24 @@ def _phase_name(value):
 
 
 def _build_timeline(diagnosis, incident, evidence):
-    timeline = []
+    change_entries = []
+    failure_entries = []
+    detection_entries = []
     for entry in diagnosis.get("timeline") or []:
         if not isinstance(entry, dict):
             continue
         item = dict(_to_plain(entry))
         item["phase"] = _phase_name(item.get("phase") or item.get("description"))
-        if item["phase"] not in {"change", "failure", "detection"}:
-            continue
-        timeline.append(item)
-    phases = {item.get("phase") for item in timeline}
+        if item["phase"] == "change":
+            change_entries.append(item)
+        elif item["phase"] == "failure":
+            failure_entries.append(item)
+        elif item["phase"] == "detection":
+            detection_entries.append(item)
     root = diagnosis.get("root_cause") or {}
     evidence_items = [item for item in (evidence or []) if isinstance(item, dict)]
 
-    if "change" not in phases:
+    if not change_entries:
         timestamp = root.get("onset_at")
         evidence_ids = []
         generic = {"unknown", "none", "n/a", "na", "undetermined", "unclear"}
@@ -312,17 +334,16 @@ def _build_timeline(diagnosis, incident, evidence):
                     timestamp = item.get("timestamp")
                     break
         if timestamp or description:
-            timeline.append(
+            change_entries.append(
                 {
                     "timestamp": timestamp or "",
                     "phase": "change",
-                    "description": f"Change: {description[:300]}" if description else "Change: repository configuration changed.",
+                    "description": f"Change: {_truncate_words(description, 300)}" if description else "Change: repository configuration changed.",
                     "evidence_ids": evidence_ids or list(root.get("evidence_ids") or [])[:2],
                 }
             )
-            phases.add("change")
 
-    if "failure" not in phases:
+    if not failure_entries:
         failure = None
         for item in evidence_items:
             content = _evidence_plain_content(item)
@@ -391,7 +412,7 @@ def _build_timeline(diagnosis, incident, evidence):
                         failure = {
                             "timestamp": record.get("ts") or record.get("timestamp") or item.get("timestamp") or "",
                             "phase": "failure",
-                            "description": f"Failure: {_first_text(record.get('message'), record.get('event'))[:240]}",
+                            "description": f"Failure: {_truncate_words(_first_text(record.get('message'), record.get('event')), 240)}",
                             "evidence_ids": [item.get("id")] if item.get("id") else [],
                         }
                         break
@@ -401,17 +422,28 @@ def _build_timeline(diagnosis, incident, evidence):
             failure = {
                 "timestamp": incident.get("window", {}).get("start") if isinstance(incident.get("window"), dict) else "",
                 "phase": "failure",
-                "description": f"Failure: {_first_text(incident.get('symptom'), root.get('summary'))[:240]}",
+                "description": f"Failure: {_truncate_words(_first_text(incident.get('symptom'), root.get('summary')), 240)}",
                 "evidence_ids": list(root.get("evidence_ids") or [])[:2],
             }
-        timeline.append(failure)
-        phases.add("failure")
+        failure_entries.append(failure)
 
-    if "detection" not in phases:
-        metadata = incident.get("metadata") if isinstance(incident.get("metadata"), dict) else {}
-        signal = metadata.get("signal") if isinstance(metadata.get("signal"), dict) else {}
-        signals = metadata.get("signals") if isinstance(metadata.get("signals"), list) else []
-        first_signal = signals[0] if signals and isinstance(signals[0], dict) else {}
+    metadata = incident.get("metadata") if isinstance(incident.get("metadata"), dict) else {}
+    signal = metadata.get("signal") if isinstance(metadata.get("signal"), dict) else {}
+    signals = metadata.get("signals") if isinstance(metadata.get("signals"), list) else []
+    first_signal = signals[0] if signals and isinstance(signals[0], dict) else {}
+    has_signal_metadata = any(
+        (
+            metadata.get("signal_timestamp"),
+            signal.get("timestamp"),
+            first_signal.get("timestamp"),
+            metadata.get("signal_name"),
+            signal.get("name"),
+            first_signal.get("name"),
+        )
+    )
+    if detection_entries and not has_signal_metadata:
+        detection_entries = detection_entries[:1]
+    else:
         timestamp = _first_text(
             metadata.get("signal_timestamp"),
             signal.get("timestamp"),
@@ -432,29 +464,30 @@ def _build_timeline(diagnosis, incident, evidence):
         ][:2]
         if not detection_evidence_ids:
             detection_evidence_ids = list(root.get("evidence_ids") or [])[:1]
-        timeline.append(
+        detection_entries = [
             {
                 "timestamp": timestamp or "",
                 "phase": "detection",
                 "description": (
                     f"Detection: signal {signal_name} detected "
-                    f"{_first_text(incident.get('symptom'), 'the incident')[:240]}."
+                    f"{_truncate_words(_first_text(incident.get('symptom'), 'the incident'), 240)}."
                 ),
                 "evidence_ids": detection_evidence_ids,
             }
-        )
-        phases.add("detection")
+        ]
 
-    phase_rank = {"change": 0, "failure": 1, "detection": 2}
-    def sort_key(item):
-        parsed = _parse_iso(item.get("timestamp"))
-        return (
-            parsed is None,
-            parsed.timestamp() if parsed else 0.0,
-            phase_rank.get(item.get("phase"), 3),
-        )
-    timeline.sort(key=sort_key)
-    return timeline
+    def sort_phase(entries):
+        def sort_key(item):
+            parsed = _parse_iso(item.get("timestamp"))
+            return (parsed is None, parsed.timestamp() if parsed else 0.0)
+
+        return sorted(entries, key=sort_key)
+
+    return (
+        sort_phase(change_entries)
+        + sort_phase(failure_entries)
+        + sort_phase(detection_entries[:1])
+    )
 
 
 def build_approval_package(
@@ -666,7 +699,7 @@ def render_approval_report(package):
         reasons = confidence.get("reasons") or []
         conf_text = f"{level}" + (f" ({score})" if score not in (None, "") else "")
         if reasons:
-            conf_text += f" - {str(reasons[0])[:180]}"
+            conf_text += f" - {_truncate_words(reasons[0], 180)}"
     else:
         conf_text = str(confidence or "unknown")
     lines.append(f"- **Confidence:** {conf_text}")

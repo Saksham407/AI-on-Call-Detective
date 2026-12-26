@@ -292,8 +292,14 @@ remediation:
     - INSERT
     - UPDATE
   # Platform fact: which lineage nodes a changed repository item feeds into.
-  # RECOMMEND reports only components downstream of these nodes.
+  # File-level keys map a changed file to its output nodes; RECOMMEND reports
+  # only components downstream of those nodes.  More specific
+  # `<file>:<setting prefix>` keys map a changed setting to the lineage node
+  # that consumes that setting (for example quality settings are consumed by
+  # the quality metrics table), so unrelated data tables are not reported.
   changed_item_lineage_nodes:
     config/pipeline.yaml:
       - raw.shipments
       - raw.scan_events
+    "config/pipeline.yaml:quality.*":
+      - ops.data_quality_metrics

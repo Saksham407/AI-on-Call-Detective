@@ -261,12 +261,58 @@ def _lineage_payloads(diagnosis):
     return payloads
 
 
+def _mapping_values_for_setting(mapping, changed_files, changed_settings):
+    if not isinstance(mapping, dict) or not changed_settings:
+        return None
+    normalized = [
+        (str(key).strip().replace("\\", "/").lower(), values)
+        for key, values in mapping.items()
+    ]
+    files = [
+        str(item).strip().replace("\\", "/").lower()
+        for item in (changed_files or [])
+        if str(item or "").strip()
+    ]
+    settings = [
+        str(item).strip().lower()
+        for item in (changed_settings or [])
+        if str(item or "").strip()
+    ]
+    if not settings:
+        return None
+    candidates = []
+    for file in files:
+        for setting in settings:
+            candidates.extend(
+                [
+                    f"{file}:{setting}",
+                    f"{file}#{setting}",
+                    f"{file}::{setting}",
+                ]
+            )
+    candidates.extend(settings)
+    for candidate in candidates:
+        for key, values in normalized:
+            matched = key == candidate
+            if not matched and key.endswith("*"):
+                matched = candidate.startswith(key[:-1])
+            if not matched and key.endswith("."):
+                matched = candidate.startswith(key)
+            if not matched:
+                continue
+            if isinstance(values, str):
+                values = [values]
+            return [str(value) for value in values or []]
+    return None
+
+
 def _lineage_components(
     lineage_walk,
     seed,
     diagnosis,
     changed_files=None,
     profile=None,
+    changed_settings=None,
 ):
     nodes = []
     edges = []
@@ -356,6 +402,30 @@ def _lineage_components(
     mapping = None
     if profile is not None:
         mapping = profile.get("remediation.changed_item_lineage_nodes")
+    setting_values = _mapping_values_for_setting(
+        mapping, changed_files, changed_settings
+    )
+    if setting_values is not None:
+        mapped = []
+        for value in setting_values:
+            name = lookup.get(str(value).lower(), str(value))
+            if name not in mapped:
+                mapped.append(name)
+        if mapped:
+            downstream = []
+            seen = set(mapped)
+            frontier = list(mapped)
+            while frontier:
+                current = frontier.pop(0)
+                for dependent in sorted(dependents.get(current, set())):
+                    if dependent in seen:
+                        continue
+                    seen.add(dependent)
+                    downstream.append(dependent)
+                    frontier.append(dependent)
+            if downstream:
+                return downstream[:12]
+            return mapped[:12]
     if isinstance(mapping, dict):
         for term in terms:
             text = str(term or "").strip().replace("\\", "/")
@@ -999,6 +1069,7 @@ def _build_config_option(
             diagnosis,
             changed_files=[candidate.config_path],
             profile=profile,
+            changed_settings=[candidate.setting_path],
         )
         lineage_ids = _lineage_citation_ids(diagnosis, components)
         component_preferred = list(components)
@@ -2407,6 +2478,7 @@ def _build_model_option(
         diagnosis,
         changed_files=changed_files,
         profile=profile,
+        changed_settings=[target_setting] if target_setting else [],
     )
     lineage_ids = _lineage_citation_ids(diagnosis, components)
     citations = []
