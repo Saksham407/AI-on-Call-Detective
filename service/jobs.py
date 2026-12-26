@@ -318,7 +318,6 @@ class JobManager:
             job.agent = agent
             result = agent.run(job.incident)
             job.result = result
-            job.status = "completed"
             if result.diagnosis is not None:
                 job.diagnosis_path.write_text(
                     json.dumps(
@@ -328,6 +327,7 @@ class JobManager:
                     ),
                     encoding="utf-8",
                 )
+            job.status = "completed"
         except (DatabasePreflightError, AgentError) as exc:
             job.status = "failed"
             job.error = {
