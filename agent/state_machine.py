@@ -506,12 +506,14 @@ class IncidentAgent:
         return list(self.evidence_order)
 
     def _evidence_excerpts(
-        self, max_chars=400, only_new=False, mark_sent=False
+        self, max_chars=400, only_new=False, mark_sent=False, always_sources=None
     ):
+        always = {str(source).lower() for source in (always_sources or []) if source}
         items = []
         for evidence in self._evidence_list():
             evidence_id = evidence.get("id")
-            if only_new and evidence_id in self.evidence_sent:
+            source = str(evidence.get("source") or "").lower()
+            if only_new and evidence_id in self.evidence_sent and source not in always:
                 continue
             content = evidence.get("masked_content", evidence.get("content"))
             item = {
@@ -5837,7 +5839,10 @@ class IncidentAgent:
                 "setting_history": self._setting_history_digest(),
                 "database_role_confirmation": self._database_role_digest(),
                 "evidence": self._evidence_excerpts(
-                    max_chars=180, only_new=True, mark_sent=True
+                    max_chars=180,
+                    only_new=True,
+                    mark_sent=True,
+                    always_sources=self.profile.expected_change_sources(),
                 ),
                 "known_evidence_ids": self._known_evidence_ids(),
                 "lineage": self._lineage_digest(),
@@ -6048,7 +6053,10 @@ class IncidentAgent:
             "setting_history": self._setting_history_digest(),
             "database_role_confirmation": self._database_role_digest(),
             "evidence": self._evidence_excerpts(
-                max_chars=200, only_new=True, mark_sent=True
+                max_chars=200,
+                only_new=True,
+                mark_sent=True,
+                always_sources=self.profile.expected_change_sources(),
             ),
             "known_evidence_ids": self._known_evidence_ids(),
             "lineage": self._lineage_digest(),
