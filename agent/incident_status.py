@@ -34,13 +34,7 @@ FAILURE_EVENT_TERMS = {
     "unavailable",
 }
 SEVERE_LOG_LEVELS = {"error", "fatal", "critical", "panic", "severe"}
-JOB_FAILURE_SIGNALS = {
-    "pipeline.job_failure",
-    "delivery.job_failure",
-    "ingestion.job_failure",
-    "job_failure",
-    "job.failure",
-}
+JOB_FAILURE_TOKEN = "job_failure"
 
 
 def _normalize_text(value):
@@ -160,6 +154,11 @@ def _run_started_time(record):
     return None
 
 
+def _signal_name_has_job_failure(name):
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")
+    return JOB_FAILURE_TOKEN in normalized
+
+
 def _is_job_failure_signal(record):
     name = _first_text(record, ("name", "signal_name", "metric_name", "alertname", "check")).lower()
     inner = record.get("signal")
@@ -168,14 +167,11 @@ def _is_job_failure_signal(record):
             inner, ("name", "signal_name", "metric_name", "alertname")
         ).lower()
         name = name or inner_name
-    if name in JOB_FAILURE_SIGNALS:
-        return True
     labels = record.get("labels")
+    label_name = ""
     if isinstance(labels, dict):
         label_name = _first_text(labels, ("signal_name", "metric", "alertname")).lower()
-        if label_name in JOB_FAILURE_SIGNALS:
-            return True
-    if "job_failure" in name or name.endswith(".job_failure"):
+    if _signal_name_has_job_failure(name) or _signal_name_has_job_failure(label_name):
         value = record.get("value")
         if value is None or (isinstance(value, (int, float)) and value > 0):
             return True
@@ -371,7 +367,7 @@ def detect_failed_runs(
                             "started_at": None,
                             "onset": parse_timestamp(record.get("timestamp")),
                             "quote": _first_text(record, ("name",))
-                            or "pipeline.job_failure",
+                            or "job failure signal",
                             "text": "job failure signal observed",
                         }
                     )

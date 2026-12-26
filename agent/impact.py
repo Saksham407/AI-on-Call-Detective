@@ -153,7 +153,7 @@ HIGH_TERMS = (
 )
 MEDIUM_TERMS = ("some", "subset", "workaround", "non-critical", "internal")
 LOW_TERMS = ("minor", "limited", "single record", "cosmetic", "informational")
-SLA_TERMS = ("sla", "breach", "missed deadline", "deadline exceeded", "late delivery")
+SLA_TERMS = ("sla", "breach", "missed deadline", "deadline exceeded")
 
 
 def parse_business_impact(value, fallback=None):

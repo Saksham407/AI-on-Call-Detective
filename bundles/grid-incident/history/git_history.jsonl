@@ -1,0 +1,2 @@
+{"hash": "gridc0mmit2", "date": "2026-03-03T23:40:00Z", "subject": "Read meter readings from kwh_reading in ingest config", "paths": ["config/ingest.yaml"]}
+{"hash": "gridc0mmit1", "date": "2026-02-20T10:15:00Z", "subject": "Initial meter ingest config", "paths": ["config/ingest.yaml"]}

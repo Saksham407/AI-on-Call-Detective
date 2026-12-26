@@ -40,29 +40,45 @@ class ServiceHealthConnector(Connector):
         return self._read_status()
 
     def _read_db(self, arguments, limit):
+        table = self.profile.identifier(self.profile.table("service_health"))
+        columns = self.profile.get("columns.service_health")
+        if not table or not isinstance(columns, dict) or not columns:
+            return {
+                "source": "db",
+                "available": False,
+                "reason": "service health table is not configured in platform profile",
+                "records": [],
+            }
         ph = placeholder_for_context(self.context)
         clauses = []
         params = []
-        for column in ("service", "status"):
-            if arguments.get(column) is not None:
+        for key in ("service", "status"):
+            column = self.profile.sql_identifier(columns.get(key), key)
+            if arguments.get(key) is not None and column:
                 clauses.append(f"{column} = {ph}")
-                params.append(arguments[column])
-        if arguments.get("since") is not None:
-            clauses.append(f"checked_at >= {ph}")
+                params.append(arguments[key])
+        checked_col = self.profile.sql_identifier(columns.get("checked_at"), "checked_at")
+        id_col = self.profile.sql_identifier(columns.get("id"), "id")
+        if arguments.get("since") is not None and checked_col:
+            clauses.append(f"{checked_col} >= {ph}")
             params.append(arguments["since"])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = (
-            "SELECT service, status, checked_at, latency_ms, details, run_id "
-            f"FROM ops.service_health {where} ORDER BY checked_at DESC, id DESC"
-        )
+        select_columns = [
+            self.profile.sql_identifier(item, item)
+            for item in columns.values()
+            if self.profile.sql_identifier(item, item)
+        ]
+        order_sql = f" ORDER BY {checked_col} DESC, {id_col} DESC" if checked_col else ""
+        sql = f"SELECT {', '.join(select_columns)} FROM {table} {where}{order_sql}"
         result = execute_readonly_query(
             self.context, sql, params=params, max_rows=min(500, limit * 10)
         )
         records = []
         seen = set()
+        service_key = self.profile.sql_identifier(columns.get("service"), "service")
         for row in result["rows"]:
             record = dict(zip(result["columns"], row))
-            service = record.get("service")
+            service = record.get(service_key)
             if service in seen:
                 continue
             seen.add(service)

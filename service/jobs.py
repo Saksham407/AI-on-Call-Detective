@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agent.config import AgentSettings
 from agent.lineage import walk_lineage
+from agent.platform_profile import load_platform_profile
 from agent.preflight import DatabasePreflightError
 from agent.state_machine import AgentError, IncidentAgent
 from safety.masking import redact_text
@@ -47,11 +48,23 @@ def _jsonable(value):
     return value
 
 
-def load_lineage_document(workspace_root=None):
+def load_lineage_document(workspace_root=None, bundle_dir=None):
     root = Path(workspace_root or _workspace_root()).resolve()
     platform_root = Path(os.environ.get("PLATFORM_ROOT") or root / "platform").resolve()
-    path = platform_root / "docs" / "lineage.yaml"
-    if not path.is_file() or yaml is None:
+    profile = load_platform_profile(
+        workspace_root=root,
+        platform_root=platform_root,
+        bundle_dir=bundle_dir,
+    )
+    configured = profile.path("lineage", "docs/lineage.yaml")
+    candidates = []
+    if bundle_dir:
+        bundle = Path(bundle_dir).resolve()
+        candidates.append(bundle / configured)
+        candidates.append(bundle / Path(configured).name)
+    candidates.append(platform_root / configured)
+    path = next((item for item in candidates if item.is_file()), None)
+    if path is None or yaml is None:
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -277,14 +290,19 @@ class JobManager:
             raise ValueError(str(exc)) from exc
 
     def submit(self, payload, bundle_dir=None, window=None):
-        incident = parse_signal_payload(payload, window=window)
+        root = _workspace_root()
+        resolved_bundle = self.resolve_bundle_dir(bundle_dir, root=root)
+        profile = load_platform_profile(
+            workspace_root=root,
+            platform_root=Path(os.environ.get("PLATFORM_ROOT") or root / "platform"),
+            bundle_dir=resolved_bundle,
+        )
+        incident = parse_signal_payload(payload, window=window, profile=profile)
         signals = []
         if isinstance(incident.get("metadata"), dict):
             signal = incident["metadata"].get("signal")
             if isinstance(signal, dict):
                 signals = list(incident["metadata"].get("signals") or [signal])
-        root = _workspace_root()
-        resolved_bundle = self.resolve_bundle_dir(bundle_dir, root=root)
         job_id = f"job-{_utc_now().strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
         job = Job(job_id, incident, signals, bundle_dir=resolved_bundle, root=root)
         with self._lock:

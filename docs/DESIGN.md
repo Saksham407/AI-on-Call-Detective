@@ -136,13 +136,15 @@ agent flagged 1/1, baseline not flagged.
 
 ## Limitations
 
-- **Some table names, dimensions, signal priorities and expected-change terms for this
-  logistics platform are still built into `agent/` and `service/`.** Examples include
-  `raw.shipments`, `staging.stg_shipments`, `marts.daily_delivery_summary`, `ops.*` in
-  `agent/metric_signals.py` and `agent/state_machine.py`; `DIMENSION_KEYS = ("carrier",
-  "service_level")` and `EXPECTED_CHANGE_TERMS` in `agent/metric_signals.py`; and the
-  hardcoded signal priority table in `service/signals.py`. Portability requires making
-  these configurable.
+- **Platform vocabulary is configuration-driven.** Table names, columns, dimensions,
+  pipeline/job identity, signal priorities, expected-change sources, and metric-layer
+  templates live in the documented profile `config/platform_profile.yaml` (override with
+  `PLATFORM_PROFILE` or a bundle-local `platform_profile.yaml`). `agent/` and `service/`
+  do not embed first-platform names, enforced by a test. Expected-change detection uses
+  generic calendar/planned-event terms and sources; unknown signals run a generic
+  investigation that discovers schema and lineage. `bundles/grid-incident/` is an
+  unrelated smart-grid offline bundle with different tables and a schema-contract
+  failure, exercised by `tests/test_platform_portability.py`.
 - Evaluation is small, single-run, self-authored, simulated, and predates later fixes.
   Baseline detection and root cause are stronger at much lower cost. Root-cause scoring
   is lexical token coverage (threshold 0.45), not semantic. Provider seed honouring is
@@ -159,11 +161,12 @@ agent flagged 1/1, baseline not flagged.
 Level 2 consumes `Diagnosis` unchanged: `schema_version` is mandatory, enum additions are
 additive with unknown values treated as `unknown`, cross-references stay stable, and
 embedded evidence snapshots remain self-contained so Level 2 needs no signal store or
-connectors. Planned work, in order: (1) make platform vocabulary (tables, dimensions,
-signal names/priorities, expected-change terms, config names) configuration-driven and
-remove `agent/`/`service/` special cases; (2) replace single-run self-authored evaluation
-with repeated seeded runs, seed-honouring checks, and broader held-out faults; (3) add
-validated read-only connectors for external telemetry and run against non-synthetic
-environments; (4) add operational feedback/alert integrations and multi-incident
-correlation; (5) only then consider remediation workflows as a separate, explicitly
-authorized surface outside the read-only agent.
+connectors. Platform vocabulary is now configuration-driven via
+`config/platform_profile.yaml`, and the offline second-platform bundle proves the agent
+and service are not tied to the first platform. Planned work, in order: (1) replace
+single-run self-authored evaluation with repeated seeded runs, seed-honouring checks,
+and broader held-out faults; (2) add validated read-only connectors for external
+telemetry and run against non-synthetic environments; (3) add operational
+feedback/alert integrations and multi-incident correlation; (4) only then consider
+remediation workflows as a separate, explicitly authorized surface outside the read-only
+agent.

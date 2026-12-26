@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from agent.platform_profile import load_platform_profile
 from agent.timeline import parse_timestamp
 
 
@@ -142,7 +143,7 @@ def _extract_signal_records(payload):
     raise ValueError("signal payload must be a JSON object, a JSON list, or JSON Lines")
 
 
-def parse_signal_payload(payload, now=None, window=None):
+def parse_signal_payload(payload, now=None, window=None, profile=None):
     """Accept any Signal JSON document and return an incident context dict.
 
     Supports a single Signal object, a list of Signal objects, JSON Lines, and
@@ -159,7 +160,9 @@ def parse_signal_payload(payload, now=None, window=None):
     if window is None and isinstance(payload, dict) and isinstance(payload.get("window"), dict):
         window = payload.get("window")
     normalized = [normalize_signal(record, now=now) for record in raw_records]
-    return build_incident_from_signals(normalized, now=now, window=window)
+    return build_incident_from_signals(
+        normalized, now=now, window=window, profile=profile
+    )
 
 
 def normalize_signal(record, now=None):
@@ -292,28 +295,19 @@ def _severity_from_signal(signal):
     return SEVERITY_MAP.get(raw, "medium")
 
 
-def _signal_priority(signal):
+def _signal_priority(signal, profile=None):
+    p = profile or load_platform_profile()
     name = str(signal.get("name") or "")
-    order = {
-        "pipeline.job_failure": 0,
-        "pipeline.data_quality_failures": 1,
-        "pipeline.api_retry_events": 2,
-        "pipeline.ingestion_duration_ms": 3,
-        "pipeline.data_freshness_stale": 4,
-        "pipeline.stalled_run": 5,
-        "delivery.exception_rate": 6,
-        "delivery.on_time_rate": 7,
-        "delivery.avg_delivery_hours": 8,
-        "delivery.shipment_volume": 9,
-    }
+    order = p.signal_priorities
     return (order.get(name, 50), name, str(signal.get("id") or ""))
 
 
-def build_incident_from_signals(signals, now=None, window=None):
+def build_incident_from_signals(signals, now=None, window=None, profile=None):
     if not signals:
         raise ValueError("at least one signal is required")
+    p = profile or load_platform_profile()
     now = now or _utc_now()
-    ordered = sorted(signals, key=_signal_priority)
+    ordered = sorted(signals, key=lambda item: _signal_priority(item, p))
     primary = ordered[0]
     ts_values = [
         stamp
@@ -397,8 +391,18 @@ def _read_jsonl(path):
     return records
 
 
-def _load_signals_from_db(dsn, limit=200):
+def _load_signals_from_db(dsn, limit=200, profile=None):
     if not dsn:
+        return []
+    p = profile or load_platform_profile()
+    table = p.identifier(p.table("monitor_signals"))
+    columns = p.get("columns.monitor_signals")
+    if not table or not isinstance(columns, dict):
+        return []
+    signal_col = p.sql_identifier(columns.get("signal"), "signal")
+    emitted_col = p.sql_identifier(columns.get("emitted_at"), "emitted_at")
+    id_col = p.sql_identifier(columns.get("signal_id"), "signal_id")
+    if not signal_col:
         return []
     try:
         try:
@@ -412,9 +416,14 @@ def _load_signals_from_db(dsn, limit=200):
             conn = psycopg.connect(dsn, options=options)
         try:
             with conn.cursor() as cur:
+                order = []
+                if emitted_col:
+                    order.append(f"{emitted_col} DESC")
+                if id_col:
+                    order.append(f"{id_col} DESC")
+                order_sql = (" ORDER BY " + ", ".join(order)) if order else ""
                 cur.execute(
-                    "SELECT signal FROM ops.monitor_signals "
-                    "ORDER BY emitted_at DESC, signal_id DESC LIMIT %s",
+                    f"SELECT {signal_col} FROM {table}{order_sql} LIMIT %s",
                     (int(limit),),
                 )
                 rows = cur.fetchall()
@@ -445,9 +454,12 @@ def load_available_signals(workspace_root=None, dsn=None, include_samples=True):
         or os.environ.get("PLATFORM_READONLY_DATABASE_URL")
         or os.environ.get("POSTGRES_READONLY_DSN")
     )
+    profile = load_platform_profile(
+        workspace_root=root, platform_root=platform_root
+    )
     live = []
     seen = set()
-    for signal in _load_signals_from_db(dsn):
+    for signal in _load_signals_from_db(dsn, profile=profile):
         marker = str(signal.get("id") or _canonical(signal))
         if marker in seen:
             continue

@@ -1,0 +1,16 @@
+sources:
+  - name: meter-feed-api:/v2/reads
+    owner: grid-integrations
+datasets:
+  - name: landing.meter_reads
+    layer: source
+    upstream:
+      - meter-feed-api:/v2/reads
+  - name: silver.meter_intervals
+    layer: staging
+    upstream:
+      - landing.meter_reads
+  - name: gold.grid_hourly
+    layer: mart
+    upstream:
+      - silver.meter_intervals

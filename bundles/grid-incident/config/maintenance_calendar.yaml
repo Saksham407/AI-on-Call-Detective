@@ -1,0 +1,4 @@
+planned_events:
+  - name: Feeder firmware maintenance window
+    date: 2026-03-11
+    schedule: planned maintenance with expected reduced ingest volume

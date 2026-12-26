@@ -4,7 +4,6 @@ from connectors.base import ArgumentError, Connector, ConnectorUnavailable
 from connectors.db import db_is_available, execute_readonly_query, placeholder_for_context
 
 
-ALLOWED_SCHEMAS = ("raw", "staging", "marts", "ops", "public")
 PRIVILEGES = (
     "SELECT",
     "INSERT",
@@ -139,7 +138,9 @@ class PermissionsConnector(Connector):
                 target_tables.append(item)
         schemas = list(arguments.get("schemas") or [])
         if not schemas:
-            schemas = list(ALLOWED_SCHEMAS)
+            schemas = list(self.profile.schemas())
+            if "public" not in schemas:
+                schemas.append("public")
         roles = list(arguments.get("roles") or [])
         ph = placeholder_for_context(self.context)
         clauses = [

@@ -1,0 +1,196 @@
+# Second, unrelated platform profile for the offline proof bundle.
+# Domain: smart-grid meter telemetry.  Tables, columns, dimensions, pipeline
+# identity, signal priorities, and expected-change sources are all different
+# from the first platform profile in config/platform_profile.yaml.
+profile_version: "1.0"
+name: grid-operations-platform
+description: Smart-grid meter ingestion pipeline with landing, silver, and gold tables.
+
+pipeline:
+  name: grid-operations-platform
+  service: grid-pipeline
+  job_name: meter-ingest
+
+tables:
+  source_data: landing.meter_reads
+  staging_data: silver.meter_intervals
+  mart_data: gold.grid_hourly
+  run_history: grid_ops.run_history
+  quality_metrics: grid_ops.dq_results
+  monitor_signals: grid_ops.monitor_signals
+  logs: grid_ops.job_logs
+  service_health: grid_ops.service_health
+
+schemas:
+  - landing
+  - silver
+  - gold
+  - grid_ops
+
+dimensions:
+  - region
+  - tariff
+
+columns:
+  run_history:
+    run_id: run_id
+    pipeline_name: pipeline_name
+    status: status
+    started_at: started_at
+    finished_at: finished_at
+    duration_ms: duration_ms
+    error_message: error_message
+    details: details
+  quality_metrics:
+    id: check_id
+    run_id: run_id
+    check_name: check_name
+    measured_value: measured_value
+    threshold: threshold
+    passed: passed
+    details: details
+    recorded_at: checked_at
+  monitor_signals:
+    signal_id: signal_id
+    run_id: run_id
+    emitted_at: emitted_at
+    metric_name: metric_name
+    service: service
+    reading_date: interval_date
+    value: value
+    baseline_median: baseline_median
+    z_score: z_score
+    threshold: threshold
+    severity: severity
+    signal: signal
+  summary:
+    date: hour_date
+    values:
+      - read_count
+      - expected_count
+      - gap_count
+  logs:
+    id: log_id
+    run_id: run_id
+    timestamp: event_time
+    level: level
+    service: service
+    event: event_type
+    message: message
+    context: context
+  service_health:
+    service: service
+    status: status
+    checked_at: checked_at
+    latency_ms: latency_ms
+    details: details
+    run_id: run_id
+    id: health_id
+
+metric_standard:
+  quantity: meter_reads_by_interval_date
+  signal_names:
+    - grid.reading_count
+  signal_name_terms:
+    - reading_count
+  date_labels:
+    - reading_date
+  date_output_name: reading_date
+  layer_output_name: source_layer
+  count_output_name: reading_count
+  layer_column_names:
+    - source_layer
+    - layer
+    - source
+  value_columns:
+    - reading_count
+    - n
+    - count
+    - rows
+  layer_aliases:
+    landing:
+      - landing
+      - landing.meter_reads
+    silver:
+      - silver
+      - silver.meter_intervals
+    gold:
+      - gold
+      - gold.grid_hourly
+  layers:
+    - name: landing
+      table: landing.meter_reads
+      alias: r
+      date_column: read_at
+      date_kind: timestamp_utc
+      count_sql: "COUNT(*)"
+      dimensions:
+        region: region
+        tariff: tariff
+    - name: silver
+      table: silver.meter_intervals
+      alias: i
+      date_column: interval_date
+      date_kind: date
+      count_sql: "COUNT(*)"
+      dimensions:
+        region: region
+        tariff: tariff
+    - name: gold
+      table: gold.grid_hourly
+      alias: h
+      date_column: hour_date
+      date_kind: date
+      count_sql: "COALESCE(SUM(h.read_count), 0)"
+      dimensions:
+        region: region
+        tariff: tariff
+  date_range_queries:
+    - "SELECT MIN(read_at)::date AS source_start_date, MAX(read_at)::date AS source_end_date, COUNT(*) AS source_rows FROM landing.meter_reads"
+
+quality:
+  quality_checks_query: >
+    SELECT q.run_id, q.check_name, q.measured_value, q.threshold, q.passed,
+    q.checked_at FROM grid_ops.dq_results q WHERE q.run_id = (
+    SELECT r.run_id FROM grid_ops.run_history r WHERE r.pipeline_name = 'meter-ingest'
+    ORDER BY r.started_at DESC LIMIT 1) ORDER BY q.check_id, q.run_id
+  failed_checks_query: >
+    SELECT check_id, run_id, check_name, measured_value, threshold, passed,
+    details, checked_at FROM grid_ops.dq_results WHERE passed = false
+
+config:
+  primary: ingest.yaml
+  directory_listing_name: "."
+  expected_change:
+    sources:
+      - config
+      - git_diff
+      - git_history
+    file_hints:
+      - calendar
+      - planned
+      - maintenance
+    files:
+      - maintenance_calendar.yaml
+    terms:
+      - calendar
+      - planned
+      - scheduled
+      - maintenance
+      - maintenance_window
+      - expected
+      - reduced
+
+signal_priorities:
+  grid.meter_ingest_failure: 0
+  grid.reading_count: 1
+  grid.feeder_voltage_sag: 2
+
+job_failure_signals:
+  - grid.meter_ingest_failure
+  - meter_ingest_failure
+
+paths:
+  lineage: docs/lineage.yaml
+  schema_file: config/schema.sql
+  incidents: docs/incidents

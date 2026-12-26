@@ -111,11 +111,11 @@ mock carrier API, simulated faults injected by our own harness).
 
 ## 8. Limitations
 
-- **Some table names, dimensions, signal priorities and expected-change terms for this
-  logistics platform are still built into `agent/` and `service/`**: e.g.
-  `raw.shipments`, `staging.stg_shipments`, `marts.daily_delivery_summary`, `ops.*`;
-  `DIMENSION_KEYS = ("carrier", "service_level")`; `EXPECTED_CHANGE_TERMS`; hardcoded
-  signal priority order in `service/signals.py`.
+- Platform vocabulary (tables, columns, dimensions, pipeline identity, signal
+  priorities, expected-change sources) is in `config/platform_profile.yaml`; `agent/`
+  and `service/` are free of first-platform names (test-enforced). Unknown signals run a
+  generic schema+lineage investigation, and `bundles/grid-incident/` provides an
+  unrelated smart-grid offline proof.
 - Small, single-run, self-authored, simulated eval; no production or external telemetry
   validation; reports predate later fixes.
 - Baseline detection/root-cause advantage at much lower token/time cost; root-cause
@@ -129,10 +129,10 @@ mock carrier API, simulated faults injected by our own harness).
 
 - Consume `Diagnosis` `1.0` unchanged: additive enums, stable ids, self-contained
   evidence snapshots; key on structured fields, not prose.
-- Make platform-specific tables, dimensions, signal names/priorities, config names, and
-  expected-change terms configurable; remove `agent/` and `service/` special cases.
-- Replace single-run self-authored evaluation with repeated seeded runs, explicit
-  seed-honouring checks, and held-out faults; track detection and root cause separately.
+- Platform profile portability is complete (`config/platform_profile.yaml` plus
+  `bundles/grid-incident/`); next, replace single-run self-authored evaluation with
+  repeated seeded runs, explicit seed-honouring checks, and held-out faults; track
+  detection and root cause separately.
 - Add validated read-only external connectors and run on non-synthetic environments.
 - Add alert/feedback integrations and multi-incident correlation; keep remediation
   outside the read-only agent as a separate explicitly authorized surface.

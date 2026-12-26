@@ -1,0 +1,1 @@
+{"role": "grid_ingest_role", "table": "landing.meter_reads", "privileges": {"SELECT": true}, "missing_privileges": []}

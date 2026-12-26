@@ -21,11 +21,16 @@ class LineageConnector(Connector):
     }
 
     def _run(self, arguments):
-        path_arg = arguments.get("path") or "lineage.yaml"
-        target = self._platform_path(path_arg, "docs", allow_missing=True)
-        expected = (self.context.platform_root / "docs" / "lineage.yaml").resolve()
+        configured = self.profile.path("lineage", "docs/lineage.yaml").replace("\\", "/")
+        parent = configured.rsplit("/", 1)[0] if "/" in configured else ""
+        filename = configured.rsplit("/", 1)[-1]
+        path_arg = arguments.get("path") or filename
+        if path_arg in {"lineage.yaml", configured, filename}:
+            path_arg = filename
+        target = self._platform_path(path_arg, parent, allow_missing=True)
+        expected = (self.context.platform_root / configured).resolve()
         if target != expected:
-            raise PathAccessError("only docs/lineage.yaml may be read")
+            raise PathAccessError(f"only configured lineage path {configured} may be read")
         if not target.is_file():
             raise FileNotFoundError(str(target))
         text, truncated = read_text_readonly(target, max_bytes=262144)

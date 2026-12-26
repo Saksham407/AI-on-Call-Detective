@@ -46,31 +46,55 @@ class LogsConnector(Connector):
         return self._read_files(arguments, limit, fallback=True)
 
     def _read_db(self, arguments, limit):
+        table = self.profile.identifier(self.profile.table("logs"))
+        columns = self.profile.get("columns.logs")
+        if not table or not isinstance(columns, dict) or not columns:
+            return {
+                "source": "db",
+                "available": False,
+                "reason": "logs table is not configured in platform profile",
+                "records": [],
+            }
         ph = placeholder_for_context(self.context)
+
+        def column(name, default=None):
+            return self.profile.sql_identifier(columns.get(name), default or name)
+
+        timestamp_col = column("timestamp", "timestamp")
+        message_col = column("message", "message")
+        id_col = column("id", "id")
+        select_columns = [
+            column(item, item)
+            for item in columns.values()
+            if column(item, item)
+        ]
+        order_sql = f" ORDER BY {timestamp_col} DESC, {id_col} DESC"
 
         def query(include_service):
             clauses = []
             params = []
-            for column in ("run_id", "level", "service", "event"):
-                value = arguments.get(column)
-                if value is not None:
-                    if column == "service" and not include_service:
+            for key in ("run_id", "level", "service", "event"):
+                value = arguments.get(key)
+                col = column(key, key)
+                if value is not None and col:
+                    if key == "service" and not include_service:
                         continue
-                    clauses.append(f"{column} = {ph}")
+                    clauses.append(f"{col} = {ph}")
                     params.append(value)
             if arguments.get("contains") is not None:
-                clauses.append(f"LOWER(COALESCE(message, '')) LIKE LOWER({ph})")
+                clauses.append(
+                    f"LOWER(COALESCE({message_col}, '')) LIKE LOWER({ph})"
+                )
                 params.append(f"%{arguments['contains']}%")
             if arguments.get("since") is not None:
-                clauses.append(f"ts >= {ph}")
+                clauses.append(f"{timestamp_col} >= {ph}")
                 params.append(arguments["since"])
             if arguments.get("until") is not None:
-                clauses.append(f"ts <= {ph}")
+                clauses.append(f"{timestamp_col} <= {ph}")
                 params.append(arguments["until"])
             where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
             sql = (
-                "SELECT id, run_id, ts, level, service, event, message, context "
-                f"FROM ops.pipeline_logs {where} ORDER BY ts DESC, id DESC"
+                f"SELECT {', '.join(select_columns)} FROM {table} {where}{order_sql}"
             )
             return execute_readonly_query(
                 self.context, sql, params=params, max_rows=limit
@@ -97,8 +121,11 @@ class LogsConnector(Connector):
         if requested_service is not None:
             payload["requested_service"] = requested_service
             payload["service_filter_relaxed"] = relaxed
+            service_key = self.profile.sql_identifier(
+                (self.profile.get("columns.logs") or {}).get("service"), "service"
+            )
             payload["services_returned"] = sorted(
-                {str(item.get("service")) for item in records if item.get("service")}
+                {str(item.get(service_key)) for item in records if item.get(service_key)}
             )
         return payload
 

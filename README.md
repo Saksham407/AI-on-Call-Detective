@@ -98,7 +98,8 @@ python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.j
   `GET /jobs/{id}/events` (SSE), `GET /jobs/{id}/diagnosis`, `GET /jobs/{id}/trace`,
   `GET /jobs/{id}/evidence/{evidence_id}`, and `GET /lineage`.
 - **Bundles**: offline telemetry folders under `bundles/`; paths resolving to `faults/`,
-  `eval/`, `traces/`, `tests/`, or `.env` are rejected. See `docs/BUNDLES.md`.
+  `eval/`, `traces/`, `tests/`, or `.env` are rejected. See `docs/BUNDLES.md`. The
+  profile-driven second-platform proof bundle is `bundles/grid-incident/`.
 
 ## How it works
 
@@ -170,15 +171,15 @@ later schema/field fixes (for example, it has no `incident_status` field).
 - The latest evaluation reports predate later fixes, are single runs, and cover only
   faults we injected into our own simulated platform. Baseline detection and root-cause
   results are higher at much lower token and time cost; see the table above.
-- **Some table names, dimensions, signal priorities and expected-change terms for this
-  logistics platform are still built into `agent/` and `service/`.** Examples:
-  `raw.shipments`, `staging.stg_shipments`, `marts.daily_delivery_summary`,
-  `ops.data_quality_metrics`, `ops.pipeline_runs`, and `ops.pipeline_logs` in
-  `agent/metric_signals.py` / `agent/state_machine.py`; `DIMENSION_KEYS = ("carrier",
-  "service_level")` and `EXPECTED_CHANGE_TERMS` (`holiday`, `calendar`, `scheduled`,
-  `reduced`, `holiday_volume_factors`, etc.) in `agent/metric_signals.py`; and the
-  hardcoded signal priority order in `service/signals.py`. This limits portability to
-  other platforms without configuration or code changes.
+- **Platform vocabulary is configuration-driven.** Table names, columns, dimensions,
+  pipeline/job identity, signal priorities, and expected-change sources live in the
+  documented profile `config/platform_profile.yaml` (override with `PLATFORM_PROFILE`
+  or a bundle-local `platform_profile.yaml`). `agent/` and `service/` contain no first
+  platform names; a test enforces this. Expected-change detection is generic
+  calendar/planned-event matching, and unknown signals trigger a generic schema+lineage
+  investigation. The unrelated offline proof bundle
+  `bundles/grid-incident/` (smart-grid meter domain, different tables and a schema
+  contract failure) is covered by `tests/test_platform_portability.py`.
 - The provider's seed handling is not verifiable from the saved responses: requests send
   `seed` and `temperature`, but responses do not echo seed metadata, and the eval is
   single-run. Requested model `deepseek-v4.1-flash:free` was recorded under provider

@@ -78,7 +78,7 @@ DOWNRANK_TOKENS = (
     "superuser",
     "monitor",
 )
-JOB_SERVICE_NAMES = {"pipeline", "ingestion", "worker", "job", "etl", "runner"}
+JOB_SERVICE_NAMES = {"pipeline", "worker", "job", "etl", "runner"}
 PERMISSION_RE = re.compile(
     r"(?i)(insufficient\w*privilege|permission denied|access denied|"
     r"not authorized|must be owner|privilege|permission)"
@@ -157,7 +157,7 @@ def _is_service_config(doc):
 
 def _service_score(name, job_name):
     lower = str(name or "").lower()
-    job = str(job_name or "ingestion").lower()
+    job = str(job_name or "").lower()
     if job and (lower == job or job in lower or lower in job):
         return 100
     if lower in JOB_SERVICE_NAMES:

@@ -2,31 +2,15 @@ from datetime import date, timedelta
 import json
 import re
 
+from agent.platform_profile import load_platform_profile
 from agent.timeline import parse_timestamp
 
-DIMENSION_KEYS = ("carrier", "service_level")
-
-EXPECTED_CHANGE_TERMS = (
-    "holiday",
-    "calendar",
-    "planned",
-    "scheduled",
-    "schedule",
-    "expected",
-    "reduced",
-    "lower volume",
-    "lower shipment volume",
-    "closure",
-    "closed",
-    "event",
-    "promotion",
-    "seasonal",
-    "maintenance",
-    "volume_factor",
-    "holiday_volume_factors",
-)
 
 VOLUME_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+
+
+def _profile(profile):
+    return profile if profile is not None else load_platform_profile()
 
 
 def _inner(record):
@@ -64,19 +48,28 @@ def metric_signal_name(record):
     ) or _first_text(inner, ("name", "metric_name", "metric", "signal_name"))
 
 
-def is_metric_signal(record):
+def is_metric_signal(record, profile=None):
     if not isinstance(record, dict):
+        return False
+    p = _profile(profile)
+    standard = p.metric_standard
+    if not standard:
         return False
     name = metric_signal_name(record) or ""
     lowered = name.lower()
-    if lowered.startswith("pipeline."):
-        return False
-    labels = _labels(record)
-    kind = str(record.get("kind") or _inner(record).get("kind") or "").lower()
-    if "summary_date" in labels or "volume" in lowered:
+    known_names = {item.lower() for item in p.metric_signal_names()}
+    if lowered in known_names:
         return True
-    if kind == "metric" and any(
-        key in labels for key in ("metric", "carrier", "service_level")
+    if any(term.lower() in lowered for term in p.metric_signal_terms() if term):
+        return True
+    labels = _labels(record)
+    dims = p.dimensions
+    date_labels = p.metric_date_labels()
+    kind = str(record.get("kind") or _inner(record).get("kind") or "").lower()
+    if kind == "metric" and dims and any(key in labels for key in dims):
+        return True
+    if date_labels and dims and any(key in labels for key in date_labels) and any(
+        key in labels for key in dims
     ):
         return True
     return False
@@ -96,34 +89,38 @@ def normalize_date(value):
         return None
 
 
-def extract_metric_targets(records):
+def _date_from_labels(record, inner, p):
+    labels = _labels(record)
+    sources = [labels, record, inner]
+    for key in p.metric_date_labels():
+        for source in sources:
+            if isinstance(source, dict) and source.get(key) is not None:
+                parsed = normalize_date(source.get(key))
+                if parsed:
+                    return parsed
+    for container in (record, inner):
+        for key in ("timestamp", "ts", "time", "emitted_at", "recorded_at"):
+            parsed = parse_timestamp(container.get(key))
+            if parsed is not None:
+                return parsed.date().isoformat()
+    return None
+
+
+def extract_metric_targets(records, profile=None):
+    p = _profile(profile)
     targets = []
     seen = set()
     for record in records or []:
-        if not is_metric_signal(record):
+        if not is_metric_signal(record, p):
             continue
         inner = _inner(record)
         labels = _labels(record)
         name = metric_signal_name(record)
-        flagged_date = normalize_date(
-            labels.get("summary_date")
-            or labels.get("date")
-            or record.get("summary_date")
-            or inner.get("summary_date")
-        )
-        if not flagged_date:
-            for container in (record, inner):
-                for key in ("timestamp", "ts", "time", "emitted_at", "recorded_at"):
-                    parsed = parse_timestamp(container.get(key))
-                    if parsed is not None:
-                        flagged_date = parsed.date().isoformat()
-                        break
-                if flagged_date:
-                    break
+        flagged_date = _date_from_labels(record, inner, p)
         if not flagged_date:
             continue
         dimensions = {}
-        for key in DIMENSION_KEYS:
+        for key in p.dimensions:
             value = labels.get(key) or record.get(key) or inner.get(key)
             if value is not None and str(value).strip():
                 dimensions[key] = str(value).strip()
@@ -170,61 +167,102 @@ def _sql_date_list(dates):
     return sorted(set(validated))
 
 
-def build_volume_counts_sql(dates):
+def _layer_date_expression(layer, alias):
+    column = layer.get("date_column")
+    if not column:
+        return None
+    kind = str(layer.get("date_kind") or "date").lower()
+    if kind in {"timestamp_utc", "timestamp", "timestamptz"}:
+        return f"({alias}.{column} AT TIME ZONE 'UTC')::date"
+    return f"{alias}.{column}"
+
+
+def build_volume_counts_sql(dates, profile=None):
+    p = _profile(profile)
+    standard = p.metric_standard
+    layers = p.metric_layers()
     ordered = _sql_date_list(dates)
-    if not ordered:
+    if not ordered or not layers:
         return ""
+    date_output = str(standard.get("date_output_name") or "date")
+    layer_output = str(standard.get("layer_output_name") or "layer")
+    count_output = str(standard.get("count_output_name") or "count")
+    dims = p.dimensions
     values = ", ".join(f"('{value}'::date)" for value in ordered)
-    date_list = ", ".join(f"DATE '{value}'" for value in ordered)
+    ctes = []
+    for layer in layers:
+        name = p.sql_identifier(layer.get("name"))
+        table = p.identifier(layer.get("table"))
+        alias = p.sql_identifier(layer.get("alias") or "a")
+        if not name or not table:
+            continue
+        date_expr = _layer_date_expression(layer, alias)
+        if not date_expr:
+            continue
+        count_sql = str(layer.get("count_sql") or "COUNT(*)")
+        dim_columns = layer.get("dimensions")
+        if not isinstance(dim_columns, dict):
+            dim_columns = {}
+        dim_selects = []
+        for dim in dims:
+            col = p.sql_identifier(dim_columns.get(dim), dim)
+            if not col:
+                continue
+            dim_selects.append(f"{alias}.{col} AS {dim}")
+        select_cols = [
+            f"'{name}' AS {layer_output}",
+            f"{date_expr}::text AS {date_output}",
+            *dim_selects,
+            f"{count_sql}::bigint AS {count_output}",
+        ]
+        group_count = 3 + len(dim_selects)
+        ctes.append(
+            f"{name}_counts AS (SELECT "
+            + ", ".join(select_cols)
+            + f" FROM {table} {alias}"
+            + f" WHERE {date_expr} IN (SELECT {date_output} FROM requested_dates)"
+            + " GROUP BY "
+            + ", ".join(str(index) for index in range(1, group_count + 1))
+            + ")"
+        )
+    if not ctes:
+        return ""
+    layer_names = [
+        p.sql_identifier(layer.get("name")) for layer in layers if p.sql_identifier(layer.get("name"))
+    ]
+    select_cols = [layer_output, date_output, *[dim for dim in dims], count_output]
+    union_sql = " UNION ALL ".join(
+        f"SELECT {', '.join(select_cols)} FROM {name}_counts" for name in layer_names
+    )
+    order_cols = [date_output, *dims, layer_output]
     return (
-        "WITH requested_dates(summary_date) AS (VALUES "
+        f"WITH requested_dates({date_output}) AS (VALUES "
         + values
-        + "), source_counts AS ("
-        "SELECT 'source' AS source_layer, "
-        "(s.shipped_at AT TIME ZONE 'UTC')::date::text AS summary_date, "
-        "s.carrier, s.service_level, COUNT(*)::bigint AS shipment_count "
-        "FROM raw.shipments s "
-        "WHERE (s.shipped_at AT TIME ZONE 'UTC')::date IN (SELECT summary_date FROM requested_dates) "
-        "GROUP BY 1, 2, 3, 4"
-        "), staging_counts AS ("
-        "SELECT 'staging' AS source_layer, "
-        "(s.shipped_at AT TIME ZONE 'UTC')::date::text AS summary_date, "
-        "s.carrier, s.service_level, COUNT(*)::bigint AS shipment_count "
-        "FROM staging.stg_shipments s "
-        "WHERE (s.shipped_at AT TIME ZONE 'UTC')::date IN (SELECT summary_date FROM requested_dates) "
-        "GROUP BY 1, 2, 3, 4"
-        "), mart_counts AS ("
-        "SELECT 'mart' AS source_layer, "
-        "m.summary_date::text AS summary_date, "
-        "m.carrier, m.service_level, COALESCE(SUM(m.total_shipments), 0)::bigint AS shipment_count "
-        "FROM marts.daily_delivery_summary m "
-        "WHERE m.summary_date IN (" + date_list + ") "
-        "GROUP BY 1, 2, 3, 4"
-        ") SELECT source_layer, summary_date, carrier, service_level, shipment_count "
-        "FROM source_counts UNION ALL SELECT source_layer, summary_date, carrier, service_level, shipment_count "
-        "FROM staging_counts UNION ALL SELECT source_layer, summary_date, carrier, service_level, shipment_count "
-        "FROM mart_counts ORDER BY summary_date, carrier, service_level, source_layer"
+        + "), "
+        + ", ".join(ctes)
+        + f" {union_sql} ORDER BY {', '.join(order_cols)}"
     )
 
 
-QUALITY_CHECKS_SQL = (
-    "SELECT q.run_id, q.metric_name, q.metric_value, q.threshold, q.passed, q.recorded_at "
-    "FROM ops.data_quality_metrics q "
-    "WHERE q.run_id = ("
-    "SELECT r.run_id FROM ops.pipeline_runs r WHERE r.pipeline_name = 'ingestion' "
-    "ORDER BY r.started_at DESC LIMIT 1"
-    ") ORDER BY q.id"
-)
+def quality_checks_sql(profile=None):
+    p = _profile(profile)
+    return " ".join(p.quality_checks_query.split())
 
 
-CONFIG_NAME_HINTS = (
-    "calendar",
-    "planned",
-    "event",
-    "schedule",
-    "holiday",
-    "maintenance",
-)
+def failed_checks_sql(profile=None, run_id=None):
+    p = _profile(profile)
+    base = " ".join(p.failed_checks_query.split())
+    if not base:
+        return ""
+    lowered = base.lower()
+    if run_id:
+        if " where " in lowered:
+            base += " AND run_id = %s"
+        else:
+            base += " WHERE run_id = %s"
+    if " order by " not in base.lower():
+        base += " ORDER BY recorded_at DESC"
+    return base
 
 
 def evidence_payload(evidence):
@@ -261,14 +299,11 @@ def _record_value(record, keys):
     return None
 
 
-def _normalize_layer(value):
+def _normalize_layer(value, p):
     text = str(value or "").strip().lower()
-    if text in {"source", "raw", "raw.shipments"}:
-        return "source"
-    if text in {"staging", "stg", "staging.stg_shipments"}:
-        return "staging"
-    if text in {"mart", "marts", "marts.daily_delivery_summary"}:
-        return "mart"
+    for layer, aliases in p.metric_layer_aliases().items():
+        if text == layer.lower() or text in {alias.lower() for alias in aliases}:
+            return layer
     return text
 
 
@@ -281,46 +316,52 @@ def _to_int(value):
         return None
 
 
-def parse_layer_rows(records):
+def _layer_column_names(p):
+    names = p._list("metric_standard.layer_column_names")
+    return names or ["layer", "source_layer", "src", "source"]
+
+
+def _value_column_names(p):
+    return p._list("metric_standard.value_columns") or ["count", "n", "rows"]
+
+
+def parse_layer_rows(records, profile=None):
+    p = _profile(profile)
+    layer_keys = _layer_column_names(p)
+    value_keys = _value_column_names(p)
+    date_keys = list(dict.fromkeys([*p.metric_date_labels(), "date", "dt"]))
+    dims = p.dimensions
     rows = {}
     for record in records:
-        layer = _normalize_layer(
-            _record_value(record, ("source_layer", "layer", "src", "source"))
-        )
-        day = normalize_date(
-            _record_value(record, ("summary_date", "date", "dt"))
-        )
+        layer = _normalize_layer(_record_value(record, layer_keys), p)
+        day = normalize_date(_record_value(record, date_keys))
         if not layer or not day:
             continue
-        carrier = str(_record_value(record, ("carrier",)) or "").strip()
-        service_level = str(
-            _record_value(record, ("service_level",)) or ""
-        ).strip()
-        count = _to_int(
-            _record_value(
-                record,
-                ("shipment_count", "n", "count", "total_shipments", "rows"),
-            )
+        dim_values = tuple(
+            str(_record_value(record, (dim,)) or "").strip() for dim in dims
         )
+        count = _to_int(_record_value(record, value_keys))
         if count is None:
             continue
-        key = (day, carrier, service_level, layer)
+        key = (day, dim_values, layer)
         rows[key] = rows.get(key, 0) + count
     return rows
 
 
-def _count_for(rows, day, dimensions, layer):
+def _count_for(rows, day, dimensions, layer, p):
+    dims = p.dimensions
     total = 0
     matched = False
-    for (row_day, carrier, service_level, row_layer), count in rows.items():
+    for (row_day, row_dims, row_layer), count in rows.items():
         if row_day != day or row_layer != layer:
             continue
-        if dimensions.get("carrier") is not None and carrier != dimensions["carrier"]:
-            continue
-        if (
-            dimensions.get("service_level") is not None
-            and service_level != dimensions["service_level"]
-        ):
+        skip = False
+        for index, dim in enumerate(dims):
+            wanted = dimensions.get(dim)
+            if wanted is not None and row_dims[index] != wanted:
+                skip = True
+                break
+        if skip:
             continue
         total += count
         matched = True
@@ -392,49 +433,51 @@ def build_assessment(
     run_history_evidence_id,
     failed_checks_evidence_id,
     quality_checks_evidence_id,
+    profile=None,
 ):
+    p = _profile(profile)
+    layers = [str(layer.get("name")) for layer in p.metric_layers() if layer.get("name")]
+    quantity = p.quantity
     volume_evidence = evidence_store.get(volume_evidence_id) or {}
-    rows = parse_layer_rows(evidence_records(volume_evidence))
+    rows = parse_layer_rows(evidence_records(volume_evidence), p)
     flagged_dates, baseline_dates = query_dates_for_targets(targets)
     target_results = []
     mismatches = []
+    first_layer = layers[0] if layers else None
+    last_layer = layers[-1] if layers else None
     for target in targets:
         day = target["date"]
         dims = target["dimensions"]
         counts = {
-            layer: _count_for(rows, day, dims, layer)
-            for layer in ("source", "staging", "mart")
+            layer: _count_for(rows, day, dims, layer, p) for layer in layers
         }
         baseline_rows = []
-        for prior in baseline_dates:
-            mart_count = _count_for(rows, prior, dims, "mart")
-            source_count = _count_for(rows, prior, dims, "source")
-            if mart_count is not None or source_count is not None:
-                baseline_rows.append(
-                    {
-                        "date": prior,
-                        "source": source_count,
-                        "mart": mart_count,
-                    }
-                )
-        reconciles = (
-            counts["source"] is not None
-            and counts["staging"] is not None
-            and counts["mart"] is not None
-            and counts["source"] == counts["staging"] == counts["mart"]
-        )
+        if first_layer and last_layer:
+            for prior in baseline_dates:
+                first_count = _count_for(rows, prior, dims, first_layer, p)
+                last_count = _count_for(rows, prior, dims, last_layer, p)
+                if first_count is not None or last_count is not None:
+                    baseline_rows.append(
+                        {
+                            "date": prior,
+                            first_layer: first_count,
+                            last_layer: last_count,
+                        }
+                    )
+        reconciles = bool(layers) and all(
+            counts.get(layer) is not None for layer in layers
+        ) and len({counts.get(layer) for layer in layers}) == 1
         item = {
             "name": target.get("name"),
             "asset": target.get("asset"),
             "date": day,
             "dimensions": dims,
-            "source": counts["source"],
-            "staging": counts["staging"],
-            "mart": counts["mart"],
             "reconciles": reconciles,
             "earlier_same_weekdays": baseline_rows,
-            "quantity": "shipments_by_shipped_date",
+            "quantity": quantity,
         }
+        for layer in layers:
+            item[layer] = counts.get(layer)
         target_results.append(item)
         if not reconciles:
             mismatches.append(item)
@@ -448,7 +491,8 @@ def build_assessment(
     reconciles_all = bool(target_results) and not mismatches
     assessment = {
         "applicable": bool(targets),
-        "quantity": "shipments_by_shipped_date",
+        "quantity": quantity,
+        "layers": layers,
         "flagged_dates": flagged_dates,
         "earlier_same_weekday_dates": baseline_dates,
         "targets": target_results,
@@ -469,16 +513,36 @@ def build_assessment(
     return assessment
 
 
-def explanation_matches(evidence, targets):
+def _expected_change_terms(p):
+    terms = p.expected_change_terms()
+    terms.extend(p.expected_change_file_hints())
+    for filename in p.expected_change_files():
+        stem = str(filename).rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        if stem:
+            terms.append(stem)
+    return [term.lower() for term in dict.fromkeys(terms) if str(term).strip()]
+
+
+def explanation_matches(evidence, targets, profile=None):
     if not isinstance(evidence, dict):
         return None
+    p = _profile(profile)
+    source = str(evidence.get("source") or "").strip().lower()
+    allowed_sources = {item.lower() for item in p.expected_change_sources()}
+    if allowed_sources and source and source not in allowed_sources:
+        return None
     payload = evidence_payload(evidence)
-    text = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False).lower()
+    combined = {
+        "payload": payload,
+        "source": evidence.get("source"),
+        "arguments": evidence.get("arguments") or {},
+    }
+    text = json.dumps(combined, sort_keys=True, default=str, ensure_ascii=False).lower()
     dates = sorted({item["date"] for item in targets})
     matched_dates = [day for day in dates if day in text]
     if not matched_dates:
         return None
-    matched_terms = [term for term in EXPECTED_CHANGE_TERMS if term in text]
+    matched_terms = [term for term in _expected_change_terms(p) if term in text]
     if not matched_terms:
         return None
     return {
@@ -489,7 +553,8 @@ def explanation_matches(evidence, targets):
     }
 
 
-def guard_false_alarm(assessment, cited_ids, evidence_store):
+def guard_false_alarm(assessment, cited_ids, evidence_store, profile=None):
+    p = _profile(profile)
     result = dict(assessment or {})
     explanation = []
     explanation_ids = []
@@ -497,7 +562,7 @@ def guard_false_alarm(assessment, cited_ids, evidence_store):
         targets = result.get("targets") or []
         for evidence_id in cited_ids or []:
             evidence = evidence_store.get(evidence_id) or {}
-            match = explanation_matches(evidence, targets)
+            match = explanation_matches(evidence, targets, p)
             if match:
                 explanation.append(match)
                 explanation_ids.append(evidence_id)
@@ -508,13 +573,14 @@ def guard_false_alarm(assessment, cited_ids, evidence_store):
         reasons.append("no metric or volume signal targets were collected")
     if result.get("applicable") and not result.get("reconciles_across_layers"):
         mismatches = result.get("layer_mismatches") or []
+        layers = result.get("layers") or []
         details = ", ".join(
             f"{item.get('date')} {item.get('dimensions')} "
-            f"source={item.get('source')} staging={item.get('staging')} mart={item.get('mart')}"
+            + " ".join(f"{layer}={item.get(layer)}" for layer in layers)
             for item in mismatches[:4]
         )
         reasons.append(
-            "layer counts do not reconcile for like shipment counts"
+            "layer counts do not reconcile for like quantities"
             + (f": {details}" if details else "")
         )
     if result.get("applicable") and not result.get("runs_healthy"):
@@ -540,8 +606,10 @@ def guard_false_alarm(assessment, cited_ids, evidence_store):
 def assessment_summary(assessment):
     if not assessment or not assessment.get("applicable"):
         return ""
+    layers = assessment.get("layers") or []
+    last_layer = layers[-1] if layers else "final"
     lines = [
-        "VOLUME_STANDARD_EVIDENCE: quantity=shipments_by_shipped_date; "
+        f"VOLUME_STANDARD_EVIDENCE: quantity={assessment.get('quantity')}; "
         f"flagged_dates={assessment.get('flagged_dates')}; "
         f"earlier_same_weekdays={assessment.get('earlier_same_weekday_dates')}; "
         f"reconciles_across_layers={assessment.get('reconciles_across_layers')}; "
@@ -552,13 +620,14 @@ def assessment_summary(assessment):
         dims = item.get("dimensions") or {}
         dim_text = "/".join(f"{key}={value}" for key, value in dims.items()) or "all"
         baseline = [
-            f"{row.get('date')}:{row.get('mart')}"
+            f"{row.get('date')}:{row.get(last_layer)}"
             for row in (item.get("earlier_same_weekdays") or [])[:4]
         ]
+        layer_text = " ".join(f"{layer}={item.get(layer)}" for layer in layers)
         lines.append(
             f"- {item.get('date')} {dim_text} ({item.get('name')}): "
-            f"source={item.get('source')} staging={item.get('staging')} mart={item.get('mart')} "
-            f"reconciles={item.get('reconciles')} earlier_mart={baseline}"
+            f"{layer_text} reconciles={item.get('reconciles')} "
+            f"earlier_{last_layer}={baseline}"
         )
     if assessment.get("explanation_evidence_ids"):
         lines.append(

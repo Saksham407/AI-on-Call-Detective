@@ -7,7 +7,7 @@ from safety.paths import read_text_readonly
 
 class RunHistoryConnector(Connector):
     name = "run_history"
-    description = "Inspect pipeline and monitor run history from ops.pipeline_runs."
+    description = "Inspect pipeline and monitor run history from the configured run table."
     argument_schema = {
         "type": "object",
         "properties": {
@@ -42,27 +42,39 @@ class RunHistoryConnector(Connector):
         return self._read_status()
 
     def _read_db(self, arguments, limit):
+        table = self.profile.identifier(self.profile.table("run_history"))
+        columns = self.profile.get("columns.run_history")
+        if not table or not isinstance(columns, dict) or not columns:
+            return {
+                "source": "db",
+                "available": False,
+                "reason": "run history table is not configured in platform profile",
+                "records": [],
+            }
         ph = placeholder_for_context(self.context)
         clauses = []
         params = []
-        for column in ("run_id", "pipeline_name", "status"):
-            value = arguments.get(column)
-            if value is not None:
+        for key in ("run_id", "pipeline_name", "status"):
+            value = arguments.get(key)
+            column = self.profile.sql_identifier(columns.get(key), key)
+            if value is not None and column:
                 clauses.append(f"{column} = {ph}")
                 params.append(value)
-        if arguments.get("since") is not None:
-            clauses.append(f"started_at >= {ph}")
+        started = self.profile.sql_identifier(columns.get("started_at"), "started_at")
+        if arguments.get("since") is not None and started:
+            clauses.append(f"{started} >= {ph}")
             params.append(arguments["since"])
-        if arguments.get("until") is not None:
-            clauses.append(f"started_at <= {ph}")
+        if arguments.get("until") is not None and started:
+            clauses.append(f"{started} <= {ph}")
             params.append(arguments["until"])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = (
-            "SELECT run_id, pipeline_name, status, started_at, finished_at, duration_ms, "
-            "config_version, seed, rows_loaded_shipments, rows_loaded_scans, summary_rows, "
-            "signals_emitted, error_message, details "
-            f"FROM ops.pipeline_runs {where} ORDER BY started_at DESC"
-        )
+        select_columns = [
+            self.profile.sql_identifier(item, item)
+            for item in columns.values()
+            if self.profile.sql_identifier(item, item)
+        ]
+        order_sql = f" ORDER BY {started} DESC" if started else ""
+        sql = f"SELECT {', '.join(select_columns)} FROM {table} {where}{order_sql}"
         result = execute_readonly_query(
             self.context, sql, params=params, max_rows=limit
         )

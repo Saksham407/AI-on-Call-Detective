@@ -21,7 +21,7 @@ Requirements:
 - For verdict confirmed or probable, provide root-cause evidence ids and at least one affected asset.
 - For verdict inconclusive, provide at least one missing_evidence item and low or medium confidence.
 - For verdict no_incident, explain why the observed signals are benign.
-- For volume or metric signals, use VOLUME_STANDARD_EVIDENCE collected in code and compare only like quantities (shipment counts by shipped date across source, staging, and mart; do not mix scan-event counts with shipment counts).
+- For volume or metric signals, use VOLUME_STANDARD_EVIDENCE collected in code and compare only like quantities of the configured quantity across all configured layers; do not mix unrelated event counts with that quantity.
 - Use verdict false_alarm only when VOLUME_STANDARD_EVIDENCE shows reconciles_across_layers=true, runs_healthy=true, checks_healthy=true, and cited evidence (config, calendar, planned event, or recent commit) explicitly explains the expected volume change for the flagged date. Otherwise use inconclusive.
 - For verdict false_alarm, cite the reconciled count evidence and the expected-change explanation evidence in root_cause.evidence_ids; severity is set to the lowest tier SEV4 in code.
 - Report the first affected component, upstream and downstream impact, business impact, whether an SLA was breached, how many downstream components were affected, affected assets, data loss risk, and whether the impact is ongoing. Severity is computed in code from versioned policy using business impact, affected assets, data loss risk, ongoing state, SLA breach, and downstream spread.

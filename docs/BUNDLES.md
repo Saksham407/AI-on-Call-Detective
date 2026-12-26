@@ -42,9 +42,15 @@ or `.env` are always rejected.
 
 `bundles/sample-incident/` contains a small generic bundle covering alerts,
 logs, metrics, configuration, run history, change history, and a past-incident hint.
+`bundles/grid-incident/` is a second, unrelated smart-grid platform bundle with its own
+`platform_profile.yaml` (different tables, dimensions, pipeline name, and signal
+priorities) and a schema-contract failure; it is used by
+`tests/test_platform_portability.py`. A bundle-local `platform_profile.yaml` is loaded
+automatically, overriding the default `config/platform_profile.yaml`.
 
 ```bash
 python -m agent --bundle-dir bundles/sample-incident --diagnosis-out diagnosis.json
+python -m agent --bundle-dir bundles/grid-incident --diagnosis-out diagnosis.json
 ```
 
 ## Live database requirement

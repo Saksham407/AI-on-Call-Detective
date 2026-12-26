@@ -5,7 +5,6 @@ from connectors.db import db_is_available, execute_readonly_query, placeholder_f
 from safety.paths import read_text_readonly
 
 
-ALLOWED_SCHEMAS = ("raw", "staging", "marts", "ops")
 CREATE_TABLE_RE = re.compile(
     r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\((.*?)\)\s*;",
     re.IGNORECASE | re.DOTALL,
@@ -18,13 +17,27 @@ class SchemaConnector(Connector):
     argument_schema = {
         "type": "object",
         "properties": {
-            "schema": {"type": "string", "enum": list(ALLOWED_SCHEMAS)},
+            "schema": {"type": "string"},
             "table": {"type": "string"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 500},
             "source": {"type": "string", "enum": ["auto", "db", "file"]},
         },
         "additionalProperties": False,
     }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        schemas = self.profile.schemas()
+        self.argument_schema = {
+            "type": "object",
+            "properties": {
+                "schema": {"type": "string", **({"enum": schemas} if schemas else {})},
+                "table": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                "source": {"type": "string", "enum": ["auto", "db", "file"]},
+            },
+            "additionalProperties": False,
+        }
 
     def _run(self, arguments):
         source = arguments.get("source", "auto")
@@ -47,20 +60,25 @@ class SchemaConnector(Connector):
 
     def _read_db(self, arguments, limit):
         ph = placeholder_for_context(self.context)
-        clauses = [
-            "table_schema IN ('raw', 'staging', 'marts', 'ops')"
-        ]
+        schemas = self.profile.schemas()
+        clauses = []
         params = []
+        if schemas:
+            clauses.append(
+                "table_schema IN (" + ", ".join(ph for _ in schemas) + ")"
+            )
+            params.extend(schemas)
         if arguments.get("schema") is not None:
             clauses = [f"table_schema = {ph}"]
-            params.append(arguments["schema"])
+            params = [arguments["schema"]]
         if arguments.get("table") is not None:
             clauses.append(f"table_name = {ph}")
             params.append(arguments["table"])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
             "SELECT table_schema, table_name, column_name, data_type, is_nullable, "
             "column_default, ordinal_position "
-            f"FROM information_schema.columns WHERE {' AND '.join(clauses)} "
+            f"FROM information_schema.columns {where} "
             "ORDER BY table_schema, table_name, ordinal_position"
         )
         result = execute_readonly_query(
@@ -76,7 +94,11 @@ class SchemaConnector(Connector):
         }
 
     def _read_file(self, arguments, limit):
-        path = self._platform_path("00_schema.sql", "warehouse/sql")
+        configured = self.profile.path("schema_file", "warehouse/sql/00_schema.sql")
+        relative = configured.replace("\\", "/")
+        parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
+        filename = relative.rsplit("/", 1)[-1]
+        path = self._platform_path(filename, parent)
         text, truncated = read_text_readonly(path, max_bytes=262144)
         tables = []
         for match in CREATE_TABLE_RE.finditer(text):

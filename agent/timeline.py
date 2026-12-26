@@ -11,7 +11,6 @@ TIMESTAMP_KEYS = {
     "finished_at",
     "checked_at",
     "emitted_at",
-    "summary_date",
     "date",
     "created_at",
     "updated_at",
@@ -60,7 +59,7 @@ def normalize_timestamp_utc(value):
 
 def _phase_for(key, description):
     text = f"{key} {description}".lower()
-    if any(token in text for token in ("onset", "start", "begin", "first", "created", "shipped")):
+    if any(token in text for token in ("onset", "start", "begin", "first", "created")):
         return "onset"
     if any(token in text for token in ("propagat", "cascade", "spread")):
         return "propagation"

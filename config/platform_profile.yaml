@@ -1,0 +1,268 @@
+# Platform profile — the single, documented source of platform-specific knowledge.
+#
+# The agent and service code are intentionally platform-agnostic.  Everything
+# below describes the platform being investigated: table and schema names,
+# columns, dimensions, the pipeline/job identity, signal priorities, and the
+# sources that may explain an expected change (config, calendar/planned-event
+# files, and git history).  To investigate a different platform, point
+# PLATFORM_PROFILE at another profile file or place a platform_profile.yaml
+# inside an offline incident bundle.
+#
+# All fields are optional.  Empty/missing values simply disable the
+# corresponding platform-specific enrichment while generic schema and lineage
+# investigation still works.
+
+profile_version: "1.0"
+name: logistics-incident-platform
+description: >
+  First reference platform: logistics delivery-pipeline metrics stored in
+  source, staging, and mart layers with operational run/quality/monitor tables.
+
+# Identity used by prompts, fallbacks, role-confirmation config lookup, and SQL
+# templates.  `job_name` is the pipeline_name value written to run history.
+pipeline:
+  name: logistics-incident-platform
+  service: logistics-pipeline
+  job_name: ingestion
+
+# Fully-qualified warehouse tables.  Generic code never hardcodes these names.
+tables:
+  source_data: raw.shipments
+  staging_data: staging.stg_shipments
+  mart_data: marts.daily_delivery_summary
+  run_history: ops.pipeline_runs
+  quality_metrics: ops.data_quality_metrics
+  monitor_signals: ops.monitor_signals
+  logs: ops.pipeline_logs
+  service_health: ops.service_health
+
+# Schemas exposed by schema/permission connectors.
+schemas:
+  - raw
+  - staging
+  - marts
+  - ops
+
+# Dimensions used by metric signals and cross-layer reconciliation.
+dimensions:
+  - carrier
+  - service_level
+
+# Column maps for each operational table.  Connectors build their SELECT lists
+# and filters from these mappings instead of hardcoded column names.
+columns:
+  run_history:
+    run_id: run_id
+    pipeline_name: pipeline_name
+    status: status
+    started_at: started_at
+    finished_at: finished_at
+    duration_ms: duration_ms
+    config_version: config_version
+    seed: seed
+    rows_loaded_shipments: rows_loaded_shipments
+    rows_loaded_scans: rows_loaded_scans
+    summary_rows: summary_rows
+    signals_emitted: signals_emitted
+    error_message: error_message
+    details: details
+  quality_metrics:
+    id: id
+    run_id: run_id
+    check_name: metric_name
+    measured_value: metric_value
+    threshold: threshold
+    passed: passed
+    details: details
+    recorded_at: recorded_at
+  monitor_signals:
+    signal_id: signal_id
+    run_id: run_id
+    emitted_at: emitted_at
+    metric_name: metric_name
+    service: service
+    summary_date: summary_date
+    value: value
+    baseline_median: baseline_median
+    z_score: z_score
+    threshold: threshold
+    severity: severity
+    signal: signal
+  summary:
+    date: summary_date
+    values:
+      - total_shipments
+      - delivered_count
+      - on_time_count
+      - delayed_count
+      - exception_count
+      - exception_rate
+      - on_time_rate
+      - avg_delivery_hours
+      - p90_delivery_hours
+  logs:
+    id: id
+    run_id: run_id
+    timestamp: ts
+    level: level
+    service: service
+    event: event
+    message: message
+    context: context
+  service_health:
+    service: service
+    status: status
+    checked_at: checked_at
+    latency_ms: latency_ms
+    details: details
+    run_id: run_id
+    id: id
+
+# Metric standard used only for signals declared here (or matching the
+# configured signals/dimensions).  Unknown signals skip this path and use the
+# generic schema+lineage investigation instead.
+metric_standard:
+  quantity: shipments_by_shipped_date
+  signal_names:
+    - delivery.shipment_volume
+  signal_name_terms:
+    - shipment_volume
+  date_labels:
+    - summary_date
+    - date
+  date_output_name: summary_date
+  layer_output_name: source_layer
+  count_output_name: shipment_count
+  layer_column_names:
+    - source_layer
+    - layer
+    - src
+    - source
+  value_columns:
+    - shipment_count
+    - n
+    - count
+    - total_shipments
+    - rows
+  layer_aliases:
+    source:
+      - source
+      - raw
+      - raw.shipments
+    staging:
+      - staging
+      - stg
+      - staging.stg_shipments
+    mart:
+      - mart
+      - marts
+      - marts.daily_delivery_summary
+  layers:
+    - name: source
+      table: raw.shipments
+      alias: s
+      date_column: shipped_at
+      date_kind: timestamp_utc
+      count_sql: "COUNT(*)"
+      dimensions:
+        carrier: carrier
+        service_level: service_level
+    - name: staging
+      table: staging.stg_shipments
+      alias: s
+      date_column: shipped_at
+      date_kind: timestamp_utc
+      count_sql: "COUNT(*)"
+      dimensions:
+        carrier: carrier
+        service_level: service_level
+    - name: mart
+      table: marts.daily_delivery_summary
+      alias: m
+      date_column: summary_date
+      date_kind: date
+      count_sql: "COALESCE(SUM(m.total_shipments), 0)"
+      dimensions:
+        carrier: carrier
+        service_level: service_level
+  date_range_queries:
+    - "SELECT MIN(shipped_at)::date AS source_start_date, MAX(shipped_at)::date AS source_end_date, COUNT(*) AS source_rows FROM raw.shipments"
+    - "SELECT MIN(summary_date)::date AS source_start_date, MAX(summary_date)::date AS source_end_date, COUNT(*) AS source_rows FROM marts.daily_delivery_summary"
+
+# SQL used for bootstrap evidence.  `{where}` is replaced by the platform
+# adapter for failed checks; `%s` placeholders are parameterized.
+quality:
+  quality_checks_query: >
+    SELECT q.run_id, q.metric_name, q.metric_value, q.threshold, q.passed,
+    q.recorded_at FROM ops.data_quality_metrics q WHERE q.run_id = (
+    SELECT r.run_id FROM ops.pipeline_runs r WHERE r.pipeline_name = 'ingestion'
+    ORDER BY r.started_at DESC LIMIT 1) ORDER BY q.id
+  failed_checks_query: >
+    SELECT id, run_id, metric_name, metric_value, threshold, passed, details,
+    recorded_at FROM ops.data_quality_metrics WHERE passed = false
+
+# Config file used by default and generic expected-change detection.  Calendar
+# or planned-event evidence is recognized generically by filename hints and
+# expected-change terms; no domain-specific key is required.
+config:
+  primary: pipeline.yaml
+  directory_listing_name: "."
+  expected_change:
+    sources:
+      - config
+      - git_diff
+      - git_history
+    file_hints:
+      - calendar
+      - planned
+      - event
+      - schedule
+      - maintenance
+    files:
+      - calendar.yaml
+      - planned_events.yaml
+    terms:
+      - calendar
+      - planned
+      - scheduled
+      - schedule
+      - expected
+      - reduced
+      - lower volume
+      - closure
+      - closed
+      - event
+      - promotion
+      - seasonal
+      - maintenance
+      - volume_factor
+      - maintenance_window
+      - planned_event
+
+# Lower numbers are higher priority when selecting the primary signal.
+signal_priorities:
+  pipeline.job_failure: 0
+  pipeline.data_quality_failures: 1
+  pipeline.api_retry_events: 2
+  pipeline.ingestion_duration_ms: 3
+  pipeline.data_freshness_stale: 4
+  pipeline.stalled_run: 5
+  delivery.exception_rate: 6
+  delivery.on_time_rate: 7
+  delivery.avg_delivery_hours: 8
+  delivery.shipment_volume: 9
+
+# Optional explicit job-failure signal names; generic matching also recognizes
+# any signal whose normalized name contains action tokens like `job_failure`.
+job_failure_signals:
+  - pipeline.job_failure
+  - delivery.job_failure
+  - ingestion.job_failure
+  - job_failure
+  - job.failure
+
+# Platform document paths used by connectors and the service.
+paths:
+  lineage: docs/lineage.yaml
+  schema_file: warehouse/sql/00_schema.sql
+  incidents: docs/incidents

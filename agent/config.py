@@ -112,6 +112,7 @@ class AgentSettings:
     runtime_repo: Path | None = None
     artifacts_dir: Path | None = None
     db_dsn: str | None = field(default=None, repr=False)
+    profile_path: Path | None = None
     connector_timeout_ms: int = 5000
     connector_max_rows: int = 100
 
@@ -215,6 +216,11 @@ class AgentSettings:
             if artifacts
             else workspace / "platform" / "artifacts",
             "db_dsn": dsn,
+            "profile_path": Path(
+                overrides.get("profile_path") or os.environ.get("PLATFORM_PROFILE")
+            ).resolve()
+            if (overrides.get("profile_path") or os.environ.get("PLATFORM_PROFILE"))
+            else None,
             "connector_timeout_ms": overrides.get("connector_timeout_ms")
             if overrides.get("connector_timeout_ms") is not None
             else _env_int("CONNECTOR_TIMEOUT_MS", 5000),

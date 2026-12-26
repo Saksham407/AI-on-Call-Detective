@@ -1,0 +1,8 @@
+job: meter-ingest
+feed:
+  source_table: landing.meter_reads
+  source_field: kwh_reading
+  loaded_at_field: read_at
+target:
+  staging_table: silver.meter_intervals
+  mart_table: gold.grid_hourly

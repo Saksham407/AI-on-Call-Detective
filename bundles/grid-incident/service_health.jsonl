@@ -1,0 +1,2 @@
+{"timestamp": "2026-03-04T01:09:00Z", "service": "meter-ingest", "status": "degraded", "checked_at": "2026-03-04T01:09:05Z", "latency_ms": 180, "details": "last run failed on missing source column", "run_id": "grid-run-7042"}
+{"timestamp": "2026-03-04T01:08:00Z", "service": "grid-pipeline", "status": "succeeded", "checked_at": "2026-03-04T01:08:05Z", "latency_ms": 90, "details": "upstream api healthy", "run_id": "grid-run-7041"}

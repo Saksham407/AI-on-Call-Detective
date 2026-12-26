@@ -1,0 +1,51 @@
+{
+  "records": [
+    {
+      "table_schema": "landing",
+      "table_name": "meter_reads",
+      "columns": [
+        {"column_name": "meter_id", "data_type": "text"},
+        {"column_name": "energy_kwh", "data_type": "numeric"},
+        {"column_name": "region", "data_type": "text"},
+        {"column_name": "tariff", "data_type": "text"},
+        {"column_name": "read_at", "data_type": "timestamp"}
+      ]
+    },
+    {
+      "table_schema": "silver",
+      "table_name": "meter_intervals",
+      "columns": [
+        {"column_name": "interval_id", "data_type": "text"},
+        {"column_name": "meter_id", "data_type": "text"},
+        {"column_name": "energy_kwh", "data_type": "numeric"},
+        {"column_name": "region", "data_type": "text"},
+        {"column_name": "tariff", "data_type": "text"},
+        {"column_name": "interval_date", "data_type": "date"}
+      ]
+    },
+    {
+      "table_schema": "gold",
+      "table_name": "grid_hourly",
+      "columns": [
+        {"column_name": "hour_date", "data_type": "date"},
+        {"column_name": "region", "data_type": "text"},
+        {"column_name": "tariff", "data_type": "text"},
+        {"column_name": "read_count", "data_type": "bigint"},
+        {"column_name": "expected_count", "data_type": "bigint"},
+        {"column_name": "gap_count", "data_type": "bigint"}
+      ]
+    },
+    {
+      "table_schema": "grid_ops",
+      "table_name": "run_history",
+      "columns": [
+        {"column_name": "run_id", "data_type": "text"},
+        {"column_name": "pipeline_name", "data_type": "text"},
+        {"column_name": "status", "data_type": "text"},
+        {"column_name": "started_at", "data_type": "timestamp"},
+        {"column_name": "finished_at", "data_type": "timestamp"},
+        {"column_name": "error_message", "data_type": "text"}
+      ]
+    }
+  ]
+}

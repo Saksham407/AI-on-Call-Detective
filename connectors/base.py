@@ -292,6 +292,17 @@ class Connector:
     def schema(self):
         return self.argument_schema
 
+    @property
+    def profile(self):
+        if getattr(self, "_profile", None) is None:
+            from agent.platform_profile import load_platform_profile
+
+            self._profile = load_platform_profile(
+                workspace_root=self.context.workspace_root,
+                platform_root=self.context.platform_root,
+            )
+        return self._profile
+
     def descriptor(self):
         return {
             "name": self.name,

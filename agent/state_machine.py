@@ -46,16 +46,19 @@ from agent.llm import (
 )
 from agent.lineage import extract_lineage_terms, walk_lineage
 from agent.metric_signals import (
-    CONFIG_NAME_HINTS,
-    QUALITY_CHECKS_SQL,
     assessment_summary,
     build_assessment,
     build_volume_counts_sql,
     explanation_matches,
     extract_metric_targets,
+    failed_checks_sql,
     guard_false_alarm,
+    is_metric_signal,
+    metric_signal_name,
+    quality_checks_sql,
     query_dates_for_targets,
 )
+from agent.platform_profile import load_platform_profile
 from agent.playbooks import (
     PlaybookLibrary,
     playbook_context,
@@ -202,6 +205,14 @@ class IncidentAgent:
             max_rows=self.settings.connector_max_rows,
         )
         self.bundle_dir = Path(bundle_dir).resolve() if bundle_dir else None
+        self.profile = load_platform_profile(
+            workspace_root=self.settings.workspace_root,
+            platform_root=self.settings.platform_root
+            or self.settings.workspace_root / "platform",
+            bundle_dir=self.bundle_dir,
+            explicit=self.settings.profile_path,
+        )
+        self.generic_investigation = False
         if connector_registry is None:
             if self.bundle_dir is not None:
                 self.connector_registry = load_bundle_connectors(
@@ -282,6 +293,7 @@ class IncidentAgent:
         self.rejected_write_attempts = []
         self._wall_started_monotonic = None
         self.loop_backs = 0
+        self.generic_investigation = False
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -977,13 +989,11 @@ class IncidentAgent:
                 record.get("source_start_date")
                 or record.get("min_date")
                 or record.get("start_date")
-                or record.get("min_summary_date")
             )
             end = (
                 record.get("source_end_date")
                 or record.get("max_date")
                 or record.get("end_date")
-                or record.get("max_summary_date")
             )
             if start is not None or end is not None:
                 return {
@@ -1890,7 +1900,7 @@ class IncidentAgent:
             for record in records:
                 if isinstance(record, dict) and record.get("pipeline_name"):
                     return str(record["pipeline_name"])
-        return "ingestion"
+        return self.profile.pipeline_job_name
 
     def _config_docs_from_evidence(self):
         docs = []
@@ -2033,7 +2043,7 @@ class IncidentAgent:
         docs, seen_paths = self._config_docs_from_evidence()
         if not docs and "config" in self.connector_registry:
             evidence = self._fetch_bootstrap_config(
-                "database_role_config", {"name": "pipeline.yaml"}
+                "database_role_config", {"name": self.profile.config_primary}
             )
             if evidence:
                 docs, seen_paths = self._config_docs_from_evidence()
@@ -2245,19 +2255,60 @@ class IncidentAgent:
         )
         return updated
 
+    def _signal_records_for_classification(self):
+        records = []
+        metadata = self.incident.metadata if self.incident else {}
+        if isinstance(metadata, dict):
+            for key in ("signal", "signals", "alerts"):
+                value = metadata.get(key)
+                if isinstance(value, dict):
+                    records.append(value)
+                elif isinstance(value, list):
+                    records.extend(item for item in value if isinstance(item, dict))
+        for record in self.signal_records or []:
+            if isinstance(record, dict) and record not in records:
+                records.append(record)
+        return records
+
+    @staticmethod
+    def _normalize_signal_name(value):
+        return (
+            str(value or "")
+            .replace(".", "_")
+            .replace("-", "_")
+            .replace(" ", "_")
+            .lower()
+        )
+
+    def _has_known_signal(self):
+        records = self._signal_records_for_classification()
+        if not records:
+            return False
+        known = {
+            self._normalize_signal_name(item)
+            for item in (
+                list(self.profile.signal_priorities.keys())
+                + self.profile.job_failure_signals()
+                + self.profile.metric_signal_names()
+            )
+            if item
+        }
+        for record in records:
+            if is_metric_signal(record, self.profile):
+                return True
+            name = self._normalize_signal_name(metric_signal_name(record))
+            if name in known or "job_failure" in name:
+                return True
+        return False
+
     def _bootstrap_standard_evidence(self):
         run_id = self._extract_run_id()
         self.bootstrap_evidence_ids = {}
         bootstrap_map = {}
-        failed_sql = (
-            "SELECT id, run_id, metric_name, metric_value, threshold, passed, details, recorded_at "
-            "FROM ops.data_quality_metrics WHERE passed = false"
-        )
-        failed_params = []
-        if run_id:
-            failed_sql += " AND run_id = %s"
-            failed_params.append(run_id)
-        failed_sql += " ORDER BY recorded_at DESC"
+        signal_records = self._signal_records_for_classification()
+        self.generic_investigation = bool(signal_records) and not self._has_known_signal()
+        failed_sql = failed_checks_sql(self.profile, run_id=run_id)
+        failed_params = [run_id] if run_id else []
         run_args = {"source": "auto", "limit": 10}
         if run_id:
             run_args["run_id"] = run_id
@@ -2274,21 +2325,18 @@ class IncidentAgent:
             ("error_logs", "logs", logs_args),
             ("git_history", "git_history", {"limit": 5}),
             ("git_diff", "git_diff", {"commit": "HEAD"}),
-            ("config", "config", {"name": "pipeline.yaml"}),
+            ("config", "config", {"name": self.profile.config_primary}),
             ("schema_catalog", "schema", {"source": "auto", "limit": 500}),
-            (
-                "source_date_range",
-                "sql_select",
-                {
-                    "sql": (
-                        "SELECT MIN(shipped_at)::date AS source_start_date, "
-                        "MAX(shipped_at)::date AS source_end_date, "
-                        "COUNT(*) AS source_rows FROM raw.shipments"
-                    ),
-                    "limit": 1,
-                },
-            ),
         ]
+        source_queries = self.profile.source_range_queries()
+        if source_queries:
+            steps.append(
+                (
+                    "source_date_range",
+                    "sql_select",
+                    {"sql": source_queries[0], "limit": 1},
+                )
+            )
         for purpose, tool_name, arguments in steps:
             if tool_name not in self.connector_registry:
                 continue
@@ -2311,7 +2359,11 @@ class IncidentAgent:
                     latency_ms=0.0,
                     model=None,
                     error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
-                    attributes={"bootstrap": True, "purpose": purpose},
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": purpose,
+                        "generic_investigation": self.generic_investigation,
+                    },
                 )
                 continue
             evidence_id = evidence.get("id")
@@ -2353,52 +2405,56 @@ class IncidentAgent:
                 tokens=TokenUsage(),
                 latency_ms=latency_ms,
                 model=None,
-                attributes={"bootstrap": True, "purpose": purpose},
+                attributes={
+                    "bootstrap": True,
+                    "purpose": purpose,
+                    "generic_investigation": self.generic_investigation,
+                },
             )
             if purpose == "source_date_range" and not self.source_data_range:
-                fallback_args = {
-                    "sql": (
-                        "SELECT MIN(summary_date)::date AS source_start_date, "
-                        "MAX(summary_date)::date AS source_end_date, "
-                        "COUNT(*) AS source_rows FROM marts.daily_delivery_summary"
-                    ),
-                    "limit": 1,
-                }
-                try:
-                    fallback_evidence, fallback_latency = self._call_tool(
-                        "sql_select", fallback_args
+                for extra_query in source_queries[1:]:
+                    fallback_args = {"sql": extra_query, "limit": 1}
+                    try:
+                        fallback_evidence, fallback_latency = self._call_tool(
+                            "sql_select", fallback_args
+                        )
+                    except ToolCallLimitExceeded:
+                        break
+                    except Exception:
+                        continue
+                    parsed = self._parse_source_range(fallback_evidence)
+                    if parsed:
+                        self.source_data_range = parsed
+                        bootstrap_map["source_date_range"] = (
+                            f"SOURCE_DATA_RANGE [{fallback_evidence.get('id')}]: {parsed.get('start')}..{parsed.get('end')} "
+                            f"rows={parsed.get('rows')}"
+                        )
+                    self._emit(
+                        "GATHER",
+                        state="GATHER",
+                        status="ok",
+                        decision_summary="Bootstrap evidence: source_date_range fallback",
+                        tool_call={
+                            "tool": "sql_select",
+                            "arguments": fallback_args,
+                            "status": "ok",
+                            "evidence_id": fallback_evidence.get("id"),
+                            "latency_ms": fallback_latency,
+                        },
+                        evidence_id=fallback_evidence.get("id"),
+                        evidence_ids=[fallback_evidence.get("id")],
+                        evidence=fallback_evidence,
+                        tokens=TokenUsage(),
+                        latency_ms=fallback_latency,
+                        model=None,
+                        attributes={
+                            "bootstrap": True,
+                            "purpose": "source_date_range",
+                            "generic_investigation": self.generic_investigation,
+                        },
                     )
-                except ToolCallLimitExceeded:
-                    break
-                except Exception:
-                    continue
-                parsed = self._parse_source_range(fallback_evidence)
-                if parsed:
-                    self.source_data_range = parsed
-                    bootstrap_map["source_date_range"] = (
-                        f"SOURCE_DATA_RANGE [{fallback_evidence.get('id')}]: {parsed.get('start')}..{parsed.get('end')} "
-                        f"rows={parsed.get('rows')}"
-                    )
-                self._emit(
-                    "GATHER",
-                    state="GATHER",
-                    status="ok",
-                    decision_summary="Bootstrap evidence: source_date_range fallback",
-                    tool_call={
-                        "tool": "sql_select",
-                        "arguments": fallback_args,
-                        "status": "ok",
-                        "evidence_id": fallback_evidence.get("id"),
-                        "latency_ms": fallback_latency,
-                    },
-                    evidence_id=fallback_evidence.get("id"),
-                    evidence_ids=[fallback_evidence.get("id")],
-                    evidence=fallback_evidence,
-                    tokens=TokenUsage(),
-                    latency_ms=fallback_latency,
-                    model=None,
-                    attributes={"bootstrap": True, "purpose": "source_date_range"},
-                )
+                    if self.source_data_range:
+                        break
         try:
             self._confirm_database_role_from_config()
         except Exception:
@@ -2434,10 +2490,185 @@ class IncidentAgent:
                 ordered.append(bootstrap_map[key])
         self.bootstrap_summary = "\n".join(ordered)[:1600]
 
+    def _bootstrap_generic_discovery(self):
+        if not self.generic_investigation:
+            return
+        run_id = self._extract_run_id()
+        steps = []
+        if (
+            "schema" in self.connector_registry
+            and "schema_catalog" not in self.bootstrap_evidence_ids
+        ):
+            steps.append(("schema_catalog", "schema", {"limit": 500}))
+        if (
+            "run_history" in self.connector_registry
+            and "run_history" not in self.bootstrap_evidence_ids
+        ):
+            arguments = {"limit": 10}
+            if run_id:
+                arguments["run_id"] = run_id
+            steps.append(("run_history", "run_history", arguments))
+        if (
+            "logs" in self.connector_registry
+            and "error_logs" not in self.bootstrap_evidence_ids
+        ):
+            arguments = {"level": "ERROR", "limit": 50}
+            if run_id:
+                arguments["run_id"] = run_id
+            steps.append(("error_logs", "logs", arguments))
+        if (
+            "config" in self.connector_registry
+            and "config_listing" not in self.bootstrap_evidence_ids
+        ):
+            steps.append(
+                (
+                    "config_listing",
+                    "config",
+                    {"name": self.profile.config_directory_listing_name},
+                )
+            )
+        for purpose, tool_name, arguments in steps:
+            try:
+                evidence, latency_ms = self._call_tool(tool_name, arguments)
+            except ToolCallLimitExceeded:
+                break
+            except Exception as exc:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary=f"Generic discovery failed: {purpose}",
+                    tool_call={
+                        "tool": tool_name,
+                        "arguments": arguments,
+                        "status": "error",
+                    },
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": purpose,
+                        "generic_investigation": True,
+                    },
+                )
+                continue
+            evidence_id = evidence.get("id")
+            self.bootstrap_evidence_ids[purpose] = evidence_id
+            self._emit(
+                "GATHER",
+                state="GATHER",
+                status="ok",
+                decision_summary=f"Generic discovery evidence: {purpose}",
+                tool_call={
+                    "tool": tool_name,
+                    "arguments": arguments,
+                    "status": "ok",
+                    "evidence_id": evidence_id,
+                    "latency_ms": latency_ms,
+                },
+                evidence_id=evidence_id,
+                evidence_ids=[evidence_id],
+                evidence=evidence,
+                tokens=TokenUsage(),
+                latency_ms=latency_ms,
+                model=None,
+                attributes={
+                    "bootstrap": True,
+                    "purpose": purpose,
+                    "generic_investigation": True,
+                },
+            )
+        if "lineage" in self.connector_registry and not self.lineage_attempted:
+            self.lineage_attempted = True
+            try:
+                evidence, latency_ms = self._call_tool("lineage", {})
+                lineage_data = evidence.get("masked_content", evidence.get("content"))
+                non_lineage_evidence = [
+                    item
+                    for item in self._evidence_list()
+                    if item.get("source") != "lineage"
+                    and item.get("id") != evidence.get("id")
+                ]
+                terms = extract_lineage_terms(
+                    self.incident,
+                    triage=self.triage,
+                    hypotheses=self.hypotheses,
+                    evidence_list=non_lineage_evidence,
+                )
+                self.lineage_walk = walk_lineage(lineage_data, terms)
+                self.bootstrap_evidence_ids["lineage"] = evidence.get("id")
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="ok",
+                    decision_summary=(
+                        "Generic investigation walked lineage: "
+                        f"{len(self.lineage_walk.get('nodes', []))} nodes, "
+                        f"seeds={self.lineage_walk.get('seeds', [])}"
+                    ),
+                    tool_call={
+                        "tool": "lineage",
+                        "arguments": {},
+                        "status": "ok",
+                        "evidence_id": evidence.get("id"),
+                        "latency_ms": latency_ms,
+                    },
+                    evidence_id=evidence.get("id"),
+                    evidence_ids=[evidence.get("id")],
+                    evidence=evidence,
+                    tokens=TokenUsage(),
+                    latency_ms=latency_ms,
+                    model=None,
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": "lineage",
+                        "automatic": True,
+                        "generic_investigation": True,
+                        "lineage": self._lineage_digest(),
+                    },
+                )
+            except ToolCallLimitExceeded:
+                raise
+            except Exception as exc:
+                self._emit(
+                    "GATHER",
+                    state="GATHER",
+                    status="error",
+                    decision_summary="Generic lineage discovery failed; continuing.",
+                    tool_call={
+                        "tool": "lineage",
+                        "arguments": {},
+                        "status": "error",
+                    },
+                    tokens=TokenUsage(),
+                    latency_ms=0.0,
+                    model=None,
+                    error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
+                    attributes={
+                        "bootstrap": True,
+                        "purpose": "lineage",
+                        "automatic": True,
+                        "generic_investigation": True,
+                    },
+                )
+        summary = self.bootstrap_summary or ""
+        discovery_lines = []
+        for key in ("schema_catalog", "config_listing", "lineage"):
+            if key in self.bootstrap_evidence_ids:
+                discovery_lines.append(
+                    f"GENERIC_INVESTIGATION {key}={self.bootstrap_evidence_ids.get(key)}"
+                )
+        if discovery_lines:
+            self.bootstrap_summary = (
+                summary + "\n" + "; ".join(discovery_lines)
+            )[:3200]
+
     def _bootstrap_metric_signal_evidence(self):
         self.metric_targets = []
         self.volume_assessment = {}
-        targets = extract_metric_targets(self.signal_records)
+        targets = extract_metric_targets(self.signal_records, self.profile)
         if not targets:
             return
         self.metric_targets = targets
@@ -2506,7 +2737,7 @@ class IncidentAgent:
             )
             return evidence
 
-        volume_sql = build_volume_counts_sql(query_dates)
+        volume_sql = build_volume_counts_sql(query_dates, self.profile)
         if volume_sql:
             collect(
                 "metric_layer_counts",
@@ -2516,11 +2747,13 @@ class IncidentAgent:
         collect(
             "quality_checks",
             "sql_select",
-            {"sql": QUALITY_CHECKS_SQL, "limit": 50},
+            {"sql": quality_checks_sql(self.profile), "limit": 50},
         )
         if "config" in self.connector_registry:
             listing = collect(
-                "metric_config_listing", "config", {"name": "."}
+                "metric_config_listing",
+                "config",
+                {"name": self.profile.config_directory_listing_name},
             )
             files = []
             payload = self._evidence_content(listing.get("id")) if listing else None
@@ -2531,9 +2764,10 @@ class IncidentAgent:
                     elif isinstance(item, dict) and item.get("name"):
                         files.append(str(item["name"]))
             candidates = []
+            hints = self.profile.expected_change_file_hints()
             for filename in files:
                 lowered = filename.lower()
-                if any(hint in lowered for hint in CONFIG_NAME_HINTS):
+                if any(hint in lowered for hint in hints):
                     if filename not in candidates:
                         candidates.append(filename)
             if candidates:
@@ -2543,12 +2777,13 @@ class IncidentAgent:
                         "config",
                         {"name": filename},
                     )
-            elif not files:
-                collect(
-                    "metric_config_calendar",
-                    "config",
-                    {"name": "calendar.yaml"},
-                )
+            else:
+                for filename in self.profile.expected_change_files()[:1]:
+                    collect(
+                        f"metric_config:{filename}",
+                        "config",
+                        {"name": filename},
+                    )
         self.volume_assessment = build_assessment(
             targets,
             self.evidence_store,
@@ -2556,6 +2791,7 @@ class IncidentAgent:
             self.bootstrap_evidence_ids.get("run_history"),
             self.bootstrap_evidence_ids.get("failed_checks"),
             collected_ids.get("quality_checks"),
+            profile=self.profile,
         )
         summary = assessment_summary(self.volume_assessment)
         if summary:
@@ -2899,12 +3135,13 @@ class IncidentAgent:
         target = assessment.get("targets") or []
         for evidence_id in self.evidence_order:
             evidence = self.evidence_store.get(evidence_id) or {}
-            if explanation_matches(evidence, target):
+            if explanation_matches(evidence, target, self.profile):
                 explanation_ids.append(evidence_id)
         return guard_false_alarm(
             assessment,
             list(self.evidence_order) or explanation_ids,
             self.evidence_store,
+            profile=self.profile,
         )
 
     def _attempted_sources(self):
@@ -2972,7 +3209,7 @@ class IncidentAgent:
                     quote = str(primary.get("status") or "failed")
             run_id = str(primary.get("run_id") or "").strip()
             pipeline_name = str(
-                primary.get("pipeline_name") or self._failed_job_name() or "ingestion"
+                primary.get("pipeline_name") or self._failed_job_name() or "pipeline"
             ).strip()
             status = str(primary.get("status") or "failed").strip()
             error_text = str(
@@ -3016,7 +3253,8 @@ class IncidentAgent:
                 failure_domain = FailureDomain.unknown
             affected_asset = (
                 (self.incident.assets[0] if self.incident and self.incident.assets else "")
-                or "ops.pipeline_runs"
+                or self.profile.table("run_history")
+                or "unknown"
             )
             service = (
                 (self.incident.services[0] if self.incident and self.incident.services else "")
@@ -3179,7 +3417,8 @@ class IncidentAgent:
                 quote = "reconciles=true"
             component = (
                 (self.incident.assets[0] if self.incident and self.incident.assets else "")
-                or "marts.daily_delivery_summary"
+                or self.profile.table("mart_data")
+                or "unknown"
             )
             onset = (
                 self.incident.window_start
@@ -3746,6 +3985,7 @@ class IncidentAgent:
             self.volume_assessment,
             collect_cited_evidence(output),
             self.evidence_store,
+            profile=self.profile,
         )
         self.false_alarm_assessment = false_alarm_assessment
         metric_benign_claim = (
@@ -3966,7 +4206,7 @@ class IncidentAgent:
                 if tool == "sql_select":
                     arguments = {"sql": missing}
                 elif tool == "config":
-                    arguments = {"name": "pipeline.yaml"}
+                    arguments = {"name": self.profile.config_primary}
                 elif tool in {"permissions", "logs"}:
                     arguments = {"limit": 50}
             return tool, arguments
@@ -3985,7 +4225,11 @@ class IncidentAgent:
         ) and "permissions" in self.connector_registry:
             return "permissions", {"limit": 50}
         if any(token in lower for token in ("config", ".yaml", ".yml", "pipeline")) and "config" in self.connector_registry:
-            name = "docker-compose.yml" if "docker-compose" in lower else "pipeline.yaml"
+            name = (
+                "docker-compose.yml"
+                if "docker-compose" in lower
+                else self.profile.config_primary
+            )
             return "config", {"name": name}
         if "log" in lower and "logs" in self.connector_registry:
             arguments = {"level": "ERROR", "limit": 20}
@@ -4501,6 +4745,12 @@ class IncidentAgent:
         except ToolCallLimitExceeded:
             pass
         self._group_signals_into_incident()
+        if not self.generic_investigation:
+            self.generic_investigation = bool(self.signal_records) and not self._has_known_signal()
+        try:
+            self._bootstrap_generic_discovery()
+        except ToolCallLimitExceeded:
+            pass
         try:
             self._bootstrap_metric_signal_evidence()
         except ToolCallLimitExceeded:

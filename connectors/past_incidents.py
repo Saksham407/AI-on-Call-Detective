@@ -29,10 +29,11 @@ class PastIncidentsConnector(Connector):
 
     def _run(self, arguments):
         limit = int(arguments.get("limit", 5))
-        allowed_root = (self.context.platform_root / "docs" / "incidents").resolve()
+        configured = self.profile.path("incidents", "docs/incidents").replace("\\", "/")
+        allowed_root = (self.context.platform_root / configured).resolve()
         if arguments.get("incident_id") or arguments.get("path"):
             if arguments.get("path"):
-                target = self._platform_path(arguments["path"], "docs/incidents")
+                target = self._platform_path(arguments["path"], configured)
             else:
                 incident_id = str(arguments["incident_id"])
                 if has_traversal(incident_id) or "/" in incident_id or "\\" in incident_id:
@@ -40,7 +41,7 @@ class PastIncidentsConnector(Connector):
                 if is_forbidden_relative_path(incident_id):
                     raise PathAccessError("incident_id is forbidden")
                 filename = incident_id if incident_id.lower().endswith(".md") else f"{incident_id}.md"
-                target = self._platform_path(filename, "docs/incidents")
+                target = self._platform_path(filename, configured)
             files = [target]
         else:
             if not allowed_root.is_dir():

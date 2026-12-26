@@ -1,0 +1,6 @@
+{
+  "commit": "gridc0mmit2",
+  "head": true,
+  "paths": ["config/ingest.yaml"],
+  "diff": "--- a/config/ingest.yaml\n+++ b/config/ingest.yaml\n@@ -1,4 +1,4 @@\n job: meter-ingest\n feed:\n-  source_field: energy_kwh\n+  source_field: kwh_reading\n   loaded_at_field: read_at\n"
+}

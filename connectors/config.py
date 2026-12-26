@@ -33,7 +33,7 @@ class ConfigConnector(Connector):
         path_arg = arguments.get("path")
         name_arg = arguments.get("name")
         if path_arg is None and name_arg is None:
-            path_arg = "pipeline.yaml"
+            path_arg = self.profile.config_primary
         elif path_arg is None:
             path_arg = name_arg
         allowed_root = (self.context.platform_root / "config").resolve()
