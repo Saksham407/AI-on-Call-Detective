@@ -325,4 +325,4 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   gateway and `host.docker.internal`; clean-clone root-owned `agent_runs`
   became `agent`-owned and writable; reduced-motion before/after screenshots
   matched pixel-for-pixel at 1280x720 and 1920x1080.
-- Undo: `git revert <commit>`
+- Undo: `git revert c2b43f5`
