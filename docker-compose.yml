@@ -79,13 +79,16 @@ services:
       dockerfile: ui/Dockerfile
     environment:
       AGENT_API_URL: http://agent-api:8080
+      WORKSPACE_ROOT: /app
+    volumes:
+      - ./runtime:/app/runtime:rw
     ports:
       - "${UI_PORT:-8501}:8501"
     depends_on:
       agent-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8501/api/health', timeout=3)\""]
       interval: 10s
       timeout: 5s
       retries: 10

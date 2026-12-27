@@ -1,6 +1,6 @@
 # Design: Incident Agent
 
-The locked system for the two Incident Agent screens: the incident console on port 8501 and the fault lab on port 8502. Every later Hallmark run reads this file first and both screens share it. `tokens.css` at the project root is the source of truth for values. This file specifies the system and screen structure only; no UI code is included yet.
+The locked system for the two Incident Agent screens: the incident console on port 8501 and the fault lab on port 8502. Every later Hallmark run reads this file first and both screens share it. `tokens.css` at the project root is the source of truth for values. The incident console is implemented as plain HTML, CSS and JS in `ui/console/`, served by the small Python server in `ui/console_server.py`; the fault lab remains specified here and is not built yet.
 
 Hallmark v2.0.0 (MIT), the skill and gate system by Hallmark contributors, supplied the floor, the gates and the Cobalt theme as starting material. Cobalt is kept for its cool paper surfaces, blue-grey ink, hairline rules, cut-corner panels, keycaps and grotesk voice.
 
@@ -71,13 +71,14 @@ Hypotheses use exactly three plain labels: Supported, Ruled out and Still open. 
 
 ### Incident console, port 8501
 
-One top bar holds the product name Incident Agent, the case number, the severity and the verdict. Below it the 61.8 / 38.2 split runs the full height.
+One top bar holds the product name Incident Agent, the case number, the severity, the verdict, a Replay badge when the case comes from saved files, and live API status. Below it the 61.8 / 38.2 split runs the full height.
 
-- Main 61.8% column: the case file summary (root cause in one to three sentences), then the numbered causal chain from root cause to symptom, then the hypotheses list with Supported, Ruled out or Still open and the exhibit that decided each one. Machine values such as timestamps, counts and thresholds use JetBrains Mono.
-- Side 38.2% column: at the top, the exhibit reader showing the selected exhibit number, title, summary, source and machine values; below it, the recommendation and the Approve, Reject and Send back decision controls. When no exhibit is open, the reader shows the next exhibit to check and the exhibit index E1, E2, and so on.
-- The top of the side column is sticky on desktop; it collapses below the main column under 60rem. The selected exhibit also lives in the URL, so a link can reopen the same exhibit.
-- Loading, empty, error and full states cover the case header, causal chain, hypotheses, exhibit reader and decision region. An empty decision region says the diagnosis is inconclusive and offers next checks; it never shows a fake fix.
-- The primary action is the current decision that advances the case (Approve only when a recommendation is present); secondary controls are Reject and Send back. Approve never changes its wording to imply the change was applied. The persistent label on the recommendation stays NOT APPLIED.
+- Left 38.2% column: the incident inbox at the top (signals, paste signal JSON, live and replay cases list) and the live investigation steps below, each pane scrolling independently so both stay in view at 1280x720. Steps stream from the existing event stream and show step, state, status label with icon, time, tool and exhibit links.
+- Right 61.8% column: verdict, severity and confidence first; then the causal chain as a connected timeline where each step and its exhibit links open the evidence drawer; then the hypothesis board with Supported, Still open and Ruled out groups and the evidence that decided each one; then the lineage graph; then remediation with diff, risks, validation and rollback; then the approval gate with Approve, Reject and Send back. Machine values such as timestamps, counts and thresholds use JetBrains Mono.
+- Evidence items are numbered exhibits E1, E2 in order of first citation and keep the same number everywhere. Any exhibit reference opens the right-side evidence drawer, which shows exhibit id, source, time, hash, flags, arguments and masked content. The selected exhibit lives in the URL; Escape closes the drawer and returns focus to the invoking reference.
+- The causal trail is the one memorable element: numbered markers on a vertical rule connect root cause to symptom, and clicking a step claim or its exhibit reference opens the evidence behind that link.
+- Loading, empty, error and inconclusive states cover the case header, causal chain, hypotheses, lineage, remediation, exhibit drawer and decision region. An inconclusive diagnosis shows missing evidence and next checks instead of a fix. Empty and error states name what is wrong and offer one retry or next action.
+- The primary action is the current decision that advances the case (Approve only when a recommendation is present); secondary controls are Reject and Send back. Approve never changes its wording to imply the change was applied. The persistent label on the recommendation stays NOT APPLIED. Replay cases label their decisions as local replay records that apply and rerun nothing.
 
 ### Fault lab, port 8502
 

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incident Agent</title>
+  <meta name="description" content="Incident console for diagnosis, evidence, remediation and the human approval gate.">
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/console.css">
+</head>
+<body>
+  <a class="skip-link" href="#case-column">Skip to case file</a>
+  <header class="topbar" role="banner">
+    <div class="brand">Incident Agent</div>
+    <div class="case-strip" id="case-strip" aria-label="Current case">
+      <span class="case-number" id="top-case-number">No case selected</span>
+      <span class="topbar-meta" id="top-severity">Severity not reported</span>
+      <span class="topbar-meta" id="top-verdict">Verdict not reported</span>
+      <span class="replay-badge" id="top-replay" hidden>Replay</span>
+    </div>
+    <div class="topbar-status" id="api-status" role="status">Checking API</div>
+  </header>
+
+  <div class="console-shell">
+    <aside class="inbox-column" aria-label="Incident inbox and live investigation steps">
+      <section class="panel-section" id="inbox-section" aria-labelledby="inbox-heading">
+        <div class="section-head">
+          <h1 id="inbox-heading">Incident inbox</h1>
+          <button id="refresh-btn" class="key key--small key--quiet" type="button">Refresh</button>
+        </div>
+        <div id="signals-state" class="state-slot" aria-live="polite"></div>
+        <ul id="signals-list" class="signal-list" aria-describedby="signals-state"></ul>
+        <div id="signal-preview" class="signal-preview" hidden></div>
+        <details class="paste-details" id="paste-details">
+          <summary>Paste signal JSON</summary>
+          <label for="paste-input">Signal JSON, list or JSONL</label>
+          <textarea id="paste-input" rows="4" spellcheck="false"></textarea>
+          <button id="start-paste-btn" class="key key--primary" type="button">Start from JSON</button>
+          <div id="paste-error" class="inline-error" role="alert" hidden></div>
+        </details>
+        <div class="section-head section-head--sub">
+          <h2 id="jobs-heading">Cases</h2>
+        </div>
+        <div id="jobs-state" class="state-slot" aria-live="polite"></div>
+        <ul id="jobs-list" class="job-list" aria-describedby="jobs-state"></ul>
+      </section>
+
+      <section class="panel-section live-section" id="live-section" aria-labelledby="live-heading">
+        <div class="section-head">
+          <h2 id="live-heading">Live investigation steps</h2>
+          <span id="live-meta" class="meta-text"></span>
+        </div>
+        <div id="live-state" class="state-slot" aria-live="polite"></div>
+        <ol id="live-steps" class="step-list" aria-live="polite"></ol>
+      </section>
+    </aside>
+
+    <main class="case-column" id="case-column" tabindex="-1">
+      <div id="case-state" class="state-slot" aria-live="polite"></div>
+      <div id="case-content" hidden>
+        <section id="case-summary" class="case-section" aria-label="Case summary"></section>
+        <section id="causal-section" class="case-section" aria-labelledby="causal-heading"></section>
+        <section id="hypotheses-section" class="case-section" aria-labelledby="hypotheses-heading"></section>
+        <section id="lineage-section" class="case-section" aria-labelledby="lineage-heading"></section>
+        <section id="remediation-section" class="case-section" aria-labelledby="remediation-heading"></section>
+        <section id="approval-section" class="case-section" aria-labelledby="approval-heading"></section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="evidence-drawer" class="evidence-drawer" aria-labelledby="evidence-title">
+    <div class="drawer-head">
+      <div class="drawer-title-block">
+        <p class="exhibit-number" id="evidence-exhibit-number">Exhibit</p>
+        <h2 id="evidence-title" tabindex="-1">Exhibit</h2>
+      </div>
+      <div class="drawer-actions">
+        <button id="evidence-prev" class="key key--small" type="button">Previous</button>
+        <button id="evidence-next" class="key key--small" type="button">Next</button>
+        <button id="evidence-close" class="key key--small" type="button">Close</button>
+      </div>
+    </div>
+    <div id="evidence-body" class="drawer-body"></div>
+  </dialog>
+
+  <script src="/assets/console.js" defer></script>
+</body>
+</html>

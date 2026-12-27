@@ -1,15 +1,15 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    WORKSPACE_ROOT=/app
 
 WORKDIR /app
 
-COPY ui/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-
+COPY tokens.css /app/tokens.css
+COPY fonts /app/fonts
 COPY ui /app/ui
 
 EXPOSE 8501
 
-CMD ["streamlit", "run", "ui/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+CMD ["python", "ui/console_server.py", "--host", "0.0.0.0", "--port", "8501"]

@@ -1,2 +1,2 @@
-streamlit>=1.38,<2
-requests>=2.31
+# The console server in ui/console_server.py uses the Python standard library only.
+# The legacy Streamlit app remains in ui/app.py for now but is no longer started by Docker.
