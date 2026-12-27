@@ -137,3 +137,25 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   `ui/console/console.css`; headless Chrome CDP checks at 1280x720 saved in
   `docs/screenshots/`.
 - Undo: `git revert d9d507a`
+
+## 10. Dark spatial console restyle
+
+- Commit: `40a281f`
+- Change: replaced the Cobalt light tokens and console styles with a dark
+  spatial palette at hue 265, golden-angle accents at 42.5 and 180, ambient
+  indigo and teal glows, translucent glass panels, raised hover-lifting cards,
+  8/21/55px layered shadows, 13/21px radii, 150 to 250ms motion, a confidence
+  ring, first-view what broke / why / what to change, folded Run details and
+  folded samples, one page scroll, and glowing numbered causal nodes with the
+  root in coral and symptom in teal. Updated `design.md`, `tokens.css`,
+  `ui/console/` and `tests/test_console_server.py`; replaced the screenshots
+  with 1280x720 and 1920x1080 captures.
+- Why it helps any platform: the restyle is entirely token-driven, uses the
+  generic API and saved replay unchanged, keeps all log and model text as
+  `textContent`, keeps WCAG AA text pairs, and gives the same calm dark spatial
+  hierarchy to any incident source.
+- Test: full suite `Ran 253 tests in 54.672s` (`OK`); `sloplint` 0 FAIL with
+  2 WARN under the explicit depth and hover-lift override; headless Chrome CDP
+  checks at 1280x720 and 1920x1080 with new screenshots in
+  `docs/screenshots/`.
+- Undo: `git revert 40a281f`

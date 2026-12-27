@@ -1,5 +1,59 @@
 # Progress
 
+## Dark spatial console restyle (2026-12-27)
+
+### Task
+
+Restyle the console on port 8501 as a bold, dark, spatial interface after updating `design.md` and `tokens.css` first. Use base hue 265 with golden-angle accents (42.5 coral amber and 180 teal), area ratio 61.8 background / 23.6 panels / 14.6 accents, three depth planes with ambient glows, glass panels and raised focus cards, 8/21/55 shadows, 13/21 radius, 150 to 250ms motion, one page scroll, folded run details and samples, a 1280x720 first view with what broke, why, what to change, verdict, severity, confidence ring and the start of the causal chain, and new 1280x720 and 1920x1080 screenshots. Do not change `agent/` or the API.
+
+### What changed
+
+- `tokens.css`: replaced Cobalt light tokens with the dark spatial palette (`--color-bg` `#050F2C`, panel `#111F43`, raised `#1C2E58`, edge `#3C5387`, primary `#6A99FF`, accent `#FF8B59`, second `#40D9C1`, text `#EEF2F9`, muted `#AEB8CB`), raised primary from 68% to 70% lightness because 68% measured 4.49:1 on raised, added refuted `#FF747F`, warning `#F0C543`, unknown `#B49CE1`, glass blur, indigo/teal glow tokens, 8/21/55px shadow recipes, glowing node shadows, 13/21px radii, 150/200/250ms motion and 34px gutter. Added explicit user-override waiver for depth, glass and glow.
+- `design.md`: rewrote the system as atmospheric dark spatial with the golden-angle palette, WCAG AA contrast table, status vocabulary with icons and labels, three depth planes, layout rules for one page scroll and the 1280x720 first view, updated console screen structure, run details, folded samples and token tables.
+- `ui/console/index.html`: added glass panel classes, reordered the inbox to Cases first then live Signals then folded Samples and Paste JSON, and moved the case summary to a raised hero panel.
+- `ui/console/console.js`: separated live signals from folded samples, replaced the summary with what broke, why, what to change, verdict, severity and an SVG confidence ring, folded job id, trace id, window, tool calls, tokens and failure domain into Run details, removed repeated domain text, and integrated the coral root cause node and teal symptom end into the numbered glowing causal path. All dynamic text still uses `textContent` and `createElement`; no HTML string injection APIs.
+- `ui/console/console.css`: rebuilt the visual layer with fixed ambient indigo and teal glows, translucent backdrop-blurred floating panels, raised hover-lifting cards, thin top-edge highlights, 8/21/55 layered shadows, 13/21 radii, coral action buttons, teal evidence links, glowing numbered nodes, and a sliding glass evidence drawer over a dimmed backdrop. Removed nested page scrollbars; only the page scrolls. Reduced-motion disables motion.
+- `tests/test_console_server.py`: updated the static token check for the new dark tokens.
+- `docs/screenshots/`: replaced the old set with eight new captures: replay console at 1280x720 and 1920x1080, evidence drawer at both sizes, remediation and approval, inconclusive, error and recorded replay decision.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 54.672s
+OK
+```
+
+`python -m py_compile ui/console_server.py ui/replay_store.py` and
+`node --check ui/console/console.js` passed. Hallmark `sloplint` with
+`--genre atmospheric --scope app` reported `0 FAIL, 0 REFLEX, 2 WARN`: the
+explicit user override asks for hover lift on cards and a defined edge with
+shadow, and depth/glass/glow are waived by this task.
+
+Browser checks used headless Chrome 159 through CDP against the rebuilt Docker
+UI on 8501. At 1280x720: no horizontal overflow, 450px left / 728px right
+split, one page scroll with `overflow-y: visible` on columns and panels, all
+three brief labels visible, confidence ring present, and the causal root node
+visible from y=682 to y=716 without scrolling. At 1920x1080: container capped
+at 1440px and centred at x=240, split 511px / 827px, root and what-to-change
+visible. Hover lift moved a stat card by -2px; the evidence drawer opened from
+a causal link with backdrop blur and `drawer-in` animation, Escape closed it
+and returned focus to the invoking exhibit reference; reduced motion collapsed
+transitions; keyboard skip-link focus ring was 2px; replay decision validation
+and recording worked with all three decisions disabled afterwards. The only
+browser network error was the expected 404 for the missing-job error-state
+check. All four fonts remained served locally.
+
+### Still open
+
+- The fault lab on port 8502 remains design only.
+- Live model runs were not exercised; browser checks used clearly labelled
+  saved-job replay.
+- The legacy Streamlit file `ui/app.py` is still kept but no longer started.
+- The 2 Hallmark warnings are expected consequences of the explicit depth and
+  hover-lift override, not failures.
+
 ## Plain HTML incident console on port 8501 (2026-12-27)
 
 ### Task
