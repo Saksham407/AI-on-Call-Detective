@@ -4,6 +4,7 @@
   const state = {
     health: null,
     signals: [],
+    samples: [],
     signalsLoaded: false,
     signalsLoading: false,
     signalsError: null,
@@ -467,12 +468,14 @@
     if (!state.signalsLoaded) renderSignals();
     try {
       const data = await apiFetch('/api/signals');
-      state.signals = [...asArray(data && data.signals), ...asArray(data && data.samples)];
+      state.signals = asArray(data && data.signals);
+      state.samples = asArray(data && data.samples);
       state.signalsLoaded = true;
       state.signalsError = null;
+      const allSignals = [...state.signals, ...state.samples];
       if (
         state.selectedSignal &&
-        !state.signals.some((item) => item === state.selectedSignal)
+        !allSignals.some((item) => item === state.selectedSignal)
       ) {
         state.selectedSignal = null;
       }
@@ -916,12 +919,38 @@
     return `Source: ${textOr(item.source || item.name, 'signal')}`;
   }
 
+  function signalListItem(item) {
+    const selected = state.selectedSignal === item;
+    const button = h('button', {
+      type: 'button',
+      class: 'list-button',
+      'aria-pressed': selected ? 'true' : 'false',
+    }, [
+      h('span', { class: 'list-title' }, [
+        h('span', {}, signalDisplayName(item)),
+        item.source === 'sample'
+          ? h('span', { class: 'replay-badge' }, 'Sample')
+          : null,
+      ]),
+      h('span', { class: 'list-sub' }, signalDisplayMeta(item)),
+      h('span', { class: 'list-meta' }, signalDisplaySource(item)),
+    ]);
+    button.addEventListener('click', () => {
+      state.selectedSignal = item;
+      state.startError = null;
+      renderSignals();
+      renderSignalPreview();
+    });
+    return h('li', {}, button);
+  }
+
   function renderSignals() {
     if (!dom.signalsList) return;
     dom.signalsState.replaceChildren();
     if (state.signalsLoading && !state.signalsLoaded) {
       dom.signalsState.appendChild(skeletonBlock(2));
       dom.signalsList.replaceChildren();
+      if (dom.samplesDetails) dom.samplesDetails.hidden = true;
       return;
     }
     if (state.signalsError && !state.signals.length) {
@@ -935,46 +964,32 @@
         )
       );
       dom.signalsList.replaceChildren();
+      if (dom.samplesDetails) dom.samplesDetails.hidden = true;
       return;
     }
     if (!state.signals.length) {
       dom.signalsState.appendChild(
         stateBlock(
           'empty',
-          'No signals in the inbox',
-          'Paste a signal JSON below to start an investigation.'
+          'No live signals in the inbox',
+          state.samples.length
+            ? 'Saved samples are folded below, or paste a signal JSON.'
+            : 'Paste a signal JSON below to start an investigation.'
         )
       );
       dom.signalsList.replaceChildren();
-      return;
+    } else {
+      dom.signalsList.replaceChildren(...state.signals.map(signalListItem));
     }
-    dom.signalsState.replaceChildren();
-    dom.signalsList.replaceChildren(
-      ...state.signals.map((item) => {
-        const selected = state.selectedSignal === item;
-        const button = h('button', {
-          type: 'button',
-          class: 'list-button',
-          'aria-pressed': selected ? 'true' : 'false',
-        }, [
-          h('span', { class: 'list-title' }, [
-            h('span', {}, signalDisplayName(item)),
-            item.source === 'sample'
-              ? h('span', { class: 'replay-badge' }, 'Sample')
-              : null,
-          ]),
-          h('span', { class: 'list-sub' }, signalDisplayMeta(item)),
-          h('span', { class: 'list-meta' }, signalDisplaySource(item)),
-        ]);
-        button.addEventListener('click', () => {
-          state.selectedSignal = item;
-          state.startError = null;
-          renderSignals();
-          renderSignalPreview();
-        });
-        return h('li', {}, button);
-      })
-    );
+    if (dom.samplesDetails) {
+      dom.samplesDetails.hidden = !state.samples.length;
+      if (dom.samplesSummary) {
+        dom.samplesSummary.textContent = `Samples (${state.samples.length})`;
+      }
+      if (dom.samplesList) {
+        dom.samplesList.replaceChildren(...state.samples.map(signalListItem));
+      }
+    }
     if (state.signalsError) {
       dom.signalsState.appendChild(
         stateBlock('error', 'Refresh failed', errorMessage(state.signalsError), 'Retry', loadSignals)
@@ -1250,6 +1265,89 @@
     renderApproval(snapshot);
   }
 
+  function confidenceScoreValue(confidence) {
+    if (!confidence) return null;
+    const raw = confidence.score;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) {
+      return Number(raw);
+    }
+    return null;
+  }
+
+  function confidenceRing(confidence) {
+    const score = confidenceScoreValue(confidence);
+    const level = confidenceLabel(confidence && confidence.level);
+    const progressValue = score === null ? null : Math.max(0, Math.min(1, score));
+    const pct = progressValue === null ? null : Math.round(progressValue * 100);
+    const cx = 48;
+    const cy = 48;
+    const radius = 38;
+    const circumference = 2 * Math.PI * radius;
+    const svg = svgEl('svg', {
+      class: 'confidence-ring__svg',
+      viewBox: '0 0 96 96',
+      role: 'img',
+      'aria-label':
+        score === null
+          ? `Confidence ${level}, score not reported`
+          : `Confidence ${level}, score ${score}`,
+    });
+    svg.appendChild(
+      svgEl('circle', {
+        class: 'ring-track',
+        cx: String(cx),
+        cy: String(cy),
+        r: String(radius),
+      })
+    );
+    if (progressValue !== null) {
+      const progress = svgEl('circle', {
+        class: 'ring-progress',
+        cx: String(cx),
+        cy: String(cy),
+        r: String(radius),
+        transform: `rotate(-90 ${cx} ${cy})`,
+      });
+      progress.setAttribute('stroke-dasharray', circumference.toFixed(2));
+      progress.setAttribute(
+        'stroke-dashoffset',
+        (circumference * (1 - progressValue)).toFixed(2)
+      );
+      svg.appendChild(progress);
+    }
+    svg.appendChild(
+      svgEl(
+        'text',
+        { class: 'ring-value', x: String(cx), y: String(cy + 6), 'text-anchor': 'middle' },
+        pct === null ? '--' : `${pct}%`
+      )
+    );
+    return h('div', { class: 'confidence-ring' }, svg);
+  }
+
+  function topRemediationOption() {
+    const pkg = state.package || {};
+    const diagnosis = currentDiagnosis() || {};
+    const options = asArray(pkg.options).length
+      ? asArray(pkg.options)
+      : asArray(diagnosis.recommendations);
+    return options[0] || null;
+  }
+
+  function scrollToRemediation(trigger) {
+    const target = byId('remediation-section');
+    if (!target) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    const heading = target.querySelector('h2');
+    if (heading) {
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    }
+    return trigger;
+  }
+
   function renderCaseSummary(snapshot) {
     const section = byId('case-summary');
     if (!section) return;
@@ -1259,20 +1357,16 @@
     const verdict = diagnosis.verdict || currentVerdict();
     const severity = diagnosis.severity || currentSeverity();
     const confidence = diagnosis.confidence || {};
+    const confidenceLevel = confidence.level || (currentConfidence() && currentConfidence().level);
+    const score = confidenceScoreValue(confidence);
     const verdictKey = String(verdict || '').toLowerCase();
     const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
-    const confidenceLevel = confidence.level || (currentConfidence() && currentConfidence().level);
-    const score = confidence.score;
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object'
+      ? diagnosis.root_cause
+      : {};
+    const option = topRemediationOption();
 
-    const left = h('div', {}, [
-      h('p', { class: 'case-number-large' }, textOr(incident.incident_id || snapshot.job_id, 'Case number not reported')),
-      h('p', { class: 'case-symptom' }, textOr(incident.symptom, 'No symptom text recorded.')),
-    ]);
-    const right = h('div', {}, [
-      snapshot.replay ? h('span', { class: 'replay-badge' }, 'Replay') : null,
-    ]);
-    section.appendChild(h('div', { class: 'case-hero' }, [left, right]));
-
+    section.appendChild(h('h2', { class: 'visually-hidden' }, 'Case summary'));
     if (snapshot.replay) {
       section.appendChild(
         h('p', { class: 'replay-notice' }, [
@@ -1286,85 +1380,146 @@
       );
     }
 
-    const verdictDetail = diagnosis.failure_domain
-      ? `Domain: ${humanize(diagnosis.failure_domain)}`
-      : 'Domain not reported';
-    const scoreDetail =
-      score !== null && score !== undefined ? `Score ${score}` : 'Score not reported';
-    const stats = h('div', { class: 'summary-stats' }, [
-      h('div', { class: `stat${inconclusive ? ' stat--inconclusive' : ''}` }, [
-        h('div', { class: 'stat-label' }, 'Verdict'),
-        h('div', { class: 'stat-value' }, verdictLabel(verdict)),
-        h('div', { class: 'stat-detail' }, verdictDetail),
+    const whyText = root.summary || root.mechanism || 'Root cause not reported.';
+    const whyMeta = [];
+    if (root.component) whyMeta.push(`Component: ${root.component}`);
+    const brief = h('div', { class: 'hero-brief' }, [
+      h('div', { class: 'brief-block' }, [
+        h('p', { class: 'brief-label' }, 'What broke'),
+        h('p', { class: 'brief-symptom' }, textOr(incident.symptom, 'No symptom text recorded.')),
       ]),
-      h('div', { class: 'stat' }, [
-        h('div', { class: 'stat-label' }, 'Severity'),
-        h('div', { class: 'stat-value' }, severityLabel(severity)),
-        h('div', { class: 'stat-detail' }, diagnosis.failure_domain ? humanize(diagnosis.failure_domain) : 'Not reported'),
+      h('div', { class: 'brief-block' }, [
+        h('p', { class: 'brief-label' }, 'Why'),
+        h('p', { class: 'brief-text brief-why' }, String(whyText)),
+        whyMeta.length ? h('p', { class: 'brief-meta' }, whyMeta.join(' | ')) : null,
       ]),
-      h('div', { class: 'stat' }, [
-        h('div', { class: 'stat-label' }, 'Confidence'),
-        h('div', { class: 'stat-value' }, confidenceLabel(confidenceLevel)),
-        h('div', { class: 'stat-detail' }, scoreDetail),
+      h('div', { class: 'brief-block brief-block--change' }, [
+        h('p', { class: 'brief-label' }, 'What to change'),
+        option
+          ? h('div', {}, [
+              h('div', { class: 'brief-change-row' }, [
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'brief-change',
+                    onclick: (event) => scrollToRemediation(event.currentTarget),
+                  },
+                  textOr(option.title || option.id, 'Remediation option')
+                ),
+                h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
+              ]),
+              option.target_file || option.target_setting || option.type
+                ? h(
+                    'p',
+                    { class: 'brief-meta' },
+                    `Target: ${textOr(option.target_file || option.target_setting || option.type)}`
+                  )
+                : null,
+            ])
+          : h(
+              'p',
+              { class: 'brief-text' },
+              inconclusive
+                ? 'No change proposed while the diagnosis is inconclusive. Missing evidence and next checks are in Remediation.'
+                : 'No remediation option returned.'
+            ),
       ]),
     ]);
-    section.appendChild(stats);
+
+    const stats = h('div', { class: 'hero-stats' }, [
+      h('div', { class: `stat stat-card${inconclusive ? ' stat--inconclusive' : ''}` }, [
+        h('div', { class: 'stat-label' }, 'Verdict'),
+        h('div', { class: 'stat-value' }, verdictLabel(verdict)),
+      ]),
+      h('div', { class: 'stat stat-card' }, [
+        h('div', { class: 'stat-label' }, 'Severity'),
+        h('div', { class: 'stat-value' }, severityLabel(severity)),
+      ]),
+    ]);
+    const confidenceBlock = h('div', { class: 'confidence-block stat-card' }, [
+      confidenceRing(confidence),
+      h('div', { class: 'confidence-copy' }, [
+        h('div', { class: 'stat-label' }, 'Confidence'),
+        h('div', { class: 'confidence-level' }, confidenceLabel(confidenceLevel)),
+        h(
+          'div',
+          { class: 'stat-detail' },
+          score === null ? 'Score not reported' : `Score ${score}`
+        ),
+      ]),
+    ]);
+    const side = h('div', { class: 'hero-side' }, [stats, confidenceBlock]);
+    if (state.exhibitOrder.length) {
+      const action = h('button', {
+        type: 'button',
+        class: 'key key--small key--quiet',
+      }, `Open exhibits (${state.exhibitOrder.length})`);
+      action.addEventListener('click', () => openEvidence(state.exhibitOrder[0], action));
+      side.appendChild(h('div', { class: 'hero-actions' }, action));
+    }
+    section.appendChild(h('div', { class: 'hero-grid' }, [brief, side]));
 
     const windowInfo = incident.window || {};
-    const metaItems = [
+    const meta = metaGrid([
       { label: 'Job id', value: snapshot.job_id, mono: true },
-      { label: 'Status', value: humanize(snapshot.status || 'Not reported') },
-      snapshot.state ? { label: 'State', value: humanize(snapshot.state) } : null,
-      snapshot.trace_id ? { label: 'Trace id', value: snapshot.trace_id, mono: true } : null,
+      { label: 'Trace id', value: textOr(snapshot.trace_id, 'Not reported'), mono: true },
+      {
+        label: 'Window',
+        value: `${textOr(windowInfo.start, 'start not reported')} to ${textOr(windowInfo.end, 'end not reported')}`,
+        mono: true,
+      },
+      { label: 'Failure domain', value: humanize(diagnosis.failure_domain, 'Not reported') },
+      {
+        label: 'Tool calls',
+        value:
+          snapshot.tool_calls !== null && snapshot.tool_calls !== undefined
+            ? String(snapshot.tool_calls)
+            : 'Not reported',
+        mono: true,
+      },
+      {
+        label: 'Tokens used',
+        value:
+          snapshot.tokens_used !== null && snapshot.tokens_used !== undefined
+            ? String(snapshot.tokens_used)
+            : 'Not reported',
+        mono: true,
+      },
+      { label: 'State', value: humanize(snapshot.state, 'Not reported') },
+      { label: 'Status', value: humanize(snapshot.status, 'Not reported') },
       incident.services && incident.services.length
         ? { label: 'Services', value: asArray(incident.services).join(', ') }
         : null,
       incident.assets && incident.assets.length
         ? { label: 'Assets', value: asArray(incident.assets).join(', ') }
         : null,
-      windowInfo.start || windowInfo.end
-        ? {
-            label: 'Window',
-            value: `${textOr(windowInfo.start, 'start not reported')} to ${textOr(windowInfo.end, 'end not reported')}`,
-            mono: true,
-          }
-        : null,
-      snapshot.tool_calls !== null && snapshot.tool_calls !== undefined
-        ? { label: 'Tool calls', value: String(snapshot.tool_calls), mono: true }
-        : null,
-      snapshot.tokens_used !== null && snapshot.tokens_used !== undefined
-        ? { label: 'Tokens used', value: String(snapshot.tokens_used), mono: true }
-        : null,
-    ];
-    const meta = metaGrid(metaItems);
-    if (meta) section.appendChild(meta);
+    ]);
+    section.appendChild(
+      h('details', { class: 'run-details' }, [
+        h('summary', {}, 'Run details'),
+        meta || h('div', { class: 'state-text' }, 'No run details recorded.'),
+      ])
+    );
 
     const reasons = asArray(confidence.reasons);
     if (reasons.length) {
-      const details = h('details', { class: 'confidence-reasons' }, [
-        h('summary', {}, `Confidence reasons (${reasons.length})`),
-        h(
-          'ul',
-          { class: 'reasons-list' },
-          reasons.map((reason) => {
-            const text = String(reason);
-            return h('li', { class: 'reason-item' }, [
-              h('div', {}, text),
-              evidenceRefsFromText(text, 'confidence reason'),
-            ]);
-          })
-        ),
-      ]);
-      section.appendChild(details);
-    }
-
-    if (state.exhibitOrder.length) {
-      const action = h('button', {
-        type: 'button',
-        class: 'key key--small',
-      }, `Open exhibits (${state.exhibitOrder.length})`);
-      action.addEventListener('click', () => openEvidence(state.exhibitOrder[0], action));
-      section.appendChild(h('div', { class: 'state-actions' }, action));
+      section.appendChild(
+        h('details', { class: 'confidence-reasons' }, [
+          h('summary', {}, `Confidence reasons (${reasons.length})`),
+          h(
+            'ul',
+            { class: 'reasons-list' },
+            reasons.map((reason) => {
+              const text = String(reason);
+              return h('li', { class: 'reason-item' }, [
+                h('div', {}, text),
+                evidenceRefsFromText(text, 'confidence reason'),
+              ]);
+            })
+          ),
+        ])
+      );
     }
   }
 
@@ -1394,33 +1549,8 @@
       ])
     );
 
-    if (root && (root.summary || root.component || root.mechanism)) {
-      const rootBlock = h('div', { class: 'causal-root' }, [
-        h('div', { class: 'causal-root-kicker' }, 'Root cause'),
-        h(
-          'p',
-          { class: 'causal-root-summary' },
-          textOr(root.summary || root.mechanism, 'Root cause summary not reported.')
-        ),
-        metaGrid([
-          root.component ? { label: 'Component', value: String(root.component), mono: true } : null,
-          root.mechanism ? { label: 'Mechanism', value: String(root.mechanism) } : null,
-          root.trigger ? { label: 'Trigger', value: String(root.trigger) } : null,
-          root.onset_at ? { label: 'Onset', value: String(root.onset_at), mono: true } : null,
-        ]),
-      ]);
-      const refs = evidenceRefs(root.evidence_ids, 'root cause');
-      rootBlock.appendChild(h('div', { class: 'causal-root-meta' }, refs));
-      section.appendChild(rootBlock);
-    }
-
-    if (!steps.length) {
-      section.replaceChildren();
-      section.appendChild(
-        h('div', { class: 'case-section-head' }, [
-          h('h2', { id: 'causal-heading' }, 'Causal chain'),
-        ])
-      );
+    const hasRoot = Boolean(root && (root.summary || root.component || root.mechanism));
+    if (!steps.length && !hasRoot) {
       section.appendChild(
         stateBlock(
           'empty',
@@ -1436,6 +1566,48 @@
     }
 
     const trail = h('ol', { class: 'causal-trail' });
+    if (hasRoot) {
+      const rootBlock = h('div', { class: 'causal-root' }, [
+        h('div', { class: 'causal-root-kicker' }, 'Root cause'),
+        h(
+          'p',
+          { class: 'causal-root-summary' },
+          textOr(root.summary || root.mechanism, 'Root cause summary not reported.')
+        ),
+        metaGrid([
+          root.component ? { label: 'Component', value: String(root.component), mono: true } : null,
+          root.mechanism ? { label: 'Mechanism', value: String(root.mechanism) } : null,
+          root.trigger ? { label: 'Trigger', value: String(root.trigger) } : null,
+          root.onset_at ? { label: 'Onset', value: String(root.onset_at), mono: true } : null,
+        ]),
+      ]);
+      rootBlock.appendChild(
+        h('div', { class: 'causal-root-meta' }, evidenceRefs(root.evidence_ids, 'root cause'))
+      );
+      trail.appendChild(
+        h('li', { class: 'causal-step causal-step--root' }, [
+          h('div', { class: 'causal-marker causal-marker--root', 'aria-hidden': 'true' }, '0'),
+          h('div', { class: 'causal-step-body' }, rootBlock),
+        ])
+      );
+    }
+
+    if (!steps.length) {
+      section.appendChild(trail);
+      section.appendChild(
+        stateBlock(
+          'empty',
+          'No further causal steps',
+          'The root cause is shown above, but no step-by-step trail was emitted.',
+          state.exhibitOrder.length ? 'Open exhibits' : null,
+          state.exhibitOrder.length
+            ? () => openEvidence(state.exhibitOrder[0], null)
+            : null
+        )
+      );
+      return;
+    }
+
     steps.forEach((step, index) => {
       const claim = useTimeline
         ? step.description || 'Timeline event'
@@ -1463,6 +1635,7 @@
       } else {
         claimNode = h('div', { class: 'causal-claim causal-claim--static' }, claim);
       }
+      const isLast = index === steps.length - 1;
       const content = [
         claimNode,
         metaParts.length
@@ -1473,12 +1646,19 @@
           : null,
         h('div', {}, evidenceRefs(ids, 'causal step')),
       ];
-      if (index === steps.length - 1) {
+      if (isLast) {
         content.push(h('div', { class: 'causal-end' }, 'Symptom at end of trail'));
       }
       trail.appendChild(
-        h('li', { class: 'causal-step' }, [
-          h('div', { class: 'causal-marker', 'aria-hidden': 'true' }, markerText),
+        h('li', { class: `causal-step${isLast ? ' causal-step--symptom' : ''}` }, [
+          h(
+            'div',
+            {
+              class: `causal-marker${isLast ? ' causal-marker--symptom' : ''}`,
+              'aria-hidden': 'true',
+            },
+            markerText
+          ),
           h('div', { class: 'causal-step-body' }, content),
         ])
       );
@@ -1824,7 +2004,7 @@
     const ranks = [...columns.keys()].sort((a, b) => a - b);
     if (!ranks.length) return null;
     const nodeWidth = 240;
-    const nodeHeight = 46;
+    const nodeHeight = 55;
     const gapX = 42;
     const gapY = 21;
     const pad = 5;
@@ -1901,20 +2081,20 @@
           y: String(pos.y),
           width: String(nodeWidth),
           height: String(nodeHeight),
-          rx: '6',
+          rx: '13',
         })
       );
       group.appendChild(
         svgEl(
           'text',
-          { x: String(pos.x + 10), y: String(pos.y + 19) },
+          { x: String(pos.x + 10), y: String(pos.y + 22) },
           node.name.length > 32 ? `${node.name.slice(0, 29)}...` : node.name
         )
       );
       group.appendChild(
         svgEl(
           'text',
-          { x: String(pos.x + 10), y: String(pos.y + 35), class: 'layer' },
+          { x: String(pos.x + 10), y: String(pos.y + 42), class: 'layer' },
           String(node.layer || 'unknown')
         )
       );
@@ -2694,6 +2874,9 @@
       refreshBtn: 'refresh-btn',
       signalsState: 'signals-state',
       signalsList: 'signals-list',
+      samplesDetails: 'samples-details',
+      samplesSummary: 'samples-summary',
+      samplesList: 'samples-list',
       signalPreview: 'signal-preview',
       pasteDetails: 'paste-details',
       pasteInput: 'paste-input',

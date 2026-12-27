@@ -1,11 +1,11 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: cobalt (by request)
- * paper: oklch(98.6% 0.005 250) · accent: oklch(52% 0.19 258) · display: Familjen Grotesk · body: IBM Plex Sans
- * screens: incident console (8501) and fault lab (8502) · shell: one top bar, case number left, severity and verdict right
- * signature: numbered exhibits (E1, E2) opening from every claim and a numbered trail from root cause to symptom
- * states: loading, empty, error, full; controls: default, hover, focus, active, disabled, loading, error, success
- * axes: light 98.5/250 · grotesk-sans · cool 258 with derived 35.5 and 173 · posture: full-palette (61.8 surface / 23.6 structure / 14.6 accent) · contrast: pass · v2.0.0
+/* Hallmark · shape: app screen · genre: atmospheric · theme: custom dark spatial (user override)
+ * base: oklch(18% 0.06 265) · accent: oklch(76% 0.16 42.5) · display: Familjen Grotesk · body: IBM Plex Sans
+ * screen: incident console (8501) · signature: glowing numbered causal path with exhibit drawer
+ * states: loading, empty, error, inconclusive, full · controls: default, hover, focus, active, disabled, loading, error, success
+ * axes: dark 18/265 · grotesk-sans · indigo 265, coral amber 42.5, teal 180 · posture: full-palette (61.8 background / 23.6 panels / 14.6 accents) · contrast: pass · v2.0.0
+ * waivers: depth, glass and glow allowed by explicit user override; dark palette overrides the earlier Cobalt light surfaces
  * credit: Hallmark v2.0.0 (MIT), skill and gate system by Hallmark contributors */
-/* Hallmark · pre-emit critique: P5 H4 E5 S4 R4 V4 · weakest: S, an ops tool could look generic; led with the case file header, numbered exhibits and the causal trail instead of a dashboard grid */
+/* Hallmark · pre-emit critique: P5 H4 E5 S4 R4 V4 · weakest: S, dark ops consoles can become flat; led with two ambient glows, glass planes and the glowing coral root-to-symptom chain */
 
 @font-face {
   font-family: "Familjen Grotesk";
@@ -35,57 +35,39 @@
 }
 
 :root {
-  /* Surfaces: Cobalt paper steps and graphite panels. */
-  --color-paper: oklch(98.6% 0.005 250);
-  --color-paper-2: oklch(96.2% 0.008 252);
-  --color-paper-3: oklch(93% 0.011 252);
-  --color-key-face: oklch(99.4% 0.003 250);
-  --color-accent-wash: oklch(95% 0.028 256);
-  --color-graphite: oklch(21% 0.024 262);
-  --color-graphite-2: oklch(26.5% 0.026 262);
+  /* Three dark spatial planes. */
+  --color-bg: oklch(18% 0.06 265);
+  --color-panel: oklch(25% 0.07 265);
+  --color-raised: oklch(31% 0.08 265);
+  --color-edge: oklch(45% 0.09 265);
 
-  /* Structure: ink, rules, table chrome and dark-panel text. */
-  --color-ink: oklch(21% 0.028 262);
-  --color-ink-2: oklch(36% 0.022 260);
-  --color-muted: oklch(50% 0.018 258);
-  --color-rule: oklch(90% 0.009 252);
-  --color-rule-2: oklch(83% 0.012 252);
-  --color-graphite-ink: oklch(93% 0.010 250);
-  --color-graphite-muted: oklch(69% 0.022 256);
-  --color-key-edge: oklch(80% 0.016 254);
+  /* Main hue 265: indigo, lightness raised from 68% to 70% for AA on raised. */
+  --color-primary: oklch(70% 0.17 265);
+  --color-primary-hover: oklch(74% 0.17 265);
 
-  /* Main hue 258: cobalt accent, focus and pressed key edges. */
-  --color-accent: oklch(52% 0.19 258);
-  --color-accent-ink: oklch(98.6% 0.005 250);
-  --color-focus: oklch(52% 0.19 258);
-  --color-accent-deep: oklch(43% 0.2 262);
-  --color-accent-edge: oklch(39% 0.16 260);
+  /* Golden-angle accents: 265 + 137.5 = 42.5 coral amber, then 180 teal. */
+  --color-accent: oklch(76% 0.16 42.5);
+  --color-accent-hover: oklch(80% 0.16 42.5);
+  --color-second: oklch(80% 0.13 180);
 
-  /* Second hue 35.5, rotated 137.5 degrees from 258 in OKLCH. */
-  --color-accent-2: oklch(52% 0.16 35.5);
-  --color-accent-2-ink: oklch(98.6% 0.005 250);
-  --color-accent-2-wash: oklch(95% 0.028 35.5);
+  /* Text pairs, all AA on background, panel and raised. */
+  --color-text: oklch(96% 0.01 265);
+  --color-muted: oklch(78% 0.03 265);
 
-  /* Third hue 173, rotated another 137.5 degrees in OKLCH. */
-  --color-accent-3: oklch(48% 0.12 173);
-  --color-accent-3-ink: oklch(98.6% 0.005 250);
-  --color-accent-3-wash: oklch(95% 0.03 173);
-
-  /* Status tokens: every status also carries a label and an icon. */
-  --color-status-supported: oklch(48% 0.12 173);
-  --color-status-supported-bg: oklch(95% 0.03 173);
-  --color-status-refuted: oklch(42% 0.17 35.5);
-  --color-status-refuted-bg: oklch(95% 0.02 35.5);
-  --color-status-warning: oklch(50% 0.14 35.5);
-  --color-status-warning-bg: oklch(95% 0.03 35.5);
-  --color-status-unknown: oklch(50% 0.018 258);
-  --color-status-unknown-bg: oklch(95% 0.008 252);
-  --color-success: var(--color-status-supported);
-  --color-error: var(--color-status-refuted);
+  /* Status colours each carry a label and an icon. */
+  --color-refuted: oklch(74% 0.18 18);
+  --color-warning: oklch(84% 0.15 90);
+  --color-unknown: oklch(74% 0.1 300);
+  --color-status-supported: var(--color-second);
+  --color-status-refuted: var(--color-refuted);
+  --color-status-warning: var(--color-warning);
+  --color-status-unknown: var(--color-unknown);
+  --color-success: var(--color-second);
+  --color-error: var(--color-refuted);
 
   /* Colour area budget for a viewport. Contrast overrides this ratio. */
-  --area-surface: 61.8%;
-  --area-structure: 23.6%;
+  --area-background: 61.8%;
+  --area-panels: 23.6%;
   --area-accent: 14.6%;
 
   /* Local open-licence faces, OFL 1.1. Files live in ./fonts. */
@@ -121,9 +103,9 @@
   --space-5: 34px;
   --space-6: 55px;
 
-  /* Layout: 61.8 / 38.2 main split, capped and centred. */
+  /* Layout: 38.2 / 61.8 columns, capped and centred, one page scroll. */
   --container-max: 1440px;
-  --gutter: var(--space-6);
+  --gutter: var(--space-5);
   --layout-main: 61.8fr;
   --layout-side: 38.2fr;
   --layout-gap: var(--space-5);
@@ -132,26 +114,29 @@
   --row-height: var(--space-6);
   --hit-target: 44px;
 
-  /* Cobalt surfaces: cut corners, hairlines and keycap depth. */
-  --radius-card: 8px;
-  --radius-input: 6px;
+  /* Depth: 13 and 21 radius, thin light top edge, 8 / 21 / 55 smoke shadows. */
+  --radius-control: 13px;
+  --radius-panel: 21px;
   --radius-pill: 999px;
-  --cut: 8px;
-  --cut-l: 16px;
   --rule-hair: 1px;
   --focus-ring: 2px;
-  --shadow-card: 0 1px 2px oklch(21% 0.028 262 / 0.06);
-  --shadow-key: 0 3px 0 0 var(--color-key-edge), 0 6px 8px -4px oklch(21% 0.028 262 / 0.28), inset 0 1px 0 oklch(100% 0 0 / 0.9);
-  --shadow-key-accent: 0 3px 0 0 var(--color-accent-edge), 0 6px 8px -4px oklch(30% 0.12 260 / 0.45), inset 0 1px 0 oklch(100% 0 0 / 0.22);
-  --shadow-key-press: inset 0 1px 2px oklch(21% 0.028 262 / 0.14);
+  --blur-glass: 21px;
+  --glow-indigo: radial-gradient(ellipse 60% 50% at 20% 8%, oklch(68% 0.17 265 / 0.34), transparent 68%);
+  --glow-teal: radial-gradient(ellipse 55% 45% at 85% 30%, oklch(80% 0.13 180 / 0.24), transparent 66%);
+  --shadow-panel: 0 8px 8px oklch(5% 0.02 265 / 0.34), 0 21px 21px oklch(5% 0.02 265 / 0.26), 0 55px 55px oklch(5% 0.02 265 / 0.2), inset 0 1px 0 oklch(96% 0.01 265 / 0.14);
+  --shadow-raised: 0 8px 8px oklch(5% 0.02 265 / 0.44), 0 21px 21px oklch(5% 0.02 265 / 0.36), 0 55px 55px oklch(5% 0.02 265 / 0.28), inset 0 1px 0 oklch(96% 0.01 265 / 0.2);
+  --shadow-node: 0 0 8px oklch(70% 0.17 265 / 0.65), 0 0 21px oklch(70% 0.17 265 / 0.5), 0 0 55px oklch(70% 0.17 265 / 0.28);
+  --shadow-node-accent: 0 0 8px oklch(76% 0.16 42.5 / 0.75), 0 0 21px oklch(76% 0.16 42.5 / 0.58), 0 0 55px oklch(76% 0.16 42.5 / 0.34);
+  --shadow-node-second: 0 0 8px oklch(80% 0.13 180 / 0.65), 0 0 21px oklch(80% 0.13 180 / 0.45), 0 0 55px oklch(80% 0.13 180 / 0.26);
+  --shadow-dialog: 0 8px 8px oklch(5% 0.02 265 / 0.5), 0 21px 21px oklch(5% 0.02 265 / 0.42), 0 55px 55px oklch(5% 0.02 265 / 0.34), inset 0 1px 0 oklch(96% 0.01 265 / 0.2);
 
-  /* Motion: state only, never decoration. */
+  /* Motion: 150 to 250 ms, state only, off under reduced motion. */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-micro: 120ms;
-  --dur-short: 220ms;
-  --dur-long: 420ms;
+  --dur-micro: 150ms;
+  --dur-short: 200ms;
+  --dur-long: 250ms;
 
   /* Layers. */
   --z-base: 1;
