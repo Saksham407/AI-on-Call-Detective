@@ -181,3 +181,23 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   and 30-node overlap checks, step sheets, keyboard focus, reduced motion and
   replay playback; new screenshots in `docs/screenshots/`.
 - Undo: `git revert 83a0859`
+
+## 12. Recolour console surroundings
+
+- Commit: `00abc47`
+- Change: added the surrounding panel palette tokens at golden-angle hues gold
+  85, sky 222.5 and rose 0, then recoloured only the top bar, incident rail,
+  verdict card, side sheets, buttons, legend, timeline and inner boxes while
+  leaving the map layout, nodes, paths, swatches and map background unchanged.
+  Added gold/rose/sky/teal inner-box bars, role-based text colours, and
+  distinct gold-check Approve, rose-cross Reject and sky-return Send back
+  buttons. Updated `design.md`, `tokens.css` and all screenshots.
+- Why it helps any platform: the panel palette is isolated from the map
+  tokens, so surroundings can change without touching map geometry or node
+  semantics, every surrounding text pair stays at WCAG AA, and the box and
+  button identities remain clear for any incident source.
+- Test: full suite `Ran 253 tests in 44.976s` (`OK`); `sloplint` 0 FAIL with
+  5 WARN for the requested side bars and gold main buttons; headless Chrome
+  checks confirmed the surrounding colours, button icons, box bars and
+  unchanged map colours at 1280x720.
+- Undo: `git revert 00abc47`

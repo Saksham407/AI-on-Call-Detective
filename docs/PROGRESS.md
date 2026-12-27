@@ -1,5 +1,74 @@
 # Progress
 
+## Surrounding panel recolour (2026-12-27)
+
+### Task
+
+Recolour only the surroundings on port 8501: top bar, incident rail, verdict
+card, side sheets, drawers, buttons, legend and timeline. Keep the layout, the
+map, its node and path colours and the map background exactly as they are. Do
+not change `agent/` or the API. Add the new palette as tokens in `tokens.css`
+and `design.md`, with golden-angle hues gold 85, sky 222.5 and rose 0, area
+ratio around the map 61.8 surface and card / 23.6 soft tints / 14.6 accents,
+box identities, role-based text colour, distinct Approve/Reject/Send back
+colour and icon, WCAG AA checks, closed/open screenshots, tests and commit.
+
+### What changed
+
+- `tokens.css`: added the surrounding panel palette while leaving every R8b
+  map token unchanged: `--panel-surface` `#24161A`, `--panel-card` `#332026`,
+  `--panel-edge` `#60444C`, `--panel-gold` `#E8C270`, `--panel-sky` `#82CAE3`,
+  `--panel-rose` `#E89FB5`, `--panel-teal` `#66CCBA`, `--panel-text` `#F2EEE6`,
+  `--panel-muted` `#C0BAAC`, soft tints `--panel-sky-tint` `#112228`,
+  `--panel-gold-tint` `#272114`, `--panel-rose-tint` `#2C1D21`,
+  `--panel-teal-tint` `#132320`, and the surrounding area ratio tokens.
+- `design.md`: added the surrounding panel recolour section with token hex
+  values and WCAG contrast ratios, box identities, text roles, button roles
+  and the unchanged-map note.
+- `ui/console/console.css`: appended surrounding-only recolour rules. Rail uses
+  a sky tint, verdict card a gold top edge, side sheet a rose top edge and
+  title; inner boxes use thin left bars: diff gold, risks rose, validation sky,
+  rollback teal. Headings gold, labels sky, body ivory, secondary muted.
+  Map node, path, swatch and background rules were left untouched.
+- `ui/console/console.js`: added the return icon, distinct Approve (gold check),
+  Reject (rose cross) and Send back (sky return) button classes and icons,
+  option-block bar classes, and rose ruled-out cause text.
+- `ui/console/index.html`: Replay investigation now uses the gold main button
+  style.
+- `docs/screenshots/`: regenerated all screenshots with the recoloured
+  surroundings, including panel closed (`01-map-1280x720.png`,
+  `06-map-1920x1080.png`) and panel open (`03-step1-sheet-1280x720.png`,
+  `07-step1-sheet-1920x1080.png`).
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 44.976s
+OK
+```
+
+`python -m py_compile ui/console_server.py ui/replay_store.py`,
+`node --check ui/console/console.js` and `node --check ui/console/map.js`
+passed. Hallmark `sloplint` reported `0 FAIL, 5 WARN` (the requested inner-box
+left bars and multiple gold main buttons account for the warnings).
+
+Browser checks at 1280x720 against the rebuilt Docker UI confirmed the new
+panel tokens resolve, rail background and sky top edge, verdict card gold top
+edge, side sheet rose top edge and title, gold confidence ring, sky labels,
+ivory body text, muted secondary text, gold Approve check button, rose Reject
+cross button, sky Send back return button, and the four inner-box left bars.
+Map checks confirmed unchanged map background, glow, node strokes and path
+stroke colours. No page scroll and no browser errors.
+
+### Still open
+
+- The fault lab on port 8502 remains design only.
+- Live model runs were not exercised; browser checks used clearly labelled
+  saved-job replay and synthetic 5/30-node replay fixtures.
+- The legacy Streamlit file `ui/app.py` remains kept but is not started.
+
 ## Map / Diagram incident stage rebuild (2026-12-27)
 
 ### Task
