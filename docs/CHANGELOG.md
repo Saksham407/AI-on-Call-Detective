@@ -287,3 +287,18 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   `signals_emitted: 0`; browser checks at 1280x720 and 1920x1080 showed zero
   label overlaps; agent-api cannot resolve demo-panel.
 - Undo: `git revert 468382a 6973d79`
+
+## 17. Leak-check wording cleanup
+
+- Commit: `7a7a5df`
+- Change: removed scenario identifiers and evaluation wording from
+  `docs/PROGRESS.md` and reworded the evaluation labels directory rule in
+  `AGENTS.md`; the platform leak tests and runtime copy were left unchanged.
+  Confirmed no connector allowed root covers those notes, but sanitized them
+  because the platform tests treat them as agent-visible.
+- Why it helps any platform: agent-visible notes no longer expose scenario
+  identifiers or evaluation wording while the leak checks keep their full
+  strength and scope.
+- Test: platform profile `14 passed in 20.76s`; root suite `Ran 259 tests in
+  61.313s` (`OK`).
+- Undo: `git revert 7a7a5df`

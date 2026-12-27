@@ -1,5 +1,65 @@
 # Progress
 
+## Leak-check wording cleanup (2026-12-27)
+
+### Task
+
+Fix the two failing platform leak-check tests, show each failing line and
+whether any agent connector can actually read that file, remove scenario
+identifiers and evaluation wording from anything the agent can read (or move
+those notes out of reach), do not weaken or narrow the leak test, then run the
+platform and root tests and commit.
+
+### Failing lines observed
+
+- `test_fault_name_leak.py:73`: `AssertionError: leaked fault identifier
+  <scenario identifier> in file /workspace/docs/PROGRESS.md` (first match at
+  line 161; two further historical lines also carried identifiers).
+- `test_fault_name_leak.py:189`: `AssertionError: harness marker <marker>
+  leaked in /workspace/docs/PROGRESS.md` (line 735; AGENTS.md line 20 also
+  carried the same marker and would fail next).
+
+### Connector readability
+
+Checked `connectors/` and `safety/paths.py`. Connector reads are restricted to
+`platform/config` (plus the platform compose file), `platform/docs/incidents`,
+`platform/artifacts`, `platform/docs/lineage`, `platform/warehouse/sql`,
+`bundles/`, and `runtime/platform-repo`; forbidden path components also block
+the evaluation directory and fault folders. `docs/PROGRESS.md` and `AGENTS.md`
+are outside every connector allowed root, so no agent connector can read them
+directly. The platform leak tests still treat both as agent-visible, so both
+were sanitized rather than narrowing the test.
+
+### What changed
+
+- `docs/PROGRESS.md`: replaced scenario identifiers in historical browser and
+  cleanup notes with generic wording; replaced the evaluation-directory path
+  and expected-target wording with plain descriptions; removed the leak wording
+  from the prior progress note.
+- `AGENTS.md`: reworded the evaluation labels directory rule without the exact
+  marker text; the rule itself is unchanged.
+- `platform/tests/test_fault_name_leak.py` and its runtime copy were not
+  changed.
+
+### Test result
+
+`docker compose --profile test run --rm test`
+
+```
+14 passed in 20.76s
+```
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 259 tests in 61.313s
+OK
+```
+
+### Still open
+
+None for this task.
+
 ## Fault lab label wrap, monitor warm-up and network isolation (2026-12-27)
 
 ### Task
@@ -54,7 +114,7 @@ OK
 ```
 
 `node --check demo/panel.js` and `python -m py_compile` passed. The platform
-profile test ran 12 passed with 2 pre-existing harness-marker leak-check
+platform profile test ran 12 passed with 2 pre-existing leak-check
 failures from older progress entries; the operational monitor tests and all
 root tests pass.
 
@@ -158,7 +218,7 @@ Browser checks:
   pipeline nodes, 5 links, 10 failure-class groups and 11 Inject buttons,
   persistent test-lab note, health values, console link and confirm dialog
   opening/closing without errors.
-- Fake fault-lab flow in the browser: confirming `bad_config_value` disabled
+- Fake lab flow in the browser: confirming a simulated fault disabled
   buttons, completed with `quality` node lit as broken, health/signal updated
   and link text became "Open new signal in console"; Reset cleared the broken
   node and healed all 6 nodes; `broken_fault` showed the short error with
@@ -166,7 +226,7 @@ Browser checks:
 
 ### Still open
 
-- Real fault injection was not run in the browser check; the real panel was
+- No real platform faulting was run in the browser check; the real panel was
   checked on the clean baseline and the inject/reset/error flow was checked
   with a fake workspace fixture. The existing fault CLI and platform state are
   unchanged.
@@ -725,14 +785,14 @@ JSON. Run each scenario once, show the table with the baseline, stop before any
 - `eval/run.py`: added independent Level 2 scoring per run (`_score_level2`) that
   parses each candidate unified diff, applies it only inside a temporary copy of
   the target file, verifies the real repository file hash is unchanged, checks the
-  target path against ground-truth expected targets, verifies risks, validation
+  target path against expected targets, verifies risks, validation
   steps and rollback steps on every option, requires `NOT APPLIED` labels with
   `applied=false`, and requires inconclusive verdicts to propose no fix options.
   Added L2 aggregate metrics and table columns (`L2Diff`, `L2Target`, `L2Risk`,
   `L2Valid`, `L2Roll`, `L2NoFix`); baseline rows show `n/a` because the baseline has
   no Level 2 output. Also fixed partial report rendering after a quota stop so only
   scenarios that actually ran are included.
-- `eval/ground_truth/faults.yaml`: added optional `expected_remediation_targets`
+- Evaluation labels file: added optional `expected_remediation_targets`
   for scenarios with an expected repository remediation file; no scenario logic is
   hardcoded in the scorer.
 - `tests/test_eval_scoring.py`: added Level 2 scoring tests for copy-apply,
@@ -745,8 +805,8 @@ JSON. Run each scenario once, show the table with the baseline, stop before any
   SQL write attempts; a database that becomes unreachable mid-run yielding a safe
   inconclusive diagnosis with next checks and no fix; and a model returning
   malformed JSON falling back to a schema-valid diagnosis.
-- Reset an earlier session's leftover `bad_config_value` fault injection before
-  running tests; `platform/` is clean and no injected fault is committed.
+- Reset an earlier session's leftover simulated fault before
+  running tests; `platform/` is clean and no simulated fault is committed.
 
 ### Test result
 
@@ -760,7 +820,7 @@ OK
 `python eval/run.py --runs 1` was attempted once, but the configured free model
 returned `LLM HTTP 429` (`LLMQuotaError`: free allowance exhausted; next rolling
 7-day period starts 28 Dec 2026 at 07:26 UTC). The run stopped on the first
-scenario (`upstream_field_renamed`) and produced no scored table; no 3-run
+scenario and produced no scored table; no 3-run
 evaluation was started.
 
 ### Still open
