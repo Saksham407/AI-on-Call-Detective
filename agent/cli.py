@@ -108,8 +108,18 @@ def main(argv=None):
     error = metadata.get("error") if isinstance(metadata, dict) else None
     if error:
         message = error.get("message") if isinstance(error, dict) else str(error)
+        error_type = str(error.get("type", "")).lower() if isinstance(error, dict) else ""
+        if "quota" in error_type:
+            print(f"ERROR: {message}", file=sys.stderr)
+            return 3
+        if "validation" in error_type:
+            print(
+                f"WARNING: invalid model output produced a labelled inconclusive diagnosis: {message}",
+                file=sys.stderr,
+            )
+            return 0
         print(f"ERROR: {message}", file=sys.stderr)
-        return 3 if isinstance(error, dict) and "quota" in str(error.get("type", "")).lower() else 1
+        return 1
     return 0
 
 

@@ -78,10 +78,12 @@ from agent.playbooks import (
 from agent.preflight import ensure_database_available
 from agent.prompts import PromptLibrary
 from agent.recommend import (
+    apply_probable_label,
     build_model_recommendation_options,
     build_recommendations,
     needs_model_recommendation,
     recommendation_risky_ids,
+    source_file_excerpts,
     summarize_recommendation_options,
     validate_recommendations,
 )
@@ -321,7 +323,30 @@ class IncidentAgent:
         self.upstream_inspected = False
         self.missing_run_references = []
         self.llm_errors = []
+        self.validation_errors = []
         self.model_successes = 0
+        self._skeptic_validation_error = None
+
+    def _validation_error_details(self, exc):
+        cause = getattr(exc, "cause", exc)
+        errors = list(getattr(cause, "errors", []) or [])
+        if not errors:
+            for attempt in getattr(cause, "attempts", []) or []:
+                if isinstance(attempt, dict) and attempt.get("error"):
+                    errors.append(attempt["error"])
+        return [redact_text(str(item))[:300] for item in errors[:5]]
+
+    def _is_invalid_model_output(self, exc):
+        cause = getattr(exc, "cause", exc)
+        if not isinstance(cause, LLMValidationError):
+            return False
+        errors = list(getattr(cause, "errors", []) or [])
+        if errors and all(
+            str(item).startswith(("LLMRequestError", "LLMConfigError", "LLMQuotaError"))
+            for item in errors
+        ):
+            return False
+        return True
 
     def _now(self):
         value = self.clock() if callable(self.clock) else utc_now()
@@ -2868,6 +2893,7 @@ class IncidentAgent:
         schema,
         extra_validator=None,
         is_diagnosis=False,
+        record_error=True,
     ):
         messages = self.prompts.messages(prompt_name, **variables)
         call_max_tokens = None
@@ -2880,14 +2906,16 @@ class IncidentAgent:
             prompt_estimate = estimate_tokens(
                 json.dumps(messages, sort_keys=True, default=str)
             )
-            if remaining - prompt_estimate < 256:
+            available_completion = remaining - prompt_estimate - 128
+            if available_completion < 512:
                 raise TokenBudgetExceeded(
                     f"insufficient reserved budget for final diagnosis "
-                    f"(remaining={remaining}, prompt_estimate={prompt_estimate})"
+                    f"(remaining={remaining}, prompt_estimate={prompt_estimate}, "
+                    f"available_completion={available_completion})"
                 )
             call_max_tokens = min(
                 int(self.settings.diagnosis_max_tokens),
-                max(256, remaining - prompt_estimate - 128),
+                available_completion,
             )
         elif state == "RECOMMEND":
             remaining = int(self.settings.token_budget) - self.tokens_used
@@ -2966,13 +2994,19 @@ class IncidentAgent:
                 "LLMQuotaError" in item or "quota" in item.lower() or "429" in item
                 for item in error_types
             )
-            self._record_llm_error(
-                state,
-                "LLMQuotaError" if quota else "LLMValidationError",
-                str(exc),
-                quota=quota,
-            )
-            raise ModelCallFailed(state, str(exc), cause=exc) from exc
+            details = self._validation_error_details(exc)
+            if details:
+                self.validation_errors = (self.validation_errors + details)[-10:]
+            detail = details[-1] if details else ""
+            message = str(exc) + (f": {detail}" if detail else "")
+            if quota or record_error:
+                self._record_llm_error(
+                    state,
+                    "LLMQuotaError" if quota else "LLMValidationError",
+                    message,
+                    quota=quota,
+                )
+            raise ModelCallFailed(state, message, cause=exc) from exc
         self.tokens_used += int(result.usage.total_tokens)
         self.model_successes += 1
         if result.model:
@@ -3779,7 +3813,14 @@ class IncidentAgent:
             )
         return None
 
-    def _fail_safe_diagnosis(self, reason, failed_state=None, error=None, stop_reason=None):
+    def _fail_safe_diagnosis(
+        self,
+        reason,
+        failed_state=None,
+        error=None,
+        stop_reason=None,
+        force_inconclusive=False,
+    ):
         now = self._now()
         timeline = self._timeline()
         onset = timeline[0]["timestamp"] if timeline else now
@@ -3787,8 +3828,13 @@ class IncidentAgent:
         details = self._failed_run_details()
         false_alarm_assessment = self._fallback_false_alarm_assessment()
         self.false_alarm_assessment = false_alarm_assessment
+        error_details = self._validation_error_details(error)
+        if error_details:
+            self.validation_errors = (self.validation_errors + error_details)[-10:]
+        if error_details and error_details[-1] not in str(reason):
+            reason = f"{reason}: {error_details[-1]}"
         deterministic_output = None
-        if self.model_successes > 0:
+        if self.model_successes > 0 and not force_inconclusive:
             try:
                 deterministic_output = self._evidence_based_output(
                     details=details,
@@ -3999,6 +4045,7 @@ class IncidentAgent:
                 root_cause_certainty=RootCauseCertainty.unknown,
                 error=self._primary_llm_error()
                 or {"type": "FailSafe", "message": redact_text(str(reason))[:500]},
+                validation_errors=list(self.validation_errors),
                 fallback=True,
                 fallback_reason=str(reason),
                 llm_successes=int(self.model_successes),
@@ -5067,18 +5114,31 @@ class IncidentAgent:
                 is_diagnosis=True,
             )
         except (TokenBudgetExceeded, ModelCallFailed, TokenBudgetReserveReached) as exc:
+            cause = getattr(exc, "cause", None)
+            skeptic_invalid_output = (
+                isinstance(exc, ModelCallFailed)
+                and self._is_invalid_model_output(exc)
+                and output.verdict != Verdict.inconclusive
+            )
+            if skeptic_invalid_output:
+                self._skeptic_validation_error = exc
             self._emit(
                 "SKEPTIC",
                 state="DIAGNOSE",
                 status="fallback",
                 decision_summary="Skeptic model call failed; keeping deterministic verification results.",
-                tokens=getattr(getattr(exc, "cause", None), "usage", TokenUsage()),
-                latency_ms=getattr(getattr(exc, "cause", None), "latency_ms", 0.0),
+                tokens=getattr(cause, "usage", TokenUsage()),
+                latency_ms=getattr(cause, "latency_ms", 0.0),
                 model=getattr(
-                    getattr(exc, "cause", None), "model", self.settings.model
+                    cause, "model", self.settings.model
                 ),
                 error={"type": type(exc).__name__, "message": redact_text(str(exc))[:300]},
-                attributes={"skeptic_attempted": True, "skeptic_call_failed": True},
+                attributes={
+                    "skeptic_attempted": True,
+                    "skeptic_call_failed": True,
+                    "skeptic_validation_failed": skeptic_invalid_output,
+                    "validation_errors": self._validation_error_details(exc),
+                },
             )
             return None
         self._emit(
@@ -5228,6 +5288,7 @@ class IncidentAgent:
                 root_cause_certainty=output.root_cause_certainty
                 or self.root_cause_certainty,
                 error=self._primary_llm_error(),
+                validation_errors=list(getattr(self, "validation_errors", [])),
                 fallback=bool(getattr(self, "_fallback_used", False)),
                 fallback_reason=str(getattr(self, "_fallback_reason", "") or ""),
                 llm_successes=int(getattr(self, "model_successes", 0)),
@@ -5238,7 +5299,7 @@ class IncidentAgent:
         validate_diagnosis(diagnosis, evidence_ids)
         return diagnosis
 
-    def _request_model_recommendation(self, diagnosis):
+    def _request_model_recommendation(self, diagnosis, roots=None):
         diagnosis_payload = diagnosis.model_dump(mode="json")
         diagnosis_payload.pop("evidence", None)
         evidence_payload = []
@@ -5264,18 +5325,30 @@ class IncidentAgent:
             permission_file = self.profile.get("remediation.permission_file")
             if permission_file:
                 remediation_profile["permission_file"] = permission_file
+        evidence_map = {
+            item.get("id"): item
+            for item in diagnosis.evidence
+            if isinstance(item, dict) and item.get("id")
+        }
+        cited_files = source_file_excerpts(
+            diagnosis,
+            evidence_map,
+            roots or [],
+        )
         context = wrap_untrusted(
             {
                 "diagnosis": diagnosis_payload,
                 "evidence": evidence_payload,
+                "cited_source_files": cited_files,
                 "lineage": self._lineage_digest(),
                 "profile_remediation": remediation_profile,
                 "known_evidence_ids": [
                     item.get("id") for item in diagnosis.evidence if isinstance(item, dict)
                 ],
                 "note": (
-                    "Deterministic recommender rules did not fit this unfamiliar cause; "
-                    "propose a read-only option from the cited evidence."
+                    "Deterministic recommender rules did not fit this cause or returned "
+                    "only escalate; propose a read-only fix from the cited source files "
+                    "when the cited mechanism supports one."
                 ),
             }
         )
@@ -5284,6 +5357,7 @@ class IncidentAgent:
             "recommend",
             {"context_json": json.dumps(context, indent=2, sort_keys=True, default=str)},
             ModelRecommendationOutput,
+            record_error=False,
         )
 
     def _missing_signal_run_references(self):
@@ -5461,10 +5535,12 @@ class IncidentAgent:
                 flagged_evidence_ids=self.flagged_evidence_ids,
                 incident=self.incident,
             )
-            if needs_model_recommendation(diagnosis, options):
+            if needs_model_recommendation(diagnosis, options, diagnosis_evidence):
                 info["model_fallback_attempted"] = True
                 try:
-                    model_result = self._request_model_recommendation(diagnosis)
+                    model_result = self._request_model_recommendation(
+                        diagnosis, roots=roots
+                    )
                     model_options = build_model_recommendation_options(
                         model_result.value,
                         diagnosis,
@@ -5495,6 +5571,9 @@ class IncidentAgent:
                     if safe_model_options:
                         merged = []
                         for index, item in enumerate(safe_model_options[:3], start=1):
+                            item = apply_probable_label(
+                                item, diagnosis, diagnosis_evidence
+                            )
                             if item.id == f"opt-{index}":
                                 merged.append(item)
                             else:
@@ -5626,6 +5705,8 @@ class IncidentAgent:
         self.flagged_evidence_ids = set()
         self.rejected_write_attempts = []
         self.missing_run_references = []
+        self.validation_errors = []
+        self._skeptic_validation_error = None
         self._wall_started_monotonic = time.monotonic()
         self.loop_backs = 0
         if self.human_guidance:
@@ -5688,7 +5769,10 @@ class IncidentAgent:
                     raise AgentError(f"unknown state: {self.state}")
             except ModelCallFailed as exc:
                 cause = exc.cause
-                if not any(
+                quota_error = isinstance(cause, LLMQuotaError)
+                if (
+                    quota_error or exc.state not in ("EVALUATE", "RECOMMEND")
+                ) and not any(
                     item.get("state") == exc.state
                     and item.get("message") == redact_text(str(exc))[:500]
                     for item in self.llm_errors
@@ -5696,10 +5780,10 @@ class IncidentAgent:
                     self._record_llm_error(
                         exc.state,
                         "LLMQuotaError"
-                        if isinstance(cause, LLMQuotaError)
+                        if quota_error
                         else "LLMValidationError",
                         str(exc),
-                        quota=isinstance(cause, LLMQuotaError),
+                        quota=quota_error,
                     )
                 self._emit(
                     exc.state,
@@ -5715,6 +5799,15 @@ class IncidentAgent:
                         "errors": [redact_text(str(item))[:300] for item in getattr(cause, "errors", [])],
                     },
                 )
+                if exc.state == "PLAN_TESTS" and self._is_invalid_model_output(exc):
+                    return self._fail_safe_diagnosis(
+                        "PLAN_TESTS model output invalid after retry; "
+                        "building an inconclusive diagnosis from gathered evidence",
+                        failed_state=exc.state,
+                        error=exc,
+                        stop_reason="model_validation_failed",
+                        force_inconclusive=True,
+                    )
                 if exc.state in ("PLAN_TESTS", "EVALUATE"):
                     self.stopped_reason = f"{exc.state.lower()}_model_failed"
                     self.planned_tool = None
@@ -6286,6 +6379,7 @@ class IncidentAgent:
             {"context_json": json.dumps(context, indent=2, sort_keys=True, default=str)},
             EvaluateOutput,
             extra_validator=self._validate_evaluate,
+            record_error=False,
         )
         evaluations = {}
         temporal_only_blocked = []
@@ -6723,6 +6817,17 @@ class IncidentAgent:
             },
         )
         skeptic = self._run_skeptic(output, report)
+        if self._skeptic_validation_error is not None:
+            error = self._skeptic_validation_error
+            self._skeptic_validation_error = None
+            return self._fail_safe_diagnosis(
+                "SKEPTIC model output invalid after retry; "
+                "building an inconclusive diagnosis from gathered evidence",
+                failed_state="SKEPTIC",
+                error=error,
+                stop_reason="model_validation_failed",
+                force_inconclusive=True,
+            )
         skeptic_review = {
             "root_contradictions": 0,
             "ignored_objections": 0,

@@ -14,6 +14,7 @@ class ServiceHealthConnector(Connector):
             "service": {"type": "string"},
             "status": {"type": "string"},
             "since": {"type": "string"},
+            "until": {"type": "string"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
             "source": {"type": "string", "enum": ["auto", "db", "file"]},
         },
@@ -62,6 +63,9 @@ class ServiceHealthConnector(Connector):
         if arguments.get("since") is not None and checked_col:
             clauses.append(f"{checked_col} >= {ph}")
             params.append(arguments["since"])
+        if arguments.get("until") is not None and checked_col:
+            clauses.append(f"{checked_col} <= {ph}")
+            params.append(arguments["until"])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         select_columns = [
             self.profile.sql_identifier(item, item)

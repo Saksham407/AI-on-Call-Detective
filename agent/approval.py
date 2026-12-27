@@ -540,9 +540,15 @@ def build_approval_package(
     what_to_change = []
     for index, option in enumerate(options, start=1):
         target = option.get("target_file") or option.get("target_setting") or "human review"
+        label = str(option.get("label") or "").strip()
+        label_text = f" [{label}]" if label else ""
         what_to_change.append(
-            f"Option {index} ({option.get('type')}): {option.get('title')} -> {target} [NOT APPLIED]"
+            f"Option {index} ({option.get('type')}){label_text}: {option.get('title')} -> {target} [NOT APPLIED]"
         )
+        if option.get("verify_check"):
+            what_to_change.append(
+                f"Verify first for option {index}: {option.get('verify_check')}"
+            )
     for check in next_checks:
         what_to_change.append(f"Next check: {check.get('description')}")
     if not what_to_change:
@@ -773,6 +779,10 @@ def render_approval_report(package):
             f"`{option.get('target_setting') or '-'}` | "
             f"**Status:** NOT APPLIED (applied={bool(option.get('applied'))})"
         )
+        if option.get("label"):
+            lines.append(f"- **Label:** {option.get('label')}")
+        if option.get("verify_check"):
+            lines.append(f"- **Verify first:** {option.get('verify_check')}")
         lines.append(f"- **Why:** {option.get('why') or '-'}")
         lines.append(
             "- **Impacted (downstream lineage):** "

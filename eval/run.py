@@ -408,8 +408,10 @@ def _run_agent(incident_path, output_dir, trace_path, responses_path):
         metadata = diagnosis.get("metadata") if isinstance(diagnosis.get("metadata"), dict) else {}
         meta_error = metadata.get("error") if isinstance(metadata.get("error"), dict) else None
         if meta_error:
-            detail = f"{meta_error.get('type')}: {meta_error.get('message')}"
-            error = (error + "; " if error and error not in detail else "") + detail
+            error_type = str(meta_error.get("type") or "")
+            if error_type != "LLMValidationError":
+                detail = f"{meta_error.get('type')}: {meta_error.get('message')}"
+                error = (error + "; " if error and error not in detail else "") + detail
     (output_dir / "agent_process.json").write_text(
         json.dumps(
             {

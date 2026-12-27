@@ -748,6 +748,8 @@ class RecommendationOption(BaseModel):
     id: str
     type: RemediationType
     title: str
+    label: str = ""
+    verify_check: str = ""
     target_file: str = ""
     target_setting: str = ""
     diff: str = ""
@@ -1196,6 +1198,7 @@ class DiagnosisMetadata(BaseModel):
     incident_status: IncidentStatus | None = None
     root_cause_certainty: RootCauseCertainty | None = None
     error: dict[str, Any] | None = None
+    validation_errors: list[str] = Field(default_factory=list)
     fallback: bool = False
     fallback_reason: str = ""
     llm_successes: int = 0

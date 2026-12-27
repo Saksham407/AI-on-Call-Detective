@@ -24,6 +24,7 @@ from agent.schemas import (
 )
 from agent.verifier import evidence_quote_supported, evidence_search_text
 from safety.injection import detect_instruction_like
+from safety.masking import redact_text
 from safety.paths import has_traversal, is_forbidden_relative_path, read_text_readonly
 
 NOT_APPLIED = "NOT APPLIED"
@@ -43,6 +44,282 @@ UNSAFE_DIFF = (
 
 def _normalize(value):
     return re.sub(r"\s+", " ", str(value or "").strip().strip("\"'`")).lower()
+
+
+def _mechanism_text(diagnosis):
+    root = diagnosis.root_cause
+    parts = [
+        root.summary,
+        root.component,
+        root.mechanism,
+        root.trigger,
+        getattr(diagnosis, "decision_summary", ""),
+    ]
+    for asset in getattr(diagnosis, "affected_assets", []) or []:
+        parts.extend([asset.asset, asset.impact])
+    return " ".join(str(item or "") for item in parts).lower()
+
+
+def _normalize_relative_path(value):
+    text = str(value or "").strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text.lstrip("/")
+
+
+def _evidence_paths(value):
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list):
+        return [str(item) for item in value if str(item or "").strip()]
+    return []
+
+
+def cited_source_files(diagnosis, evidence_store=None):
+    paths = []
+    items = list(diagnosis.evidence or [])
+    if not items and isinstance(evidence_store, dict):
+        items = list(evidence_store.values())
+    for evidence in items:
+        if not isinstance(evidence, dict):
+            continue
+        source = str(evidence.get("source") or "").strip().lower()
+        content = _unwrap_content(evidence)
+        arguments = evidence.get("arguments") if isinstance(evidence.get("arguments"), dict) else {}
+        candidates = []
+        if source == "git_diff":
+            candidates.extend(_evidence_paths(content.get("paths")))
+            candidates.extend(_evidence_paths(content.get("path")))
+            candidates.extend(_evidence_paths(content.get("files")))
+            candidates.extend(_evidence_paths(arguments.get("path")))
+        elif source == "config":
+            path = content.get("path") or arguments.get("name") or arguments.get("path")
+            if path and not (content.get("files") and not content.get("data")):
+                candidates.append(path)
+        elif source == "git_history":
+            for key in ("paths", "files", "changed_files", "path"):
+                candidates.extend(_evidence_paths(content.get(key)))
+        elif source == "lineage":
+            for section in ("datasets", "sources"):
+                for entry in content.get(section) or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    for key in ("transform_file", "loaded_by", "schema_file", "path", "file"):
+                        candidates.extend(_evidence_paths(entry.get(key)))
+                    written_by = entry.get("written_by")
+                    candidates.extend(_evidence_paths(written_by))
+        for candidate in candidates:
+            normalized = _normalize_relative_path(candidate)
+            if (
+                not normalized
+                or has_traversal(normalized)
+                or is_forbidden_relative_path(normalized)
+            ):
+                continue
+            if normalized not in paths:
+                paths.append(normalized)
+    return paths
+
+
+CODE_SOURCE_SUFFIXES = (
+    ".py",
+    ".sql",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".java",
+    ".go",
+    ".rb",
+    ".rs",
+    ".cs",
+    ".php",
+    ".sh",
+    ".scala",
+    ".kt",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".swift",
+)
+
+
+def cited_code_files(diagnosis, evidence_store=None):
+    return [
+        path
+        for path in cited_source_files(diagnosis, evidence_store)
+        if path.lower().endswith(CODE_SOURCE_SUFFIXES)
+    ]
+
+
+def _path_in_cited_files(target_file, cited_files):
+    target = _normalize_relative_path(target_file)
+    if not target:
+        return False
+    for cited in cited_files:
+        if (
+            target == cited
+            or target.endswith("/" + cited)
+            or cited.endswith("/" + target)
+        ):
+            return True
+    return False
+
+
+def source_file_excerpts(diagnosis, evidence_store=None, roots=None, max_chars=3000):
+    excerpts = {}
+    for relative in cited_source_files(diagnosis, evidence_store):
+        for root in roots or []:
+            try:
+                base = Path(root).resolve()
+                candidate = (base / relative).resolve()
+                candidate.relative_to(base)
+            except Exception:
+                continue
+            if not candidate.is_file():
+                continue
+            try:
+                text = candidate.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            payload = redact_text(text)
+            if len(payload) > max_chars:
+                payload = payload[:max_chars] + "...[truncated]"
+            excerpts[relative] = payload
+            break
+    return excerpts
+
+
+def _config_option_addresses_mechanism(diagnosis, candidate):
+    text = _mechanism_text(diagnosis)
+    leaf = candidate.setting_path.split(".")[-1]
+    basename = candidate.config_path.replace("\\", "/").rsplit("/", 1)[-1]
+    needles = [
+        candidate.config_path,
+        basename,
+        candidate.setting_path,
+        leaf,
+    ]
+    for value in (candidate.current_value, candidate.previous_value):
+        token = str(value or "").strip()
+        if len(token) >= 3 and any(char.isalpha() for char in token):
+            needles.append(token)
+    if any(len(str(item)) >= 2 and str(item).lower() in text for item in needles):
+        return True
+    if diagnosis.failure_domain in (
+        FailureDomain.infrastructure_config_change,
+        FailureDomain.gcp_service_config,
+    ):
+        return any(
+            term in text
+            for term in (
+                "config",
+                "setting",
+                "threshold",
+                "parameter",
+                "configuration change",
+                "changed value",
+            )
+        )
+    return False
+
+
+def _permission_mechanism_addresses(diagnosis, record=None):
+    if diagnosis.failure_domain != FailureDomain.auth_permissions_connectivity:
+        return False
+    root_text = (
+        f"{diagnosis.root_cause.component} {diagnosis.root_cause.summary} "
+        f"{diagnosis.root_cause.mechanism}"
+    ).lower()
+    strong_terms = (
+        "permission",
+        "privilege",
+        "insufficientprivilege",
+        "grant",
+        "revoked",
+        "access denied",
+        "role",
+    )
+    if not any(term in root_text for term in strong_terms):
+        return False
+    if record is not None:
+        table = str(record.get("table") or "").lower()
+        role = str(record.get("role") or "").lower()
+        if (table and table in root_text) or (role and role in root_text):
+            return True
+        return False
+    return True
+
+
+def _permission_record_score(record, diagnosis):
+    root_text = (
+        f"{diagnosis.root_cause.component} {diagnosis.root_cause.summary} "
+        f"{diagnosis.root_cause.mechanism}"
+    ).lower()
+    table = str(record.get("table") or "").lower()
+    role = str(record.get("role") or "").lower()
+    missing = [str(item).upper() for item in record.get("missing") or []]
+    score = 0
+    if table and table in root_text:
+        score += 4
+    if role and role in root_text:
+        score += 2
+    privilege_words = {
+        "INSERT": ("insert", "load", "write"),
+        "UPDATE": ("update", "modify"),
+        "SELECT": ("select", "read"),
+        "DELETE": ("delete", "remove"),
+    }
+    for privilege in missing:
+        if privilege.lower() in root_text:
+            score += 3
+        for word in privilege_words.get(privilege, ()):
+            if word in root_text:
+                score += 2
+    return score
+
+
+def _verify_first_check(diagnosis, evidence_store=None):
+    for gap in diagnosis.missing_evidence or []:
+        text = str(gap.how_to_get or gap.description or "").strip()
+        if text:
+            return text[:260]
+    root = diagnosis.root_cause
+    mechanism = str(root.mechanism or root.summary or "").strip()
+    component = str(root.component or "").strip()
+    quote = str(root.evidence_quote or "").strip()
+    check = f"Confirm before applying that {mechanism} is present in {component or 'the affected component'}"
+    if quote:
+        check += f" (cited evidence: {quote[:120]})"
+    return check[:300]
+
+
+def apply_probable_label(option, diagnosis, evidence_store=None):
+    if (
+        diagnosis.verdict != Verdict.probable
+        or option.type not in FIX_TYPES
+        or not option.safe
+        or option.diff_withheld
+    ):
+        return option
+    check = option.verify_check or _verify_first_check(diagnosis, evidence_store)
+    validation_steps = list(option.validation_steps or [])
+    if validation_steps:
+        if not validation_steps[0].lower().startswith("verify first"):
+            validation_steps[0] = f"Verify first ({check}): {validation_steps[0]}"
+    else:
+        validation_steps = [f"Verify first: {check}"]
+    title = option.title
+    if not title.lower().startswith("verify first"):
+        title = f"Verify first: {title}"
+    update = {
+        "label": "verify first",
+        "verify_check": check,
+        "title": title,
+        "validation_steps": validation_steps,
+    }
+    return option.model_copy(update=update)
 
 
 def _unique(items):
@@ -1051,6 +1328,8 @@ def _build_config_option(
     root_ids, root_preferred = _root_context(diagnosis, evidence_store)
     run_ids = _run_history_evidence_ids(diagnosis)
     for candidate in candidates:
+        if not _config_option_addresses_mechanism(diagnosis, candidate):
+            continue
         real_path, original_text = _locate_target_file(candidate.config_path, roots)
         if original_text is None:
             continue
@@ -1367,17 +1646,17 @@ def _build_permission_option(
     option_id,
 ):
     records = _permission_records(diagnosis, evidence_store)
-    if not records:
+    if not records or not _permission_mechanism_addresses(diagnosis):
         return None
-    root_text = (
-        f"{diagnosis.root_cause.component} {diagnosis.root_cause.summary} "
-        f"{diagnosis.root_cause.mechanism}"
-    ).lower()
-    record = records[0]
-    for item in records:
-        if item["table"].lower() in root_text or item["role"].lower() in root_text:
-            record = item
-            break
+    relevant_records = [
+        item for item in records if _permission_mechanism_addresses(diagnosis, item)
+    ]
+    if not relevant_records:
+        return None
+    record = max(
+        relevant_records,
+        key=lambda item: _permission_record_score(item, diagnosis),
+    )
     role = record["role"]
     table = record["table"]
     privilege = _choose_privilege(record, diagnosis, evidence_store, profile)
@@ -2292,7 +2571,7 @@ def recommendation_risky_ids(diagnosis, flagged_evidence_ids=None):
     )
 
 
-def needs_model_recommendation(diagnosis, options):
+def needs_model_recommendation(diagnosis, options, evidence_store=None):
     if diagnosis.verdict not in (Verdict.confirmed, Verdict.probable):
         return False
     if any(not option.safe for option in options or []):
@@ -2307,7 +2586,9 @@ def needs_model_recommendation(diagnosis, options):
         FailureDomain.data_quality,
         FailureDomain.auth_permissions_connectivity,
     }
-    return diagnosis.failure_domain not in familiar_domains
+    if diagnosis.failure_domain not in familiar_domains:
+        return True
+    return bool(cited_code_files(diagnosis, evidence_store))
 
 
 def summarize_recommendation_options(options, next_checks, inconclusive=None):
@@ -2457,6 +2738,19 @@ def _build_model_option(
     if not target_file and not target_setting:
         return None
     if proposal.target_file and not target_file:
+        return None
+    cited_files = cited_source_files(diagnosis, evidence_store)
+    if (
+        option_type in FIX_TYPES
+        and option_type != RemediationType.permission
+        and cited_files
+        and target_file
+        and not _path_in_cited_files(target_file, cited_files)
+    ):
+        return None
+    if option_type == RemediationType.permission and not _permission_mechanism_addresses(
+        diagnosis
+    ):
         return None
     provided = [
         citation
@@ -2650,6 +2944,7 @@ def _build_model_option(
         diff_withheld=withheld,
         temp_copy_check=temp_check,
     )
+    option = apply_probable_label(option, diagnosis, evidence_store)
     try:
         validate_recommendations([option], [], diagnosis, evidence_store)
     except Exception:
@@ -2740,6 +3035,12 @@ def build_recommendations(
                 options, next_checks, inconclusive=True
             ),
         )
+    if diagnosis.verdict in (Verdict.no_incident, Verdict.false_alarm):
+        validate_recommendations([], [], diagnosis, evidence)
+        info = summarize_recommendation_options([], [], inconclusive=False)
+        info["no_action"] = True
+        info["recommended_action"] = "no action"
+        return ([], [], info)
     options = []
     if diagnosis.verdict not in (Verdict.no_incident, Verdict.false_alarm):
         config_option = _build_config_option(
@@ -2819,11 +3120,18 @@ def build_recommendations(
             "opt-1",
         )
         options = [escalate_option] if escalate_option is not None else unsafe_proposals[:1]
-    options = options[:3]
+    options = [
+        apply_probable_label(item, diagnosis, evidence)
+        for item in options[:3]
+    ]
     next_checks = []
     validate_recommendations(options, next_checks, diagnosis, evidence)
+    info = summarize_recommendation_options(options, next_checks, inconclusive=False)
+    if diagnosis.verdict in (Verdict.no_incident, Verdict.false_alarm):
+        info["no_action"] = True
+        info["recommended_action"] = "no action"
     return (
         options,
         next_checks,
-        summarize_recommendation_options(options, next_checks, inconclusive=False),
+        info,
     )
