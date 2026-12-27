@@ -201,3 +201,24 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   checks confirmed the surrounding colours, button icons, box bars and
   unchanged map colours at 1280x720.
 - Undo: `git revert 00abc47`
+
+## 13. Map layout polish
+
+- Commit: `f62d71d`
+- Change: kept the recolour palette unchanged and polished the map stage:
+  data-built node headlines with small captions, 55/70/89px nodes, 16px
+  headlines (14px in dense Explore), three-line wrapping with no ellipsis,
+  grouped "N exhibits" nodes under each cause that open the side sheet, plain
+  one-sentence What broke / Why in the verdict card with old/new and
+  observed/expected values, long IDs moved to the side sheet, confidence once
+  as High and the ring, rail messages in flow, shortened rail cards, visible
+  legend in dense mode, and centred safe-area camera fit.
+- Why it helps any platform: the map reads directly from generic diagnosis
+  check/change fields, shows missing fields honestly, keeps the stage usable
+  at 1280x720, 1366x650 and 1920x1080, and reduces evidence clutter without
+  changing any colour tokens.
+- Test: full suite `Ran 253 tests in 54.413s` (`OK`); `sloplint` 0 FAIL with
+  5 WARN for the requested bars/buttons; browser checks at all three sizes
+  plus 5/30-node overlap checks passed with no browser errors; new closed/open
+  screenshots in `docs/screenshots/`.
+- Undo: `git revert f62d71d`

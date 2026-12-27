@@ -1,5 +1,77 @@
 # Progress
 
+## Map layout polish (2026-12-27)
+
+### Task
+
+Keep the recolour palette exactly as it is, polish the map layout on port 8501
+without redesigning it or changing `agent/`: put the no-live-signals message in
+the rail flow, shorten rail cards to title, verdict and time, build node
+headlines from diagnosis data with captions, make verdict sentences plain and
+fully visible with old/new and observed/expected values, move long IDs into
+the side sheet, show confidence once as level and ring, enlarge nodes by about
+1.618 and labels to at least 16px, centre the map in free space, keep legend
+and timeline visible at 1280x720, 1366x650 and 1920x1080, and group evidence
+under each cause into one "N exhibits" node when Explore is on.
+
+### What changed
+
+- `ui/console/console.js`: added data-derived diagnosis facts for check name,
+  observed/expected values, comparison, setting, old/new values and cleaned
+  one-sentence What broke / Why text; strips long run/commit/incident IDs from
+  card and node text and puts job/trace IDs into the side sheet. Node
+  headlines now show what failed, the deciding check, and the change with
+  captions; missing fields say they are not recorded instead of inventing
+  them. Evidence is grouped per owner into one "N exhibits" node that opens
+  the side sheet with its exhibit list. Rail case cards now show only a plain
+  title, verdict and time; signal cards are shortened to title and time.
+- `ui/console/map.js`: enlarged nodes to 55 / 70 / 89px (1.272 steps, about
+  1.618 times the previous sizes), widened row pitches, added caption and
+  three-line headline wrapping with no ellipsis, switched dense 14px labels to
+  Explore-only, removed double camera padding and kept the map centred in the
+  free space left of the verdict card.
+- `ui/console/console.css`: scoped the rail state slot back into normal flow
+  so the no-live-signals block never overlaps cards; kept the legend visible
+  in dense mode; unclamped verdict sentences; set headline labels to 16px and
+  14px in dense Explore, captions/counts to 14px.
+- `tokens.css` and `design.md`: updated node size tokens to 55 / 70 / 89px and
+  documented the grouped evidence and headline rules. No colour tokens or
+  recolour CSS values were changed.
+- `docs/screenshots/`: new closed/open captures at 1280x720, 1366x650 and
+  1920x1080 plus Explore and inconclusive captures.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 54.413s
+OK
+```
+
+`python -m py_compile ui/console_server.py ui/replay_store.py`,
+`node --check ui/console/console.js` and `node --check ui/console/map.js`
+passed. Hallmark `sloplint` remained `0 FAIL, 5 WARN` for the requested side
+bars and filled buttons.
+
+Browser checks at 1280x720, 1366x650 and 1920x1080 confirmed no page scroll,
+legend and timeline fully inside the viewport both closed and open, verdict
+card fully inside the map stage, one-sentence What broke / Why fully visible
+with old/new and observed/expected values, no long IDs in the card, confidence
+shown once as High plus the ring with no ring text, and no overlap between the
+no-live-signals message and rail cards. Node headlines measured 16px default
+and 14px in Explore dense mode, with at most three wrapped lines and no
+ellipsis. Explore grouped the saved job evidence into 4 / 2 / 9 exhibit
+nodes; clicking "4 exhibits" opened a sheet with 4 exhibits. Overlap checks
+with 5-node and 30-node fixtures passed with no node or verdict-card overlaps.
+
+### Still open
+
+- The fault lab on port 8502 remains design only.
+- Live model runs were not exercised; browser checks used clearly labelled
+  saved-job replay and synthetic 5/30-node fixtures.
+- The legacy Streamlit file `ui/app.py` remains kept but is not started.
+
 ## Surrounding panel recolour (2026-12-27)
 
 ### Task
