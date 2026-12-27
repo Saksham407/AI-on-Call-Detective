@@ -290,7 +290,7 @@ and how to undo it. Undo one entry with `git revert <commit>`.
 
 ## 17. Leak-check wording cleanup
 
-- Commit: `7a7a5df`
+- Commit: `b017ec9`
 - Change: removed scenario identifiers and evaluation wording from
   `docs/PROGRESS.md` and reworded the evaluation labels directory rule in
   `AGENTS.md`; the platform leak tests and runtime copy were left unchanged.
@@ -301,4 +301,4 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   strength and scope.
 - Test: platform profile `14 passed in 20.76s`; root suite `Ran 259 tests in
   61.313s` (`OK`).
-- Undo: `git revert 7a7a5df`
+- Undo: `git revert b017ec9`
