@@ -245,3 +245,26 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   decision seal, hidden-tab pause and New signals auto-refresh; measured
   60.1 fps for 21 nodes and 60.6 fps for 30 nodes in GPU headless Chrome.
 - Undo: `git revert ebba958 1e57ec8`
+
+## 15. Running-state console text and rebuilt fault lab
+
+- Commits: `98e23de`, `734d9bf`
+- Change: while a 8501 job is running, the verdict card, job card and map
+  headline show "Investigating" with the current step instead of "Not reported"
+  or "not recorded", and confidence is shown as High / Medium / Low (Pending
+  while unavailable) with no percentage or score text. Rebuilt port 8502 as a
+  stdlib HTML test lab in the same warm-panel/blue-background design family,
+  with a persistent "breaks the pipeline on purpose / agent cannot reach it"
+  note, connected 6-node SVG pipeline that lights the broken stage and heals
+  on reset, health, failure-class grouped faults, confirm-before-inject,
+  Reset, live plain progress, console new-signal link, disabled buttons while
+  busy, and short errors with folded details. Fault CLI logic and agent/API
+  are unchanged.
+- Why it helps any platform: running states are honest and plain instead of
+  showing missing-field fallbacks; the test lab uses generic fault metadata
+  and pipeline artifacts, stays isolated from the agent, and makes injections,
+  recovery and new signals observable without touching fault logic.
+- Test: full suite `Ran 258 tests in 61.484s` (`OK`); browser checks verified
+  running-state text on 8501 and the 8502 baseline plus fake inject, reset,
+  heal and error flows at 1280x720 with no page scroll and no console errors.
+- Undo: `git revert 734d9bf 98e23de`

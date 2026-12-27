@@ -1,5 +1,99 @@
 # Progress
 
+## Running-state console text and rebuilt fault lab (2026-12-27)
+
+### Task
+
+On port 8501 show "Investigating" with the current step instead of "Not
+reported" or "not recorded" while a job runs, and show confidence as High,
+Medium or Low, never as a percentage. Rebuild the demo panel on port 8502 in
+the same design family from `design.md` and `tokens.css` (warm panels, blue
+map background, calm animation), clearly a test lab with a persistent note
+that it breaks the pipeline on purpose and the agent cannot reach it. Draw the
+pipeline as connected nodes, light up the part each injected fault breaks,
+heal on reset, no page scroll at 1280x720, pipeline health, faults grouped by
+failure class, one Inject button each with confirmation, Reset, live plain
+progress, link to the new signal in the console, disabled buttons while a job
+runs, short errors with folded details, isolated from the agent with
+credentials unchanged, and no fault logic or agent changes.
+
+### What changed
+
+- `ui/console/console.js` and `map.js` (commit `98e23de`): added
+  `currentRunStep` and running-state diagnosis facts so a running job shows
+  "Investigating" with its current step in the verdict card, job card, and map
+  root/cause headline; replaced running fallbacks with the current step and a
+  pending recommendation message; confidence renders as High / Medium / Low
+  (or Pending while not available) with no percentage or score text; live
+  trace events update the running step, map headline and card.
+- `demo/panel_server.py` and `demo/panel_state.py`: new stdlib server and
+  isolated job state for port 8502. It reads fault metadata from
+  `faults/cli.py` with AST, runs the existing `faults/cli.py inject|reset`
+  unchanged in a background thread, exposes `/api/panel/state`,
+  `/api/panel/inject` and `/api/panel/reset`, rejects concurrent jobs with
+  409, tracks plain-language phases from fault state and pipeline artifacts,
+  and returns health, latest signal, pipeline node/edge definitions and short
+  error plus details. It never calls the agent API and does not change
+  credentials.
+- `demo/panel.html`, `demo/panel.css`, `demo/panel.js`: rebuilt warm-panel,
+  blue-background test lab with the persistent note, 6-node connected SVG
+  pipeline that lights the affected stage on injection and heals on reset,
+  pipeline health, two-column failure-class fault groups, per-fault Inject
+  buttons with a confirm dialog, Reset, live progress, short error with
+  folded details, new-signal link to the console, disabled buttons while busy
+  and a 1280x720 no-scroll layout. Dynamic content uses textContent only.
+- `demo/Dockerfile` and `demo/requirements.txt`: container now runs
+  `python /app/demo/panel_server.py` with standard library only, copying
+  `tokens.css` and local fonts for the shared design family.
+- `tests/test_demo_panel.py`: 5 tests for static assets and safety, fault
+  grouping/pipeline metadata, background inject and busy conflict, reset
+  clearing active fault, and short error with preserved details.
+- `docs/screenshots/09-fault-lab-1280x720.png`: new fault lab capture.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 258 tests in 61.484s
+OK
+```
+
+`node --check` passed on `ui/console/console.js` and `demo/panel.js`;
+`python -m py_compile` passed on the new panel modules. The demo panel
+container was rebuilt and started healthy on 8502.
+
+Browser checks:
+
+- 8501 with a fake running-job API: verdict card showed
+  "Investigating / Step: GATHER / Confidence Pending", What broke used the
+  symptom, Why showed "Investigating: GATHER", What to change showed the
+  pending recommendation message, with no "Not reported", no "not recorded"
+  and no percentage; map root headline and job card also showed
+  "Investigating: GATHER".
+- 8502 at 1280x720: document scroll equals viewport (no page scroll), warm
+  panel background and gold heading on the blue map background, 6 connected
+  pipeline nodes, 5 links, 10 failure-class groups and 11 Inject buttons,
+  persistent test-lab note, health values, console link and confirm dialog
+  opening/closing without errors.
+- Fake fault-lab flow in the browser: confirming `bad_config_value` disabled
+  buttons, completed with `quality` node lit as broken, health/signal updated
+  and link text became "Open new signal in console"; Reset cleared the broken
+  node and healed all 6 nodes; `broken_fault` showed the short error with
+  Details folded and preserved both output lines.
+
+### Still open
+
+- Real fault injection was not run in the browser check; the real panel was
+  checked on the clean baseline and the inject/reset/error flow was checked
+  with a fake workspace fixture. The existing fault CLI and platform state are
+  unchanged.
+- The legacy `demo/panel.py` Streamlit file remains for reference but is no
+  longer started; `ui/app.py` likewise remains.
+- The fault lab's active fault is kept in server memory for the current
+  process; a restart returns to showing pipeline health from disk without a
+  named active fault.
+
 ## Neural Explore, New signals, map animations and Calm mode (2026-12-27)
 
 ### Task
