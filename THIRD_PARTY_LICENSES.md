@@ -40,3 +40,12 @@ Container base images and services:
 | `python:3.12-slim` image | PSF-2.0 and Debian package licences |
 | Git (installed in the agent image) | GPL-2.0-only |
 | PostgreSQL database service | PostgreSQL Licence |
+
+Bundled fonts and design tooling:
+
+| Component | Licence | Used by |
+| --- | --- | --- |
+| Familjen Grotesk (`fonts/familjen-grotesk-latin.woff2`) | SIL Open Font License 1.1, `fonts/OFL-FamiljenGrotesk.txt` | Display and case heads in `tokens.css` |
+| IBM Plex Sans (`fonts/ibm-plex-sans-latin.woff2`) | SIL Open Font License 1.1, `fonts/OFL-IBMPlexSans.txt` | Body, labels and controls in `tokens.css` |
+| JetBrains Mono (`fonts/jetbrains-mono-latin.woff2`) | SIL Open Font License 1.1, `fonts/OFL-JetBrainsMono.txt` | Code and machine values in `tokens.css` |
+| Hallmark v2.0.0 skill and gate system | MIT, Hallmark contributors | Design work and `tokens.css` stamp; credited in `design.md` |

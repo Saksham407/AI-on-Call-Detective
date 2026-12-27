@@ -1,0 +1,165 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: cobalt (by request)
+ * paper: oklch(98.6% 0.005 250) · accent: oklch(52% 0.19 258) · display: Familjen Grotesk · body: IBM Plex Sans
+ * screens: incident console (8501) and fault lab (8502) · shell: one top bar, case number left, severity and verdict right
+ * signature: numbered exhibits (E1, E2) opening from every claim and a numbered trail from root cause to symptom
+ * states: loading, empty, error, full; controls: default, hover, focus, active, disabled, loading, error, success
+ * axes: light 98.5/250 · grotesk-sans · cool 258 with derived 35.5 and 173 · posture: full-palette (61.8 surface / 23.6 structure / 14.6 accent) · contrast: pass · v2.0.0
+ * credit: Hallmark v2.0.0 (MIT), skill and gate system by Hallmark contributors */
+/* Hallmark · pre-emit critique: P5 H4 E5 S4 R4 V4 · weakest: S, an ops tool could look generic; led with the case file header, numbered exhibits and the causal trail instead of a dashboard grid */
+
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("./fonts/familjen-grotesk-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500 600;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibm-plex-sans-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  /* Surfaces: Cobalt paper steps and graphite panels. */
+  --color-paper: oklch(98.6% 0.005 250);
+  --color-paper-2: oklch(96.2% 0.008 252);
+  --color-paper-3: oklch(93% 0.011 252);
+  --color-key-face: oklch(99.4% 0.003 250);
+  --color-accent-wash: oklch(95% 0.028 256);
+  --color-graphite: oklch(21% 0.024 262);
+  --color-graphite-2: oklch(26.5% 0.026 262);
+
+  /* Structure: ink, rules, table chrome and dark-panel text. */
+  --color-ink: oklch(21% 0.028 262);
+  --color-ink-2: oklch(36% 0.022 260);
+  --color-muted: oklch(50% 0.018 258);
+  --color-rule: oklch(90% 0.009 252);
+  --color-rule-2: oklch(83% 0.012 252);
+  --color-graphite-ink: oklch(93% 0.010 250);
+  --color-graphite-muted: oklch(69% 0.022 256);
+  --color-key-edge: oklch(80% 0.016 254);
+
+  /* Main hue 258: cobalt accent, focus and pressed key edges. */
+  --color-accent: oklch(52% 0.19 258);
+  --color-accent-ink: oklch(98.6% 0.005 250);
+  --color-focus: oklch(52% 0.19 258);
+  --color-accent-deep: oklch(43% 0.2 262);
+  --color-accent-edge: oklch(39% 0.16 260);
+
+  /* Second hue 35.5, rotated 137.5 degrees from 258 in OKLCH. */
+  --color-accent-2: oklch(52% 0.16 35.5);
+  --color-accent-2-ink: oklch(98.6% 0.005 250);
+  --color-accent-2-wash: oklch(95% 0.028 35.5);
+
+  /* Third hue 173, rotated another 137.5 degrees in OKLCH. */
+  --color-accent-3: oklch(48% 0.12 173);
+  --color-accent-3-ink: oklch(98.6% 0.005 250);
+  --color-accent-3-wash: oklch(95% 0.03 173);
+
+  /* Status tokens: every status also carries a label and an icon. */
+  --color-status-supported: oklch(48% 0.12 173);
+  --color-status-supported-bg: oklch(95% 0.03 173);
+  --color-status-refuted: oklch(42% 0.17 35.5);
+  --color-status-refuted-bg: oklch(95% 0.02 35.5);
+  --color-status-warning: oklch(50% 0.14 35.5);
+  --color-status-warning-bg: oklch(95% 0.03 35.5);
+  --color-status-unknown: oklch(50% 0.018 258);
+  --color-status-unknown-bg: oklch(95% 0.008 252);
+  --color-success: var(--color-status-supported);
+  --color-error: var(--color-status-refuted);
+
+  /* Colour area budget for a viewport. Contrast overrides this ratio. */
+  --area-surface: 61.8%;
+  --area-structure: 23.6%;
+  --area-accent: 14.6%;
+
+  /* Local open-licence faces, OFL 1.1. Files live in ./fonts. */
+  --font-display: "Familjen Grotesk", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-outlier: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Type scale, ratio 1.272, base 16px. */
+  --text-label: 12.58px;
+  --text-body: 16px;
+  --text-lead: 20.35px;
+  --text-title: 25.89px;
+  --text-heading: 32.93px;
+  --text-case: 41.89px;
+  --text-display: 53.28px;
+  --text-display-lg: 67.77px;
+  --leading-label: 1.35;
+  --leading-body: 1.55;
+  --leading-heading: 1.15;
+  --leading-tight: 1.06;
+  --tracking-display: -0.028em;
+  --tracking-body: 0;
+  --tracking-label: 0;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Spacing scale: 5, 8, 13, 21, 34, 55 px. */
+  --space-1: 5px;
+  --space-2: 8px;
+  --space-3: 13px;
+  --space-4: 21px;
+  --space-5: 34px;
+  --space-6: 55px;
+
+  /* Layout: 61.8 / 38.2 main split, capped and centred. */
+  --container-max: 1440px;
+  --gutter: var(--space-6);
+  --layout-main: 61.8fr;
+  --layout-side: 38.2fr;
+  --layout-gap: var(--space-5);
+  --layout-split: minmax(0, var(--layout-main)) minmax(0, var(--layout-side));
+  --control-height: var(--space-5);
+  --row-height: var(--space-6);
+  --hit-target: 44px;
+
+  /* Cobalt surfaces: cut corners, hairlines and keycap depth. */
+  --radius-card: 8px;
+  --radius-input: 6px;
+  --radius-pill: 999px;
+  --cut: 8px;
+  --cut-l: 16px;
+  --rule-hair: 1px;
+  --focus-ring: 2px;
+  --shadow-card: 0 1px 2px oklch(21% 0.028 262 / 0.06);
+  --shadow-key: 0 3px 0 0 var(--color-key-edge), 0 6px 8px -4px oklch(21% 0.028 262 / 0.28), inset 0 1px 0 oklch(100% 0 0 / 0.9);
+  --shadow-key-accent: 0 3px 0 0 var(--color-accent-edge), 0 6px 8px -4px oklch(30% 0.12 260 / 0.45), inset 0 1px 0 oklch(100% 0 0 / 0.22);
+  --shadow-key-press: inset 0 1px 2px oklch(21% 0.028 262 / 0.14);
+
+  /* Motion: state only, never decoration. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  /* Layers. */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+}

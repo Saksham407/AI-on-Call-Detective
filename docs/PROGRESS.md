@@ -1,5 +1,71 @@
 # Progress
 
+## Design system and tokens for the two screens (2026-12-27)
+
+### Task
+
+Read the Hallmark skill and Cobalt theme, then write `design.md` and
+`tokens.css` for the incident console (port 8501) and the fault lab (port 8502)
+without adding UI code. Keep Cobalt surfaces and main hue, derive the second and
+third hues by rotating 137.5 degrees each time in OKLCH, use the 61.8/23.6/14.6
+colour area ratio, use the 61.8/38.2 main split, spacing 5/8/13/21/34/55 px and
+type scale 1.272, store open-licence fonts locally, make statuses differ by
+label or icon as well as colour, credit Hallmark, and list every token with its
+hex value and contrast ratio.
+
+### What changed
+
+- `design.md` (new): locked Hallmark system for Incident Agent and both screens.
+  Defines the tired on-call engineer brief; case file header with case number,
+  severity and verdict; hypotheses marked Supported, Ruled out or Still open
+  with deciding evidence; numbered exhibits E1, E2 opening from any claim;
+  numbered causal chain from root cause to symptom; remediation as a
+  recommendation with Approve, Reject and Send back decisions that never apply
+  anything; fault lab as the place test cases are staged. Includes the Cobalt
+  surfaces and main hue 258, derived hues 35.5 and 173, the colour area budget,
+  layout and type rules, local font credits, status label and icon rules, and
+  every colour token with hex and contrast ratio plus every non-colour token.
+- `tokens.css` (rewritten from the Hallmark app scaffold): first-line Hallmark
+  stamp and critique line, local `@font-face` rules for Familjen Grotesk,
+  IBM Plex Sans and JetBrains Mono, Cobalt surface/structure tokens, main hue
+  258, second hue 35.5, third hue 173, status tokens for supported, refuted,
+  warning and unknown, area budget, type scale 1.272, spacing scale, 61.8/38.2
+  split, Cobalt radii and key shadows, motion and layer tokens.
+- `fonts/` (new): locally stored WOFF2 latin subsets and OFL 1.1 licence texts
+  for Familjen Grotesk, IBM Plex Sans and JetBrains Mono so both screens work
+  offline.
+- `THIRD_PARTY_LICENSES.md`: added the bundled fonts and Hallmark credit.
+- Existing uncommitted work from an earlier session in `agent/`, `connectors/`,
+  `eval/run.py` and `tests/test_trace_regressions.py` was left untouched and not
+  committed.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 241 tests in 21.874s
+OK (skipped=2)
+```
+
+`node .hallmark-skill/skills/hallmark/scripts/sloplint.mjs tokens.css --genre
+modern-minimal --scope app`
+
+```
+sloplint: clean. 0 FAIL, 0 REFLEX, 0 WARN across 1 file(s).
+```
+
+### Still open
+
+- No UI code was written; both screens still need to consume `tokens.css` and
+  follow `design.md`.
+- The Hallmark render tier was not run because no HTML or app screen exists yet;
+  only the static token sweep ran.
+- Earlier session changes in `agent/approval.py`, `agent/cli.py`,
+  `agent/prompts/*/recommend.md`, `agent/recommend.py`, `agent/schemas.py`,
+  `agent/state_machine.py`, `connectors/service_health.py`, `eval/run.py` and
+  `tests/test_trace_regressions.py` remain uncommitted and need review.
+
 ## Level 2 evaluation scoring and adversarial tests (2026-12-27)
 
 ### Task
