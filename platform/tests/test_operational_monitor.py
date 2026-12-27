@@ -31,7 +31,7 @@ def test_operational_monitor_emits_generic_failure_quality_retry_latency_signals
             "finished_at": "2026-12-20T01:00:08Z",
             "duration_ms": 8000.0,
         },
-        "prior_success_durations_ms": [3000.0, 3100.0],
+        "prior_success_durations_ms": [3000.0, 3100.0, 3050.0],
         "failed_quality_metrics": [
             {"metric_name": "summary_shipment_reconciliation", "metric_value": 0, "threshold": 1}
         ],
@@ -54,6 +54,25 @@ def test_operational_monitor_emits_generic_failure_quality_retry_latency_signals
         assert "baseline" in signal["attributes"]
         assert "deviation" in signal["attributes"]
         assert signal["labels"]["run_id"] == "ing-failure-1"
+
+
+def test_operational_monitor_skips_latency_alert_during_warmup():
+    config = get_config()
+    context = {
+        "latest_ingestion_run": {
+            "run_id": "ing-warmup-1",
+            "status": "succeeded",
+            "started_at": "2026-12-20T00:00:00Z",
+            "finished_at": "2026-12-20T00:00:08Z",
+            "duration_ms": 8000.0,
+        },
+        "prior_success_durations_ms": [3000.0, 3100.0],
+        "failed_quality_metrics": [],
+        "retry_events": 0,
+    }
+    result = compute_operational_signals(config, context)
+    assert result["signals_emitted"] == 0
+    assert result["signals"] == []
 
 
 def test_operational_monitor_emits_generic_freshness_signal_when_output_is_stale():

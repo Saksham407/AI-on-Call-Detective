@@ -100,7 +100,7 @@ monitor:
       baseline_factor: 1.6
       min_delta_ms: 1000
       baseline_samples: 5
-      min_baseline_samples: 1
+      min_baseline_samples: 3
     freshness:
       enabled: true
       signal_name: pipeline.data_freshness_stale

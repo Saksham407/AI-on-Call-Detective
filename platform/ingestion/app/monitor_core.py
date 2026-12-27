@@ -480,7 +480,7 @@ def compute_operational_signals(config, context, emitted_at=None):
     if (
         latency_cfg.get("enabled", True)
         and duration is not None
-        and len(prior_durations) >= int(latency_cfg.get("min_baseline_samples", 1))
+        and len(prior_durations) >= int(latency_cfg.get("min_baseline_samples", 3))
     ):
         duration = float(duration)
         baseline_median = _median(prior_durations)
