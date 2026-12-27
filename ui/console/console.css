@@ -1279,3 +1279,54 @@ body.tab-hidden .map-node-glow { animation-play-state: paused; }
   .map-signal-group { display: none !important; }
 }
 
+
+/* Decision ripple seal and calm-mode ambient stop. */
+.decision-result { display: flex; align-items: center; gap: var(--space-2); }
+.decision-seal {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--space-4);
+  height: var(--space-4);
+  border: var(--rule-hair) solid currentColor;
+  border-radius: 50%;
+  color: var(--panel-gold);
+}
+.decision-seal .icon { width: var(--space-3); height: var(--space-3); }
+.decision-seal--reject { color: var(--panel-rose); }
+.decision-seal--send_back { color: var(--panel-sky); }
+.decision-seal::before,
+.decision-seal::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--rule-hair) * -1);
+  border: var(--rule-hair) solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.decision-seal::before { animation: seal-ripple 900ms var(--ease-out) 1; }
+.decision-seal::after { animation: seal-ripple 900ms var(--ease-out) 160ms 1; }
+@keyframes seal-ripple {
+  0% { transform: scale(0.8); opacity: 0.55; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+body.calm-mode .ambient-glow { animation: none; }
+body.calm-mode .decision-seal::before,
+body.calm-mode .decision-seal::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .decision-seal::before,
+  .decision-seal::after { animation: none; }
+}
+
+/* Performance pass: layered glow without blur filters, opacity-only breathing. */
+.ambient-glow { filter: none; }
+.map-node-glow { filter: none; }
+.map-edge--supported { filter: none; }
+.ring-progress { filter: none; }
+.map-signal--main { filter: none; }
+@keyframes node-breathe {
+  0% { opacity: 0.2; }
+  100% { opacity: 0.52; }
+}

@@ -191,22 +191,65 @@
       this.pulses = [];
       this.pulseRaf = 0;
       this.pulseLast = 0;
+      this.canvas = document.getElementById('map-fx');
+      this.fx = {
+        ctx: null,
+        width: 0,
+        height: 0,
+        dpr: 1,
+        stars: [],
+        particles: [],
+        rings: [],
+        colors: {},
+        pointer: { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 },
+        lastTime: 0,
+      };
+      this.reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.reducedHandler = () => {
+        if (this.prefersReduced()) {
+          this.stopPulseLoop();
+          this.drawStaticFx();
+        } else if (!this.calm && !document.hidden) {
+          this.ensurePulseLoop();
+        }
+      };
+      if (this.reducedQuery.addEventListener) {
+        this.reducedQuery.addEventListener('change', this.reducedHandler);
+      }
+      this.pointerHandler = (event) => {
+        if (!this.fx) return;
+        const rect = this.stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        this.fx.pointer.tx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+        this.fx.pointer.ty = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      };
+      this.pointerLeaveHandler = () => {
+        if (!this.fx) return;
+        this.fx.pointer.tx = 0.5;
+        this.fx.pointer.ty = 0.5;
+      };
+      this.stage.addEventListener('pointermove', this.pointerHandler);
+      this.stage.addEventListener('pointerleave', this.pointerLeaveHandler);
       this.resizeObserver = null;
       this.visibilityHandler = () => {
         document.body.classList.toggle('tab-hidden', document.hidden);
         if (document.hidden) {
           this.stopPulseLoop();
-        } else {
+        } else if (!this.calm && !this.prefersReduced()) {
           this.ensurePulseLoop();
+        } else {
+          this.drawStaticFx();
         }
       };
       document.addEventListener('visibilitychange', this.visibilityHandler);
       if (typeof ResizeObserver !== 'undefined') {
         this.resizeObserver = new ResizeObserver(() => {
+          this.resizeCanvas();
           if (this.model) this.fitVisible({ animate: false });
         });
         this.resizeObserver.observe(this.stage);
       }
+      this.initCanvas();
     }
 
     prefersReduced() {
@@ -233,11 +276,14 @@
         (node) => node.type === 'cause' && node.kind === 'supported'
       );
       for (const node of supported.slice(0, 5)) this.defaultIds.add(node.id);
+      this.fx.particles = [];
+      this.fx.rings = [];
+      this.resizeCanvas();
       this.build();
       this.applyVisibility({ animate: false, force: true });
       this.fitVisible({ animate: false });
-      if (this.explore) this.ensurePulseLoop();
-      else this.stopPulseLoop();
+      if (this.calm || this.prefersReduced() || document.hidden) this.drawStaticFx();
+      else this.ensurePulseLoop();
     }
 
     build() {
@@ -283,6 +329,7 @@
 
       this.layout.nodes.forEach((node, nodeIndex) => {
         node._staggerIndex = nodeIndex;
+        node._burstDone = false;
         const outer = svgEl('g', {
           class: `map-node map-node--${node.type} map-node--${node.kind || 'neutral'}`,
           transform: `translate(${node.x.toFixed(2)} ${node.y.toFixed(2)})`,
@@ -353,6 +400,293 @@
         this.nodeState.set(node.id, { shown: false, scale: 1, opacity: 1 });
       });
       this.setupPulses();
+    }
+
+    initCanvas() {
+      if (!this.canvas) return;
+      const ctx = this.canvas.getContext('2d');
+      if (!ctx) return;
+      this.fx.ctx = ctx;
+      this.fx.colors = {
+        star: this.colorVar('--color-muted', 'rgb(174,184,203)'),
+        starAlt: this.colorVar('--color-second', 'rgb(64,217,193)'),
+        accent: this.colorVar('--color-accent', 'rgb(255,139,89)'),
+        refuted: this.colorVar('--color-refuted', 'rgb(255,116,127)'),
+        primary: this.colorVar('--color-primary', 'rgb(106,153,255)'),
+        second: this.colorVar('--color-second', 'rgb(64,217,193)'),
+        text: this.colorVar('--color-text', 'rgb(238,242,249)'),
+      };
+      this.resizeCanvas();
+    }
+
+    colorVar(name, fallback) {
+      const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      if (!value || !this.fx.ctx) return fallback;
+      const ctx = this.fx.ctx;
+      const previous = ctx.fillStyle;
+      ctx.fillStyle = '#010203';
+      ctx.fillStyle = value;
+      const supported = ctx.fillStyle !== '#010203' && ctx.fillStyle !== '#000000';
+      ctx.fillStyle = previous;
+      return supported ? value : fallback;
+    }
+
+    resizeCanvas() {
+      if (!this.canvas || !this.fx.ctx) return;
+      const size = this.stageSize();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      this.fx.width = size.width;
+      this.fx.height = size.height;
+      this.fx.dpr = dpr;
+      this.canvas.width = Math.max(1, Math.round(size.width * dpr));
+      this.canvas.height = Math.max(1, Math.round(size.height * dpr));
+      this.fx.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (!this.fx.stars.length) this.generateStars();
+      if (this.calm || this.prefersReduced() || document.hidden) this.drawStaticFx();
+    }
+
+    generateStars() {
+      let seed = 987654321;
+      const random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      this.fx.stars = Array.from({ length: 96 }, (_, index) => ({
+        x: random(),
+        y: random(),
+        depth: 0.25 + random() * 0.75,
+        size: 0.5 + random() * 1.1,
+        phase: random() * Math.PI * 2,
+        speed: 0.015 + random() * 0.035,
+        alpha: 0.05 + random() * 0.11,
+        warm: index % 5 === 0,
+      }));
+    }
+
+    nodeScreenPos(nodeOrId) {
+      const id = typeof nodeOrId === 'string' ? nodeOrId : nodeOrId && nodeOrId.id;
+      const els = this.nodeEls.get(id);
+      if (!els) return null;
+      const body = els.outer.querySelector('.map-node-body');
+      const target = body || els.outer;
+      const rect = target.getBoundingClientRect();
+      const stageRect = this.stage.getBoundingClientRect();
+      return {
+        x: rect.left - stageRect.left + rect.width / 2,
+        y: rect.top - stageRect.top + rect.height / 2,
+      };
+    }
+
+    spawnBurst(node) {
+      if (this.calm || this.prefersReduced() || document.hidden) return;
+      const pos = this.nodeScreenPos(node);
+      if (!pos) return;
+      const color = this.fx.colors.refuted || 'rgb(255,116,127)';
+      for (let index = 0; index < 22; index += 1) {
+        const angle = (Math.PI * 2 * index) / 22 + Math.random() * 0.35;
+        const speed = 36 + Math.random() * 120;
+        const life = 0.45 + Math.random() * 0.45;
+        this.fx.particles.push({
+          x: pos.x,
+          y: pos.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life,
+          maxLife: life,
+          size: 1.4 + Math.random() * 2.2,
+          color,
+        });
+      }
+      this.ensurePulseLoop();
+    }
+
+    thinkingWave() {
+      if (this.calm || this.prefersReduced() || document.hidden) return;
+      const cx = this.fx.width / 2;
+      const cy = this.fx.height / 2;
+      const maxR = Math.max(this.fx.width, this.fx.height) * 0.42;
+      for (let index = 0; index < 3; index += 1) {
+        this.fx.rings.push({
+          x: cx,
+          y: cy,
+          startR: 12 + index * 12,
+          maxR,
+          elapsed: -index * 0.14,
+          duration: 1.15,
+          color: index % 2 === 0 ? this.fx.colors.primary : this.fx.colors.second,
+          lineWidth: 2,
+          alpha: 0.24,
+        });
+      }
+      this.ensurePulseLoop();
+    }
+
+    verdictShockwave(pos) {
+      if (this.calm || this.prefersReduced() || document.hidden || !pos) return;
+      const color = this.fx.colors.accent || 'rgb(255,139,89)';
+      this.fx.rings.push({
+        x: pos.x,
+        y: pos.y,
+        startR: 10,
+        maxR: 190,
+        elapsed: 0,
+        duration: 0.85,
+        color,
+        lineWidth: 3.2,
+        alpha: 0.6,
+      });
+      this.fx.rings.push({
+        x: pos.x,
+        y: pos.y,
+        startR: 6,
+        maxR: 120,
+        elapsed: 0,
+        duration: 0.65,
+        color,
+        lineWidth: 2,
+        alpha: 0.42,
+      });
+      this.ensurePulseLoop();
+    }
+
+    renderFx(delta, now) {
+      const ctx = this.fx.ctx;
+      if (!ctx) return;
+      const width = this.fx.width;
+      const height = this.fx.height;
+      if (!width || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      const time = now / 1000;
+      const pointer = this.fx.pointer;
+      const ease = Math.min(1, delta * 4);
+      pointer.x += (pointer.tx - pointer.x) * ease;
+      pointer.y += (pointer.ty - pointer.y) * ease;
+      const offsetX = (pointer.x - 0.5) * 22;
+      const offsetY = (pointer.y - 0.5) * 16;
+
+      for (const star of this.fx.stars) {
+        const driftX = Math.sin(time * star.speed + star.phase) * 0.012;
+        const driftY = Math.cos(time * star.speed * 0.8 + star.phase) * 0.01;
+        let sx = (star.x + driftX + (offsetX / width) * star.depth) % 1;
+        let sy = (star.y + driftY + (offsetY / height) * star.depth) % 1;
+        if (sx < 0) sx += 1;
+        if (sy < 0) sy += 1;
+        ctx.globalAlpha = star.alpha * (0.72 + 0.28 * Math.sin(time * 0.7 + star.phase));
+        ctx.fillStyle = star.warm ? this.fx.colors.star : this.fx.colors.starAlt;
+        ctx.fillRect(sx * width, sy * height, star.size, star.size);
+      }
+
+      if (this.fx.rings.length) {
+        const alive = [];
+        for (const ring of this.fx.rings) {
+          ring.elapsed += delta;
+          if (ring.elapsed < 0) {
+            alive.push(ring);
+            continue;
+          }
+          const progress = ring.elapsed / ring.duration;
+          if (progress >= 1) continue;
+          const radius = ring.startR + (ring.maxR - ring.startR) * easeOutCubic(progress);
+          ctx.globalAlpha = ring.alpha * (1 - progress);
+          ctx.strokeStyle = ring.color;
+          ctx.lineWidth = Math.max(0.5, ring.lineWidth * (1 - progress * 0.4));
+          ctx.beginPath();
+          ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          alive.push(ring);
+        }
+        this.fx.rings = alive;
+      }
+
+      if (this.fx.particles.length) {
+        const alive = [];
+        for (const particle of this.fx.particles) {
+          particle.life -= delta;
+          if (particle.life <= 0) continue;
+          particle.x += particle.vx * delta;
+          particle.y += particle.vy * delta;
+          particle.vx *= Math.max(0, 1 - delta * 2.2);
+          particle.vy *= Math.max(0, 1 - delta * 2.2);
+          const ratio = particle.life / particle.maxLife;
+          ctx.globalAlpha = Math.min(0.9, ratio);
+          ctx.fillStyle = particle.color;
+          ctx.beginPath();
+          ctx.arc(particle.x, particle.y, particle.size * (0.5 + ratio * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+          alive.push(particle);
+        }
+        this.fx.particles = alive;
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawStaticFx() {
+      const ctx = this.fx.ctx;
+      if (!ctx) return;
+      const width = this.fx.width;
+      const height = this.fx.height;
+      if (!width || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      for (const star of this.fx.stars) {
+        ctx.globalAlpha = star.alpha * 0.8;
+        ctx.fillStyle = star.warm ? this.fx.colors.star : this.fx.colors.starAlt;
+        ctx.fillRect(star.x * width, star.y * height, star.size, star.size);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    playOpening() {
+      if (this.calm || this.prefersReduced() || !this.layout) return;
+      const visible = this.visibleNodes();
+      visible.forEach((node, index) => {
+        const els = this.nodeEls.get(node.id);
+        if (!els) return;
+        const target = this.targetFor(node);
+        if (!target.show) return;
+        if (node._anim) {
+          try { node._anim.cancel(); } catch (_err) { /* ignore */ }
+        }
+        els.outer.style.visibility = 'visible';
+        node._anim = els.inner.animate(
+          [
+            { opacity: 0, transform: 'scale(0.35) translateY(12px)' },
+            { opacity: target.opacity, transform: `scale(${target.scale * 1.045})`, offset: 0.72 },
+            { opacity: target.opacity, transform: `scale(${target.scale})` },
+          ],
+          {
+            duration: 520,
+            delay: Math.min(280, index * 14),
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            fill: 'both',
+          }
+        );
+      });
+      let edgeIndex = 0;
+      for (const edge of this.layout.edges) {
+        const state = this.edgeState.get(edge.id);
+        if (!state || !state.shown) continue;
+        const path = this.edgeEls.get(edge.id);
+        if (!path) continue;
+        if (edge._anim) {
+          try { edge._anim.cancel(); } catch (_err) { /* ignore */ }
+        }
+        path.style.visibility = 'visible';
+        path.style.opacity = '1';
+        path.style.strokeDashoffset = '0';
+        edge._anim = path.animate(
+          [
+            { strokeDashoffset: '1', opacity: 0.15 },
+            { strokeDashoffset: '0', opacity: 1 },
+          ],
+          {
+            duration: 460,
+            delay: 100 + Math.min(320, edgeIndex * 18),
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            fill: 'both',
+          }
+        );
+        edgeIndex += 1;
+      }
     }
 
     setupPulses() {
@@ -428,15 +762,18 @@
     ensurePulseLoop() {
       if (this.pulseRaf || document.hidden || this.calm || this.prefersReduced()) return;
       this.pulseLast = performance.now();
+      this.fx.lastTime = this.pulseLast;
       const step = (now) => {
         if (document.hidden || this.calm || this.prefersReduced()) {
           this.pulseRaf = 0;
           this.updatePulses(0);
+          this.drawStaticFx();
           return;
         }
         const delta = Math.min(0.05, (now - this.pulseLast) / 1000);
         this.pulseLast = now;
         this.updatePulses(delta);
+        this.renderFx(delta, now);
         this.pulseRaf = requestAnimationFrame(step);
       };
       this.pulseRaf = requestAnimationFrame(step);
@@ -478,8 +815,10 @@
       this.stage.classList.toggle('map-stage--calm', this.calm);
       if (this.calm) {
         this.stopPulseLoop();
-        this.setHover(null);
-      } else if (this.explore) {
+        this.fx.particles = [];
+        this.fx.rings = [];
+        this.drawStaticFx();
+      } else if (!this.prefersReduced() && !document.hidden) {
         this.ensurePulseLoop();
       }
     }
@@ -561,6 +900,10 @@
       if (same && !force) return;
       const wasShown = prev.shown;
       this.nodeState.set(node.id, { shown: target.show, scale: target.scale, opacity: target.opacity });
+      if (target.show && target.refuted && !node._burstDone && animate) {
+        node._burstDone = true;
+        this.spawnBurst(node);
+      }
       const { outer, inner } = els;
       outer.setAttribute('tabindex', target.show ? '0' : '-1');
       outer.setAttribute('aria-hidden', target.show ? 'false' : 'true');
@@ -657,7 +1000,6 @@
       this.applyVisibility({ animate });
       this.fitVisible({ animate });
       if (next) this.ensurePulseLoop();
-      else this.stopPulseLoop();
     }
 
     setTraceIndex(index, { animate = true } = {}) {
@@ -781,10 +1123,12 @@
     }
 
     pulseVerdict() {
-      if (!this.layout || this.prefersReduced()) return;
+      if (!this.layout || this.prefersReduced() || this.calm) return;
       const root = this.layout.nodes.find((node) => node.type === 'root');
       const symptom = this.layout.nodes.find((node) => node.type === 'symptom');
       if (!root || !symptom) return;
+      const rootPos = this.nodeScreenPos(root);
+      if (rootPos) this.verdictShockwave(rootPos);
       if (this.pulsePath) {
         try { this.pulsePath.remove(); } catch (_err) { /* ignore */ }
       }

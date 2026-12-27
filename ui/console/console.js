@@ -15,6 +15,7 @@
     startError: null,
     calm: false,
     lastDecisionKind: null,
+    magnetEl: null,
     jobs: [],
     jobsLoaded: false,
     jobsLoading: false,
@@ -845,7 +846,13 @@
       try {
         const parsed = JSON.parse(event.data);
         mergeTraceEvents([parsed]);
-        updateTimelineFromEvents();
+        state.traceEvents = state.liveEvents.slice();
+        state.currentTraceIndex = state.traceEvents.length ? state.traceEvents.length - 1 : 0;
+        setupTimeline();
+        if (state.map) {
+          state.map.setTraceIndex(state.currentTraceIndex, { animate: true });
+          if (state.snapshot && isRunning(state.snapshot.status)) state.map.thinkingWave();
+        }
         scheduleSnapshotRefresh(jobId, token);
       } catch (_err) { /* ignore malformed frame */ }
     });
@@ -1112,6 +1119,7 @@
     state.decisionMessage = null;
     state.decisionError = null;
     state.decisionBusy = false;
+    state.lastDecisionKind = null;
     state.approvalDraft = { reviewer: '', comment: '', packageKey: '' };
     state.lineageFallback = null;
     state.lineageFallbackError = null;
@@ -1159,7 +1167,11 @@
       applyMapData();
       setupTimeline();
       renderAll();
-      if (state.map) state.map.fitVisible({ animate: false });
+      if (state.map) {
+        state.map.resizeCanvas();
+        state.map.fitVisible({ animate: false });
+        state.map.playOpening();
+      }
       const urlNode = new URL(window.location.href).searchParams.get('node');
       if (urlNode && state.mapModel.nodes.some((node) => node.id === urlNode)) {
         handleNodeSelectById(urlNode);
@@ -2423,7 +2435,16 @@
     const draft = state.approvalDraft;
     const formDisabled = state.decisionBusy || Boolean(latestDecision);
     if (state.decisionMessage) {
-      section.appendChild(h('div', { class: 'inline-success', role: 'status' }, state.decisionMessage));
+      const sealIcon = { approve: 'check', reject: 'cross', send_back: 'return' }[state.lastDecisionKind];
+      const seal = sealIcon
+        ? h('span', { class: `decision-seal decision-seal--${state.lastDecisionKind}`, 'aria-hidden': 'true' }, icon(sealIcon))
+        : null;
+      section.appendChild(
+        h('div', { class: 'inline-success decision-result', role: 'status' }, [
+          seal,
+          h('span', {}, state.decisionMessage),
+        ])
+      );
     }
     if (state.decisionError) {
       section.appendChild(h('div', { class: 'inline-error', role: 'alert' }, state.decisionError));
@@ -2653,6 +2674,7 @@
         if (result && result.rerun) parts.push('The investigation was sent back for another round.');
         state.decisionMessage = parts.join(' ');
       }
+      state.lastDecisionKind = decision;
       state.approvalDraft = { reviewer: '', comment: '', packageKey: '' };
       await refreshSelectedJob(state.selectedJobId, state.loadToken, true);
       await loadJobs({ skipAutoSelect: true });
@@ -2730,6 +2752,42 @@
     dom.railToggleLabel = dom.railToggle ? dom.railToggle.querySelector('.rail-toggle-label') : null;
   }
 
+  const MAGNET_SELECTOR = '.key, .step-button, .explore-toggle, .verdict-change';
+
+  function resetMagnets() {
+    if (state.magnetEl) {
+      state.magnetEl.style.translate = '';
+      state.magnetEl = null;
+    }
+  }
+
+  function handleMagnetMove(event) {
+    if (state.calm || prefersReduced()) {
+      resetMagnets();
+      return;
+    }
+    const target = event.target instanceof Element ? event.target.closest(MAGNET_SELECTOR) : null;
+    if (state.magnetEl && state.magnetEl !== target) {
+      state.magnetEl.style.translate = '';
+      state.magnetEl = null;
+    }
+    if (!target || target.disabled) return;
+    const rect = target.getBoundingClientRect();
+    const dx = Math.max(-3, Math.min(3, (event.clientX - (rect.left + rect.width / 2)) * 0.07));
+    const dy = Math.max(-3, Math.min(3, (event.clientY - (rect.top + rect.height / 2)) * 0.07));
+    target.style.translate = `${dx.toFixed(2)}px ${dy.toFixed(2)}px`;
+    state.magnetEl = target;
+  }
+
+  function handleMagnetOut(event) {
+    const target = event.target instanceof Element ? event.target.closest(MAGNET_SELECTOR) : null;
+    if (!target) return;
+    if (!event.relatedTarget || !target.contains(event.relatedTarget)) {
+      target.style.translate = '';
+      if (state.magnetEl === target) state.magnetEl = null;
+    }
+  }
+
   function computeMapSafeRect() {
     if (!dom.mapStage) return { left: 0, top: 0, width: 1, height: 1 };
     const rect = dom.mapStage.getBoundingClientRect();
@@ -2757,6 +2815,7 @@
         onNodeSelect: handleNodeSelect,
         getSafeRect: computeMapSafeRect,
       });
+      window.__incidentMap = state.map;
     }
     if (dom.railToggle) {
       dom.railToggle.addEventListener('click', () => {
@@ -2785,6 +2844,7 @@
         state.calm = !state.calm;
         dom.calmToggle.setAttribute('aria-pressed', state.calm ? 'true' : 'false');
         document.body.classList.toggle('calm-mode', state.calm);
+        if (state.calm) resetMagnets();
         if (state.map) state.map.setCalm(state.calm);
       });
     }
@@ -2813,6 +2873,8 @@
         closeSheet({ restoreFocus: true });
       }
     });
+    document.addEventListener('pointermove', handleMagnetMove);
+    document.addEventListener('pointerout', handleMagnetOut);
     bindTilt(dom.verdictCard);
     window.addEventListener('beforeunload', () => {
       closeEvents();
