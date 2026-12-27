@@ -1,5 +1,63 @@
 # Progress
 
+## Deliverable docs, agent-built approval packages and demo runbook (2026-12-28)
+
+### Task
+
+Change no code, design or animations. Update README, DESIGN (4 pages at most), usage
+declaration (all models, tokens, tool calls, external services, coding tools) and the
+approval packages (JSON and readable, made by the agent from real saved runs, one per
+practice and evaluation incident) with their traces; list incidents with no package
+instead of inventing one; state limits including that the console may need a page
+refresh after a job finishes; write a 5-minute demo runbook with a real fault, approve
+and send back, a false alarm and an announced replay fallback; then run all tests, check
+for secrets, commit and push.
+
+### What changed
+
+- `approval_packages/`: regenerated with the agent's own `agent/approval.py` builder
+  (`build_approval_package`, `validate_approval_package`, `render_approval_report`) from
+  real saved runs. Added `practice/` (3 packages from saved live traces under `traces/`)
+  and `evaluation/` (10 valid packages from the latest eval run artifacts), each with
+  `package.json`, `report.md` and copied `trace.jsonl`; removed the older hand-shaped
+  top-level folders. All 13 packages validate, keep `applied=false`/`executed=false`,
+  label diffs `NOT APPLIED`, and carry `decision_status=pending_review`.
+- `approval_packages/README.md`: package index, source runs, and the no-package list for
+  the SQL join duplicates and network connectivity failure evaluation incidents (both
+  saved runs ended with `LLMValidationError`, return code 1, excluded from scored means).
+- `README.md`: updated console/fault-lab labels, submission artifacts and package
+  structure, added the demo link, noted that the console may need a manual page refresh
+  after a job finishes, and noted that the practice packages predate `RECOMMEND` so they
+  have no options.
+- `docs/DESIGN.md`: kept at 4 pages or less (1,740 words) and updated components for the
+  plain HTML console and isolated fault lab, saved-run/package inventory, latest eval
+  table (`eval-20261226T194022Z-r1`), limits and Level 2 plan.
+- `docs/USAGE_DECLARATION.md`: updated to the latest eval measured results (model
+  labels, endpoint, prompt `v2`, settings, 10 scored-run token/tool totals plus all-12
+  and trace-line figures, baseline totals, external services, libraries, coding tools).
+- `docs/DEMO.md`: new 5-minute runbook with live bad configuration fault, approve and
+  send back, holiday false alarm, announced replay fallback, measured timing limits and
+  the console refresh caveat.
+
+### Test result
+
+`python -m unittest discover -s tests -v` with the root Docker Compose stack running:
+
+```
+Ran 275 tests in 64.570s
+OK
+```
+
+Earlier run without the stack: `Ran 270 tests in 62.333s` (`OK`, 4 live tests skipped).
+Secret check: `.env` ignored (`git check-ignore .env` prints `.env`), not tracked, and a
+scan of changed deliverables found 0 secret-pattern hits. All 13 approval packages
+revalidated and all 13 copied traces are non-empty.
+
+### Still open
+
+- None for this task. The latest evaluation report still predates later fixes, and the
+  two errored evaluation incidents remain without packages by design.
+
 ## Portability, masking, isolation and caption fixes (2026-12-28)
 
 ### Task

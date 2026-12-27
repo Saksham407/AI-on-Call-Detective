@@ -327,3 +327,21 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   became `agent`-owned and writable; reduced-motion before/after screenshots
   matched pixel-for-pixel at 1280x720 and 1920x1080.
 - Undo: `git revert c2b43f5`
+
+## 19. Deliverable docs, agent-built approval packages and demo runbook
+
+- Change: regenerated `approval_packages/` with `agent/approval.py` from real saved runs
+  (3 practice packages from `traces/`, 10 valid evaluation packages from
+  `eval/reports/eval-20261226T194022Z-r1/`), each with `package.json`, `report.md` and
+  copied `trace.jsonl`; added `approval_packages/README.md` indexing sources and listing
+  the two errored evaluation incidents with no package; updated `README.md`,
+  `docs/DESIGN.md` (1,740 words), `docs/USAGE_DECLARATION.md` to latest measured eval
+  results and coding tools; added `docs/DEMO.md` with a 5-minute live/replay runbook.
+- Why it helps any platform: package evidence comes from the agent's own builder and
+  trace copies, missing/errored incidents are listed rather than invented, and limits
+  including the console page-refresh behaviour, measured eval numbers and replay
+  announcements are stated for any simulated or real platform.
+- Test: `python -m unittest discover -s tests -v` with the root Docker Compose stack
+  running: `Ran 275 tests in 64.570s` (`OK`); secret scan of changed deliverables: 0 hits
+  and `.env` ignored; all 13 packages validate.
+- Undo: `git revert <this commit>`
