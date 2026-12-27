@@ -838,6 +838,20 @@
       }
     }
 
+    updateHeadline(nodeId, headline) {
+      const els = this.nodeEls.get(nodeId);
+      if (!els) return;
+      const label = els.outer.querySelector('.map-node-label');
+      if (!label) return;
+      const lines = wrapHeadline(headline, 23, 3);
+      label.replaceChildren();
+      lines.forEach((line, index) => {
+        label.appendChild(
+          svgEl('tspan', { x: '0', dy: index === 0 ? '0' : '18' }, index < lines.length - 1 ? `${line} ` : line)
+        );
+      });
+    }
+
     clearSelection() {
       this.selectedId = null;
       for (const els of this.nodeEls.values()) {

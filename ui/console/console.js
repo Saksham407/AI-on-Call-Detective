@@ -404,40 +404,55 @@
     const mechanism = cleanSentence(root.mechanism || '');
     const symptomSentence = cleanSentence(incident.symptom || '');
     const symptomHeadline = shortSymptomHeadline(incident.symptom || '');
-    const whatFailedHeadline = symptomHeadline || (check ? `${check.name} failed.` : 'What failed is not recorded in this diagnosis.');
+    const running = Boolean(snapshot && isRunning(snapshot.status));
+    const runStep = currentRunStep(snapshot);
+    const runningHeadline = `Investigating: ${runStep}`;
+    const whatFailedHeadline = running
+      ? (symptomHeadline || runningHeadline)
+      : (symptomHeadline || (check ? `${check.name} failed.` : 'What failed is not recorded in this diagnosis.'));
     const comparison = check && check.comparison ? `${check.comparison} ` : '';
-    const checkHeadline = check
-      ? `${check.name} observed ${check.observed}, expected ${comparison}${check.expected}`
-      : 'Deciding check not recorded in this diagnosis.';
-    let changeHeadline = 'Change values not recorded in this diagnosis.';
-    if (change.setting && change.oldValue && change.newValue) {
-      changeHeadline = `${change.setting} changed from ${change.oldValue} to ${change.newValue}`;
-    } else if (change.setting && change.newValue) {
-      changeHeadline = `${change.setting} changed to ${change.newValue}; old value not recorded in this diagnosis.`;
-    } else if (change.oldValue && change.newValue) {
-      changeHeadline = `Value changed from ${change.oldValue} to ${change.newValue}`;
+    const checkHeadline = running
+      ? runningHeadline
+      : (check
+        ? `${check.name} observed ${check.observed}, expected ${comparison}${check.expected}`
+        : 'Deciding check not recorded in this diagnosis.');
+    let changeHeadline = running ? runningHeadline : 'Change values not recorded in this diagnosis.';
+    if (!running) {
+      if (change.setting && change.oldValue && change.newValue) {
+        changeHeadline = `${change.setting} changed from ${change.oldValue} to ${change.newValue}`;
+      } else if (change.setting && change.newValue) {
+        changeHeadline = `${change.setting} changed to ${change.newValue}; old value not recorded in this diagnosis.`;
+      } else if (change.oldValue && change.newValue) {
+        changeHeadline = `Value changed from ${change.oldValue} to ${change.newValue}`;
+      }
     }
-    let whatBroke = 'What broke is not recorded in this diagnosis.';
-    if (check && change.setting && change.oldValue && change.newValue) {
-      whatBroke = `${check.name} failed after ${change.setting} changed from ${change.oldValue} to ${change.newValue}.`;
-    } else if (check && change.setting) {
-      whatBroke = `${check.name} failed after ${change.setting} changed; old and new values not recorded in this diagnosis.`;
-    } else if (rootSummary) {
-      whatBroke = rootSummary;
-    } else if (symptomSentence) {
-      whatBroke = symptomSentence;
+    let whatBroke = running
+      ? (symptomSentence || runningHeadline)
+      : 'What broke is not recorded in this diagnosis.';
+    if (!running) {
+      if (check && change.setting && change.oldValue && change.newValue) {
+        whatBroke = `${check.name} failed after ${change.setting} changed from ${change.oldValue} to ${change.newValue}.`;
+      } else if (check && change.setting) {
+        whatBroke = `${check.name} failed after ${change.setting} changed; old and new values not recorded in this diagnosis.`;
+      } else if (rootSummary) {
+        whatBroke = rootSummary;
+      } else if (symptomSentence) {
+        whatBroke = symptomSentence;
+      }
     }
-    let why = 'Why is not recorded in this diagnosis.';
-    if (check && change.oldValue && change.newValue) {
-      why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected} after the change from ${change.oldValue} to ${change.newValue}.`;
-    } else if (check) {
-      why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected}.`;
-    } else if (mechanism) {
-      why = mechanism;
-    } else if (rootSummary) {
-      why = rootSummary;
+    let why = running ? runningHeadline : 'Why is not recorded in this diagnosis.';
+    if (!running) {
+      if (check && change.oldValue && change.newValue) {
+        why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected} after the change from ${change.oldValue} to ${change.newValue}.`;
+      } else if (check) {
+        why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected}.`;
+      } else if (mechanism) {
+        why = mechanism;
+      } else if (rootSummary) {
+        why = rootSummary;
+      }
     }
-    return { check, change, whatFailedHeadline, checkHeadline, changeHeadline, whatBroke, why, rootSummary, mechanism };
+    return { check, change, running, runStep, whatFailedHeadline, checkHeadline, changeHeadline, whatBroke, why, rootSummary, mechanism };
   }
 
   function isRunning(status) {
@@ -497,6 +512,15 @@
     if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
     if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) return Number(raw);
     return null;
+  }
+
+  function currentRunStep(snapshot) {
+    const events = state.liveEvents && state.liveEvents.length
+      ? state.liveEvents
+      : asArray(snapshot && snapshot.trace_events);
+    const last = events.length ? events[events.length - 1] : null;
+    const raw = (snapshot && snapshot.state) || (last && (last.state || last.step)) || '';
+    return humanize(raw, 'starting');
   }
 
   function setUrlState(params) {
@@ -846,13 +870,24 @@
       try {
         const parsed = JSON.parse(event.data);
         mergeTraceEvents([parsed]);
+        if (state.snapshot && parsed && (parsed.state || parsed.step)) {
+          state.snapshot.state = parsed.state || parsed.step;
+        }
         state.traceEvents = state.liveEvents.slice();
         state.currentTraceIndex = state.traceEvents.length ? state.traceEvents.length - 1 : 0;
         setupTimeline();
         if (state.map) {
           state.map.setTraceIndex(state.currentTraceIndex, { animate: true });
-          if (state.snapshot && isRunning(state.snapshot.status)) state.map.thinkingWave();
+          if (state.snapshot && isRunning(state.snapshot.status)) {
+            const step = currentRunStep(state.snapshot);
+            state.map.updateHeadline('root', `Investigating: ${step}`);
+            const supported = state.mapModel && state.mapModel.nodes.find((node) => node.type === 'cause' && node.kind === 'supported');
+            if (supported) state.map.updateHeadline(supported.id, `Investigating: ${step}`);
+            state.map.thinkingWave();
+          }
         }
+        renderVerdictCard();
+        renderJobs();
         scheduleSnapshotRefresh(jobId, token);
       } catch (_err) { /* ignore malformed frame */ }
     });
@@ -1608,6 +1643,11 @@
     dom.jobsList.replaceChildren(
       ...state.jobs.map((job) => {
         const selected = job.job_id === state.selectedJobId;
+        const jobRunning = isRunning(job.status);
+        const selectedSnapshot = job.job_id === state.selectedJobId ? state.snapshot : null;
+        const cardVerdict = jobRunning
+          ? (selectedSnapshot ? `Investigating: ${currentRunStep(selectedSnapshot)}` : 'Investigating')
+          : verdictLabel(job.verdict);
         const button = h('button', {
           type: 'button',
           class: 'list-button',
@@ -1615,7 +1655,7 @@
         }, [
           h('span', { class: 'list-title' }, plainJobTitle(job)),
           h('span', { class: 'list-meta' }, [
-            verdictLabel(job.verdict),
+            cardVerdict,
             job.replay ? 'Replay' : null,
             formatJobTime(job),
           ].filter(Boolean).join(' | ')),
@@ -1729,6 +1769,8 @@
     dom.verdictCard.hidden = false;
     dom.verdictBody.replaceChildren();
     const diagnosis = state.snapshot.diagnosis || {};
+    const running = isRunning(state.snapshot.status);
+    const runStep = currentRunStep(state.snapshot);
     const verdict = diagnosis.verdict || currentVerdict();
     const severity = diagnosis.severity || currentSeverity();
     const confidence = diagnosis.confidence || {};
@@ -1736,18 +1778,21 @@
     const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
     const option = topRemediationOption();
     const facts = extractDiagnosisFacts(state.snapshot);
+    const confidenceText = running && !confidence.level
+      ? 'Pending'
+      : confidenceLabel(confidence.level);
 
     const ring = confidenceRing();
     const confidenceCopy = h('div', { class: 'verdict-confidence-copy' }, [
       h('div', { class: 'verdict-label' }, 'Confidence'),
-      h('div', { class: 'verdict-level' }, confidenceLabel(confidence.level)),
+      h('div', { class: 'verdict-level' }, confidenceText),
     ]);
     dom.verdictBody.appendChild(
       h('div', { class: 'verdict-head' }, [
         h('div', {}, [
           h('div', { class: 'verdict-badges' }, [
-            h('div', { class: `verdict-verdict${inconclusive ? ' verdict-verdict--inconclusive' : ''}` }, verdictLabel(verdict)),
-            h('div', { class: 'verdict-severity' }, `Severity: ${severityLabel(severity)}`),
+            h('div', { class: `verdict-verdict${running ? ' verdict-verdict--investigating' : ''}${inconclusive ? ' verdict-verdict--inconclusive' : ''}` }, running ? 'Investigating' : verdictLabel(verdict)),
+            h('div', { class: 'verdict-severity' }, running ? `Step: ${runStep}` : `Severity: ${severityLabel(severity)}`),
           ]),
         ]),
         h('div', { class: 'verdict-confidence' }, [ring, confidenceCopy]),
@@ -1776,7 +1821,9 @@
             h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
           ]),
         ])
-      : h('div', { class: 'verdict-text' }, inconclusive ? 'No change proposed while inconclusive.' : 'No remediation option returned.');
+      : h('div', { class: 'verdict-text' }, running
+        ? 'The recommendation appears when the investigation finishes.'
+        : inconclusive ? 'No change proposed while inconclusive.' : 'No remediation option returned.');
     dom.verdictBody.appendChild(
       h('div', { class: 'verdict-block' }, [
         h('div', { class: 'verdict-label' }, 'What to change'),
