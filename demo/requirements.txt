@@ -1,2 +1,2 @@
-streamlit>=1.38,<2
-requests>=2.31
+# The fault lab server in demo/panel_server.py uses the Python standard library only.
+# The legacy Streamlit panel remains in demo/panel.py for reference.

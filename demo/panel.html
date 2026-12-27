@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incident Agent · Fault lab</title>
+  <meta name="description" content="Isolated test lab for intentionally breaking the local data pipeline and observing the pipeline health.">
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/panel.css">
+</head>
+<body>
+  <div class="ambient-glow ambient-glow--indigo" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow--teal" aria-hidden="true"></div>
+  <div class="lab-app">
+    <header class="lab-topbar" role="banner">
+      <div class="brand">Incident Agent</div>
+      <div class="lab-title">Fault lab</div>
+      <span class="lab-badge">Test lab</span>
+    </header>
+    <div class="lab-note" role="note">
+      <strong>Test lab only.</strong>
+      This panel breaks the pipeline on purpose. The incident agent has no connector or route to this panel and cannot reach it.
+    </div>
+    <main class="lab-shell">
+      <div class="left-stack">
+        <section class="glass-panel lab-panel pipeline-panel" aria-labelledby="pipeline-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="pipeline-heading">Pipeline</h2>
+              <p class="panel-hint">Connected platform stages. The broken stage lights up when a fault is active.</p>
+            </div>
+            <span id="pipeline-state" class="state-pill">Loading</span>
+          </div>
+          <div class="pipeline-wrap">
+            <svg id="pipeline-map" class="pipeline-map" role="img" aria-label="Pipeline from Carrier API through Ingestion, Database, Warehouse and Quality gate to Monitor"></svg>
+          </div>
+          <p id="pipeline-caption" class="pipeline-caption" aria-live="polite">Reading pipeline health.</p>
+        </section>
+
+        <section class="glass-panel lab-panel health-panel" aria-labelledby="health-heading">
+          <div class="panel-head">
+            <h2 id="health-heading">Pipeline health</h2>
+            <span id="health-updated" class="meta-text"></span>
+          </div>
+          <div id="health-grid" class="health-grid" aria-live="polite"></div>
+        </section>
+
+        <section class="glass-panel lab-panel progress-panel" aria-labelledby="progress-heading">
+          <div class="panel-head">
+            <h2 id="progress-heading">Live progress</h2>
+            <span id="progress-elapsed" class="meta-text"></span>
+          </div>
+          <div class="progress-row">
+            <span id="progress-indicator" class="progress-dot" aria-hidden="true"></span>
+            <p id="progress-phase" class="progress-phase" aria-live="polite">Loading lab state.</p>
+          </div>
+          <div id="error-box" class="error-box" hidden>
+            <p id="error-message" class="inline-error" role="alert"></p>
+            <details id="error-details" class="error-details">
+              <summary>Details</summary>
+              <pre id="error-output" class="code-block"></pre>
+            </details>
+          </div>
+          <div class="signal-row">
+            <div class="signal-copy">
+              <div class="label">New signal</div>
+              <div id="signal-name" class="signal-name">No new signal yet.</div>
+            </div>
+            <a id="console-link" class="key key--small key--quiet" href="#" target="_blank" rel="noopener">Open console</a>
+          </div>
+        </section>
+      </div>
+
+      <aside class="glass-panel lab-panel faults-panel" aria-labelledby="faults-heading">
+        <div class="panel-head">
+          <div>
+            <h2 id="faults-heading">Faults</h2>
+            <p class="panel-hint">Grouped by failure class. Each injection asks for confirmation.</p>
+          </div>
+          <button id="reset-btn" class="key key--small key--primary" type="button">Reset baseline</button>
+        </div>
+        <div id="faults-list" class="faults-list" aria-live="polite"></div>
+      </aside>
+    </main>
+  </div>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="confirm-head">
+      <h2 id="confirm-title">Inject fault?</h2>
+      <button id="confirm-close" class="key key--small" type="button">Close</button>
+    </div>
+    <p id="confirm-text" class="confirm-text"></p>
+    <p class="confirm-note">This breaks the pipeline on purpose in the test lab. The incident agent cannot see or stop this action.</p>
+    <div class="confirm-actions">
+      <button id="confirm-cancel" class="key key--small" type="button">Cancel</button>
+      <button id="confirm-inject" class="key key--small key--danger-solid" type="button">Confirm inject</button>
+    </div>
+  </dialog>
+
+  <script src="/assets/panel.js" defer></script>
+</body>
+</html>

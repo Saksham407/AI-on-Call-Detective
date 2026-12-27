@@ -14,11 +14,10 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/d
 
 WORKDIR /app
 
-COPY demo/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-
+COPY tokens.css /app/tokens.css
+COPY fonts /app/fonts
 COPY demo /app/demo
 
 EXPOSE 8502
 
-CMD ["streamlit", "run", "/workspace/demo/panel.py", "--server.address=0.0.0.0", "--server.port=8502", "--server.headless=true"]
+CMD ["python", "/app/demo/panel_server.py"]
