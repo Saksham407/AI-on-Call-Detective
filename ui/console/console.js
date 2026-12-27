@@ -10,7 +10,11 @@
     signalsError: null,
     selectedSignal: null,
     signalStartBusy: false,
+    investigatingId: null,
+    signalsTimer: null,
     startError: null,
+    calm: false,
+    lastDecisionKind: null,
     jobs: [],
     jobsLoaded: false,
     jobsLoading: false,
@@ -691,12 +695,10 @@
     if (!state.signalsLoaded) renderSignals();
     try {
       const data = await apiFetch('/api/signals');
-      state.signals = asArray(data && data.signals);
-      state.samples = asArray(data && data.samples);
+      state.signals = asArray(data && data.signals).slice().sort((a, b) => signalSortValue(b) - signalSortValue(a));
+      state.samples = asArray(data && data.samples).slice().sort((a, b) => signalSortValue(b) - signalSortValue(a));
       state.signalsLoaded = true;
       state.signalsError = null;
-      const all = [...state.signals, ...state.samples];
-      if (state.selectedSignal && !all.some((item) => item === state.selectedSignal)) state.selectedSignal = null;
     } catch (err) {
       state.signalsError = err;
       state.signalsLoaded = true;
@@ -737,11 +739,11 @@
     await Promise.all([loadHealth(), loadSignals(), loadJobs({ skipAutoSelect: true })]);
   }
 
-  async function startFromSignal(signal) {
+  async function startFromSignal(signal, signalId) {
     if (state.signalStartBusy) return;
     state.signalStartBusy = true;
+    state.investigatingId = signalId || signal.name || 'signal';
     state.startError = null;
-    renderSignalPreview();
     renderSignals();
     try {
       const result = await apiFetch('/api/signals', { method: 'POST', body: signal });
@@ -752,8 +754,8 @@
       state.startError = errorMessage(err);
     } finally {
       state.signalStartBusy = false;
+      state.investigatingId = null;
       renderSignals();
-      renderSignalPreview();
     }
   }
 
@@ -963,37 +965,30 @@
       ariaLabel: `Root cause: ${facts.changeHeadline}. ${rootIds.length} evidence items. Press Enter to open.`,
     };
     const evidenceIdsOrdered = state.exhibitOrder.filter((id) => state.evidenceMap.has(id));
-    const ownerNodes = [symptomNode, ...causeNodes, rootNode];
-    const ownerEvidence = new Map();
-    for (const evidenceId of evidenceIdsOrdered) {
+    const evidenceNodes = evidenceIdsOrdered.map((evidenceId) => {
+      const evidence = state.evidenceMap.get(evidenceId);
       const owner =
         causeNodes.find((node) => node.evidenceIds.includes(evidenceId)) ||
         (rootIds.includes(evidenceId) ? rootNode : null) ||
         (symptomIds.includes(evidenceId) ? symptomNode : null) ||
         rootNode;
-      if (!ownerEvidence.has(owner.id)) ownerEvidence.set(owner.id, []);
-      ownerEvidence.get(owner.id).push(evidenceId);
-    }
-    const evidenceNodes = [];
-    for (const owner of ownerNodes) {
-      const ids = ownerEvidence.get(owner.id) || [];
-      if (!ids.length) continue;
-      const count = ids.length;
-      const label = `${count} exhibit${count === 1 ? '' : 's'}`;
-      evidenceNodes.push({
-        id: `evidence:${owner.id}`,
+      const label = exhibitLabel(evidenceId);
+      const source = humanize(evidence && evidence.source, 'Evidence');
+      return {
+        id: `evidence:${evidenceId}`,
         type: 'evidence',
         kind: 'evidence',
-        isGroup: true,
+        evidenceId,
         ownerId: owner.id,
         label,
-        caption: 'Evidence',
-        headline: label,
-        evidenceIds: ids,
-        evidenceCount: count,
-        ariaLabel: `${label} under ${owner.caption || owner.label || 'cause'}. Press Enter to expand.`,
-      });
-    }
+        caption: 'Exhibit',
+        headline: `${label} ${source}`,
+        summary: `${source} for ${label}`,
+        evidenceIds: [evidenceId],
+        evidenceCount: 1,
+        ariaLabel: `Exhibit ${label} from ${source}. Press Enter to open.`,
+      };
+    });
     const nodes = [symptomNode, ...causeNodes, ...evidenceNodes, rootNode];
     const edges = [];
     const supportedCauses = causeNodes.filter((node) => node.kind === 'supported');
@@ -1488,26 +1483,39 @@
     );
   }
 
-  function signalListItem(item) {
-    const selected = state.selectedSignal === item;
+  function signalTimestamp(item) {
     const signal = (item && item.signal) || {};
-    const metaParts = [textOr(signal.timestamp, 'Time not reported')];
+    return signal.timestamp || item.timestamp || '';
+  }
+
+  function signalSortValue(item) {
+    const raw = signalTimestamp(item);
+    const time = raw ? new Date(raw).getTime() : NaN;
+    return Number.isNaN(time) ? -Infinity : time;
+  }
+
+  function signalCard(item) {
+    const signal = (item && item.signal) || item;
+    const id = item.id || signal.id || signal.name || signalDisplayName(item);
+    const busy = state.investigatingId === id;
+    const metaParts = [textOr(signalTimestamp(item), 'Time not reported')];
     if (item.source === 'sample') metaParts.push('Sample');
     const button = h('button', {
       type: 'button',
-      class: 'list-button',
-      'aria-pressed': selected ? 'true' : 'false',
-    }, [
-      h('span', { class: 'list-title' }, signalDisplayName(item)),
-      h('span', { class: 'list-meta' }, metaParts.join(' | ')),
-    ]);
-    button.addEventListener('click', () => {
-      state.selectedSignal = item;
-      state.startError = null;
-      renderSignals();
-      renderSignalPreview();
+      class: 'key key--small key--primary investigate-btn',
+      disabled: busy || state.signalStartBusy,
+    }, busy ? 'Starting' : 'Investigate');
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      startFromSignal({ ...signal }, id);
     });
-    return h('li', {}, button);
+    return h('li', { class: 'signal-card' }, [
+      h('div', { class: 'signal-card-copy' }, [
+        h('div', { class: 'signal-card-title' }, signalDisplayName(item)),
+        h('div', { class: 'signal-card-meta' }, metaParts.join(' | ')),
+      ]),
+      button,
+    ]);
   }
 
   function renderSignals() {
@@ -1520,7 +1528,7 @@
       return;
     }
     if (state.signalsError && !state.signals.length) {
-      dom.signalsState.appendChild(stateBlock('error', 'Signals unavailable', errorMessage(state.signalsError), 'Retry', loadSignals));
+      dom.signalsState.appendChild(stateBlock('error', 'New signals unavailable', errorMessage(state.signalsError), 'Refresh', loadSignals));
       dom.signalsList.replaceChildren();
       if (dom.samplesDetails) dom.samplesDetails.hidden = true;
       return;
@@ -1529,56 +1537,31 @@
       dom.signalsState.appendChild(
         stateBlock(
           'empty',
-          'No live signals in the inbox',
-          state.samples.length ? 'Saved samples are folded below, or paste a signal JSON.' : 'Paste a signal JSON below to start an investigation.'
+          'No live signals',
+          'Auto-refreshes every 10 seconds, or use Refresh.'
         )
       );
       dom.signalsList.replaceChildren();
     } else {
-      dom.signalsList.replaceChildren(...state.signals.map(signalListItem));
+      dom.signalsList.replaceChildren(...state.signals.map(signalCard));
+    }
+    if (state.startError) {
+      dom.signalsState.appendChild(h('div', { class: 'inline-error', role: 'alert' }, state.startError));
     }
     if (dom.samplesDetails) {
       dom.samplesDetails.hidden = !state.samples.length;
       if (dom.samplesSummary) dom.samplesSummary.textContent = `Samples (${state.samples.length})`;
-      if (dom.samplesList) dom.samplesList.replaceChildren(...state.samples.map(signalListItem));
+      if (dom.samplesList) dom.samplesList.replaceChildren(...state.samples.map(signalCard));
     }
     if (state.signalsError) {
-      dom.signalsState.appendChild(stateBlock('error', 'Refresh failed', errorMessage(state.signalsError), 'Retry', loadSignals));
+      dom.signalsState.appendChild(stateBlock('error', 'Refresh failed', errorMessage(state.signalsError), 'Refresh', loadSignals));
     }
   }
 
   function renderSignalPreview() {
     if (!dom.signalPreview) return;
     dom.signalPreview.replaceChildren();
-    const item = state.selectedSignal;
-    if (!item) {
-      dom.signalPreview.hidden = true;
-      return;
-    }
-    dom.signalPreview.hidden = false;
-    const signal = item.signal && typeof item.signal === 'object' ? item.signal : item;
-    const startButton = h('button', {
-      type: 'button',
-      class: 'key key--primary',
-      disabled: state.signalStartBusy,
-    }, state.signalStartBusy ? 'Starting' : 'Start investigation');
-    startButton.addEventListener('click', () => startFromSignal({ ...signal }));
-    dom.signalPreview.appendChild(
-      h('div', { class: 'signal-preview-head' }, [
-        h('div', { class: 'list-title' }, signalDisplayName(item)),
-        startButton,
-      ])
-    );
-    dom.signalPreview.appendChild(h('div', { class: 'list-sub' }, signalDisplayMeta(item)));
-    if (state.startError) {
-      dom.signalPreview.appendChild(h('div', { class: 'inline-error', role: 'alert' }, state.startError));
-    }
-    dom.signalPreview.appendChild(
-      h('details', {}, [
-        h('summary', {}, 'Signal JSON'),
-        h('pre', { class: 'code-block' }, prettyJson(signal)),
-      ])
-    );
+    dom.signalPreview.hidden = true;
   }
 
   function jobStatusKind(status) {
@@ -2710,6 +2693,7 @@
       jobsList: 'jobs-list',
       signalsState: 'signals-state',
       signalsList: 'signals-list',
+      signalsRefreshBtn: 'signals-refresh-btn',
       samplesDetails: 'samples-details',
       samplesSummary: 'samples-summary',
       samplesList: 'samples-list',
@@ -2722,6 +2706,8 @@
       stepBack: 'step-back',
       stepNext: 'step-next',
       exploreToggle: 'explore-toggle',
+      calmToggle: 'calm-toggle',
+      mapFx: 'map-fx',
       topReplay: 'top-replay',
       apiStatus: 'api-status',
       mapStage: 'map-stage',
@@ -2783,8 +2769,25 @@
       });
     }
     if (dom.refreshBtn) dom.refreshBtn.addEventListener('click', refreshInbox);
+    if (dom.signalsRefreshBtn) {
+      dom.signalsRefreshBtn.addEventListener('click', () => {
+        loadSignals();
+      });
+    }
+    if (state.signalsTimer) window.clearInterval(state.signalsTimer);
+    state.signalsTimer = window.setInterval(() => {
+      if (!document.hidden && !state.signalsLoading) loadSignals();
+    }, 10000);
     if (dom.startPasteBtn) dom.startPasteBtn.addEventListener('click', startFromPaste);
     if (dom.exploreToggle) dom.exploreToggle.addEventListener('click', handleExploreToggle);
+    if (dom.calmToggle) {
+      dom.calmToggle.addEventListener('click', () => {
+        state.calm = !state.calm;
+        dom.calmToggle.setAttribute('aria-pressed', state.calm ? 'true' : 'false');
+        document.body.classList.toggle('calm-mode', state.calm);
+        if (state.map) state.map.setCalm(state.calm);
+      });
+    }
     if (dom.stepButtons) {
       dom.stepButtons.forEach((button) => {
         button.addEventListener('click', () => goToStep(Number(button.dataset.step)));
@@ -2814,6 +2817,7 @@
     window.addEventListener('beforeunload', () => {
       closeEvents();
       stopPlayback();
+      if (state.signalsTimer) window.clearInterval(state.signalsTimer);
     });
     renderAll();
     loadHealth();

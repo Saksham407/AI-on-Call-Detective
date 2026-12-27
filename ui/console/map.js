@@ -4,10 +4,9 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SIZES = { symptom: 89, root: 89, cause: 70, evidence: 55 };
   const COLUMNS = { symptom: 0, cause: 1, evidence: 2, root: 3 };
-  const COL_X = [0, 195, 390, 585];
+  const COL_X = [0, 185, 320, 600];
   const CAUSE_PITCH = 200;
-  const EVIDENCE_PITCH = 180;
-  const EVIDENCE_START = 150;
+  const EVIDENCE_PITCH = 100;
   const CAUSE_PRIORITY = { supported: 0, unknown: 1, refuted: 2 };
 
   function svgEl(tag, attrs, text) {
@@ -55,6 +54,8 @@
         return (a.order || 0) - (b.order || 0);
       });
     const evidence = nodes.filter((node) => node.type === 'evidence');
+    const evidenceCols = evidence.length > 8 ? 3 : evidence.length > 1 ? 2 : 1;
+    const evidenceXs = evidenceCols === 3 ? [320, 415, 510] : evidenceCols === 2 ? [350, 465] : [400];
     const placed = new Map();
 
     function place(node, x, y) {
@@ -63,9 +64,8 @@
     }
 
     for (const node of nodes) {
-      if (node.type === 'symptom' || node.type === 'root') {
-        place(node, COL_X[COLUMNS[node.type]], 0);
-      }
+      if (node.type === 'symptom') place(node, 0, 0);
+      else if (node.type === 'root') place(node, 600, 0);
     }
     causes.forEach((node, index) => {
       let y = 0;
@@ -74,13 +74,17 @@
         const distance = Math.ceil(index / 2);
         y = sign * distance * CAUSE_PITCH;
       }
-      place(node, COL_X[1], y);
+      place(node, 185, y);
     });
+    const evidenceColumns = evidenceXs.map(() => []);
     evidence.forEach((node, index) => {
-      const sign = index % 2 === 0 ? 1 : -1;
-      const distance = Math.floor(index / 2);
-      const y = sign * (EVIDENCE_START + distance * EVIDENCE_PITCH);
-      place(node, COL_X[2], y);
+      evidenceColumns[index % evidenceCols].push(node);
+    });
+    evidenceColumns.forEach((column, colIndex) => {
+      column.forEach((node, rowIndex) => {
+        const y = (rowIndex - (column.length - 1) / 2) * EVIDENCE_PITCH;
+        place(node, evidenceXs[colIndex], y);
+      });
     });
     const placedNodes = nodes.map((node) => placed.get(node.id)).filter(Boolean);
     const placedEdges = (edges || [])
@@ -131,14 +135,32 @@
     return lines;
   }
 
-  function edgePath(from, to) {
+  function edgeHash(text) {
+    let hash = 2166136261;
+    const value = String(text || '');
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return Math.abs(hash);
+  }
+
+  function edgePath(edge) {
+    const from = edge.fromNode;
+    const to = edge.toNode;
     const forward = to.x >= from.x;
     const startX = forward ? from.x + from.r * 0.92 : from.x - from.r * 0.92;
     const endX = forward ? to.x - to.r * 0.92 : to.x + to.r * 0.92;
     const startY = from.y;
     const endY = to.y;
-    const midX = (startX + endX) / 2;
-    return `M ${startX.toFixed(2)} ${startY.toFixed(2)} C ${midX.toFixed(2)} ${startY.toFixed(2)}, ${midX.toFixed(2)} ${endY.toFixed(2)}, ${endX.toFixed(2)} ${endY.toFixed(2)}`;
+    const dx = endX - startX;
+    const seed = edgeHash(edge.id);
+    const direction = seed % 2 === 0 ? 1 : -1;
+    const amplitude = edge.kind === 'evidence' ? 28 : 20;
+    const bow = direction * (0.55 + ((seed % 100) / 100) * 0.45) * amplitude;
+    const c1x = startX + dx * 0.32;
+    const c2x = startX + dx * 0.68;
+    return `M ${startX.toFixed(2)} ${startY.toFixed(2)} C ${c1x.toFixed(2)} ${(startY + bow).toFixed(2)}, ${c2x.toFixed(2)} ${(endY - bow).toFixed(2)}, ${endX.toFixed(2)} ${endY.toFixed(2)}`;
   }
 
   function easeOutCubic(t) {
@@ -164,7 +186,21 @@
       this.viewBox = { x: 0, y: 0, w: 1000, h: 600 };
       this.cameraRaf = 0;
       this.selectedId = null;
+      this.hoveredId = null;
+      this.calm = false;
+      this.pulses = [];
+      this.pulseRaf = 0;
+      this.pulseLast = 0;
       this.resizeObserver = null;
+      this.visibilityHandler = () => {
+        document.body.classList.toggle('tab-hidden', document.hidden);
+        if (document.hidden) {
+          this.stopPulseLoop();
+        } else {
+          this.ensurePulseLoop();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
       if (typeof ResizeObserver !== 'undefined') {
         this.resizeObserver = new ResizeObserver(() => {
           if (this.model) this.fitVisible({ animate: false });
@@ -200,6 +236,8 @@
       this.build();
       this.applyVisibility({ animate: false, force: true });
       this.fitVisible({ animate: false });
+      if (this.explore) this.ensurePulseLoop();
+      else this.stopPulseLoop();
     }
 
     build() {
@@ -209,6 +247,9 @@
       this.nodeState.clear();
       this.edgeState.clear();
       this.edgeTargets.clear();
+      this.pulses = [];
+      this.stopPulseLoop();
+      this.hoveredId = null;
       const world = svgEl('g', { class: 'map-world' });
       const edgesLayer = svgEl('g', { class: 'map-edges' });
       const nodesLayer = svgEl('g', { class: 'map-nodes' });
@@ -226,7 +267,7 @@
         const status = edge.status || 'neutral';
         const path = svgEl('path', {
           class: `map-edge map-edge--${edge.kind || 'trail'} map-edge--${status}`,
-          d: edgePath(edge.fromNode, edge.toNode),
+          d: edgePath(edge),
           pathLength: '1',
           'data-edge-id': edge.id,
         });
@@ -240,7 +281,8 @@
         this.edgeTargets.set(edge.id, edge);
       }
 
-      for (const node of this.layout.nodes) {
+      this.layout.nodes.forEach((node, nodeIndex) => {
+        node._staggerIndex = nodeIndex;
         const outer = svgEl('g', {
           class: `map-node map-node--${node.type} map-node--${node.kind || 'neutral'}`,
           transform: `translate(${node.x.toFixed(2)} ${node.y.toFixed(2)})`,
@@ -250,7 +292,9 @@
           dataset: { nodeId: node.id },
         });
         const inner = svgEl('g', { class: 'map-node-inner' });
-        inner.appendChild(svgEl('circle', { class: 'map-node-glow', r: String(node.r + 13) }));
+        const glow = svgEl('circle', { class: 'map-node-glow', r: String(node.r + 13) });
+        glow.style.setProperty('--breathe-delay', `${(-((nodeIndex % 7) * 0.55)).toFixed(2)}s`);
+        inner.appendChild(glow);
         inner.appendChild(svgEl('circle', { class: 'map-node-body', r: String(node.r) }));
         inner.appendChild(
           svgEl('circle', { class: 'map-node-focus-ring', r: String(node.r + 8) })
@@ -300,9 +344,143 @@
             this.activateNode(node.id);
           }
         });
+        outer.addEventListener('pointerenter', () => this.setHover(node.id));
+        outer.addEventListener('pointerleave', () => this.setHover(null));
+        outer.addEventListener('focus', () => this.setHover(node.id));
+        outer.addEventListener('blur', () => this.setHover(null));
         this.nodesLayer.appendChild(outer);
         this.nodeEls.set(node.id, { outer, inner });
         this.nodeState.set(node.id, { shown: false, scale: 1, opacity: 1 });
+      });
+      this.setupPulses();
+    }
+
+    setupPulses() {
+      this.pulses = [];
+      for (const edge of this.layout.edges) {
+        if (edge.kind !== 'evidence') continue;
+        const path = this.edgeEls.get(edge.id);
+        if (!path) continue;
+        let length = 0;
+        try {
+          length = path.getTotalLength();
+        } catch (_err) {
+          length = 0;
+        }
+        if (!length) continue;
+        const samples = [];
+        const count = 48;
+        for (let index = 0; index <= count; index += 1) {
+          const point = path.getPointAtLength((index / count) * length);
+          samples.push({ x: point.x, y: point.y });
+        }
+        const group = svgEl('g', { class: 'map-signal-group', 'aria-hidden': 'true' });
+        const trail2 = svgEl('circle', { class: 'map-signal map-signal--trail2', r: '2' });
+        const trail1 = svgEl('circle', { class: 'map-signal map-signal--trail1', r: '2.6' });
+        const main = svgEl('circle', { class: 'map-signal map-signal--main', r: '3.6' });
+        group.appendChild(trail2);
+        group.appendChild(trail1);
+        group.appendChild(main);
+        group.style.display = 'none';
+        this.pulseLayer.appendChild(group);
+        this.pulses.push({
+          edgeId: edge.id,
+          group,
+          circles: [main, trail1, trail2],
+          samples,
+          phase: (edgeHash(edge.id) % 1000) / 1000,
+        });
+      }
+    }
+
+    samplePulse(samples, progress) {
+      const clamped = Math.max(0, Math.min(1, progress));
+      const scaled = clamped * (samples.length - 1);
+      const low = Math.floor(scaled);
+      const high = Math.min(samples.length - 1, low + 1);
+      const t = scaled - low;
+      return {
+        x: samples[low].x + (samples[high].x - samples[low].x) * t,
+        y: samples[low].y + (samples[high].y - samples[low].y) * t,
+      };
+    }
+
+    updatePulses(delta) {
+      const active = this.explore && !this.calm && !this.prefersReduced();
+      for (const pulse of this.pulses) {
+        const edgeShown = this.edgeState.get(pulse.edgeId) && this.edgeState.get(pulse.edgeId).shown;
+        if (!active || !edgeShown) {
+          pulse.group.style.display = 'none';
+          continue;
+        }
+        pulse.group.style.display = '';
+        pulse.phase = (pulse.phase + delta * 0.22) % 1;
+        const progress = 1 - pulse.phase;
+        const offsets = [0, 0.028, 0.056];
+        pulse.circles.forEach((circle, index) => {
+          const point = this.samplePulse(pulse.samples, progress + offsets[index]);
+          circle.setAttribute('cx', point.x.toFixed(2));
+          circle.setAttribute('cy', point.y.toFixed(2));
+        });
+      }
+    }
+
+    ensurePulseLoop() {
+      if (this.pulseRaf || document.hidden || this.calm || this.prefersReduced()) return;
+      this.pulseLast = performance.now();
+      const step = (now) => {
+        if (document.hidden || this.calm || this.prefersReduced()) {
+          this.pulseRaf = 0;
+          this.updatePulses(0);
+          return;
+        }
+        const delta = Math.min(0.05, (now - this.pulseLast) / 1000);
+        this.pulseLast = now;
+        this.updatePulses(delta);
+        this.pulseRaf = requestAnimationFrame(step);
+      };
+      this.pulseRaf = requestAnimationFrame(step);
+    }
+
+    stopPulseLoop() {
+      if (this.pulseRaf) cancelAnimationFrame(this.pulseRaf);
+      this.pulseRaf = 0;
+      for (const pulse of this.pulses) pulse.group.style.display = 'none';
+    }
+
+    setHover(nodeId) {
+      if (this.hoveredId === nodeId) return;
+      this.hoveredId = nodeId;
+      const connected = new Set();
+      const connectedEdges = new Set();
+      if (nodeId) {
+        connected.add(nodeId);
+        for (const edge of this.layout ? this.layout.edges : []) {
+          if (edge.from === nodeId || edge.to === nodeId) {
+            connected.add(edge.from);
+            connected.add(edge.to);
+            connectedEdges.add(edge.id);
+          }
+        }
+      }
+      for (const [id, els] of this.nodeEls.entries()) {
+        els.outer.classList.toggle('is-dimmed', Boolean(nodeId) && !connected.has(id));
+        els.outer.classList.toggle('is-neighbor', Boolean(nodeId) && connected.has(id) && id !== nodeId);
+      }
+      for (const [id, path] of this.edgeEls.entries()) {
+        path.classList.toggle('is-highlighted', Boolean(nodeId) && connectedEdges.has(id));
+        path.classList.toggle('is-dimmed', Boolean(nodeId) && !connectedEdges.has(id));
+      }
+    }
+
+    setCalm(value) {
+      this.calm = Boolean(value);
+      this.stage.classList.toggle('map-stage--calm', this.calm);
+      if (this.calm) {
+        this.stopPulseLoop();
+        this.setHover(null);
+      } else if (this.explore) {
+        this.ensurePulseLoop();
       }
     }
 
@@ -402,13 +580,14 @@
       }
       if (target.show && !wasShown) {
         outer.style.visibility = 'visible';
+        const delay = this.explore ? Math.min(700, (node._staggerIndex || 0) * 32) : 0;
         node._anim = inner.animate(
           [
             { opacity: 0, transform: 'scale(0.72)' },
             { opacity: target.opacity, transform: `scale(${target.scale * 1.045})`, offset: 0.72 },
             { opacity: target.opacity, transform: `scale(${target.scale})` },
           ],
-          { duration: 420, easing: 'cubic-bezier(0.22, 1.2, 0.36, 1)', fill: 'both' }
+          { duration: 420, delay, easing: 'cubic-bezier(0.22, 1.2, 0.36, 1)', fill: 'both' }
         );
       } else if (target.show && wasShown) {
         const fromTransform = inner.style.transform || `scale(${prev.scale})`;
@@ -477,6 +656,8 @@
       this.explore = next;
       this.applyVisibility({ animate });
       this.fitVisible({ animate });
+      if (next) this.ensurePulseLoop();
+      else this.stopPulseLoop();
     }
 
     setTraceIndex(index, { animate = true } = {}) {

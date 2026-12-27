@@ -1,9 +1,9 @@
-/* Hallmark · shape: app screen · genre: atmospheric · macrostructure: Map / Diagram · theme: custom dark spatial
- * screen: incident console (8501) · signature: living incident map with glowing numbered causal path
+﻿/* Hallmark Â· shape: app screen Â· genre: atmospheric Â· macrostructure: Map / Diagram Â· theme: custom dark spatial
+ * screen: incident console (8501) Â· signature: living incident map with glowing numbered causal path
  * layout: full-screen stage; slim collapsible incident rail; 61.8 map / 38.2 side sheet; bottom timeline
- * states: loading, empty, error, inconclusive, full · access: keyboard, visible focus, reduced motion
+ * states: loading, empty, error, inconclusive, full Â· access: keyboard, visible focus, reduced motion
  * waivers: depth, glass, glow and motion limits overridden by explicit user request */
-/* Hallmark · pre-emit critique: P5 H4 E5 S4 R4 V4 · weakest: S, dark maps can become generic; led with fixed symptom-cause-evidence-root lanes and a coral pulse that lands the verdict */
+/* Hallmark Â· pre-emit critique: P5 H4 E5 S4 R4 V4 Â· weakest: S, dark maps can become generic; led with fixed symptom-cause-evidence-root lanes and a coral pulse that lands the verdict */
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -1209,3 +1209,73 @@ textarea:disabled, input[type="text"]:disabled { background: var(--panel-card); 
 .verdict-symptom, .verdict-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .map-node-count text { font-size: 14px; }
 .map-stage--dense .map-legend { display: flex; }
+
+/* New signals section in the rail. */
+.new-signals { gap: var(--space-2); }
+.new-signal-list { gap: var(--space-2); }
+.signal-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--rule-hair) solid color-mix(in oklab, var(--panel-edge) 70%, transparent);
+  border-top-color: color-mix(in oklab, var(--panel-text) 16%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--panel-surface) 74%, transparent);
+}
+.signal-card-copy { min-width: 0; display: grid; gap: var(--space-1); }
+.signal-card-title { color: var(--panel-text); font-size: var(--text-label); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.signal-card-meta { color: var(--panel-muted); font-family: var(--font-outlier); font-size: var(--text-label); overflow-wrap: anywhere; }
+.investigate-btn { flex: none; }
+
+/* Neural-network Explore view and motion. */
+.map-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+.map-svg { z-index: 1; }
+.map-node { transition: opacity var(--dur-micro) var(--ease-out); }
+.map-node.is-dimmed { opacity: 0.22 !important; }
+.map-node.is-neighbor .map-node-body { stroke-width: 3; }
+.map-node.is-neighbor .map-node-glow { opacity: 0.68; }
+.map-edge { transition: opacity var(--dur-micro) var(--ease-out); }
+.map-edge.is-dimmed { opacity: 0.12 !important; }
+.map-edge.is-highlighted { opacity: 1 !important; }
+.map-node--evidence .map-node-label,
+.map-node--evidence .map-node-caption { opacity: 0; }
+.map-node--evidence:hover .map-node-label,
+.map-node--evidence:focus-visible .map-node-label,
+.map-node--evidence.is-selected .map-node-label,
+.map-node--evidence:hover .map-node-caption,
+.map-node--evidence:focus-visible .map-node-caption,
+.map-node--evidence.is-selected .map-node-caption { opacity: 1; }
+.map-node--evidence .map-node-count { display: none; }
+.map-signal-group { pointer-events: none; }
+.map-signal { pointer-events: none; }
+.map-signal--main { fill: var(--color-text); filter: drop-shadow(0 0 6px var(--color-second)); }
+.map-signal--trail1 { fill: var(--color-second); opacity: 0.55; }
+.map-signal--trail2 { fill: var(--color-second); opacity: 0.28; }
+@keyframes node-breathe {
+  0% { opacity: 0.2; transform: scale(0.94); }
+  100% { opacity: 0.52; transform: scale(1.08); }
+}
+.map-node-glow {
+  animation: node-breathe 4.2s var(--ease-in-out) infinite alternate;
+  animation-delay: var(--breathe-delay, 0s);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+body.tab-hidden .ambient-glow,
+body.tab-hidden .map-node-glow { animation-play-state: paused; }
+.map-stage--calm .map-node-glow { animation: none; }
+.map-stage--calm .map-signal-group { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .map-node-glow { animation: none; }
+  .map-signal-group { display: none !important; }
+}
+
