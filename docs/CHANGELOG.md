@@ -132,7 +132,7 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   stream only, works offline with local tokens and fonts, keeps log, commit and
   model text as `textContent` data, and still lets the engineer inspect saved
   cases when model quota blocks live calls.
-- Test: `tests/test_console_server.py`; full suite `Ran 253 tests in 54.867s`
+- Test: `tests/test_console_server.py`; full suite `Ran 253 tests in 54.375s`
   (`OK`); Hallmark `sloplint` clean on `ui/console/index.html` and
   `ui/console/console.css`; headless Chrome CDP checks at 1280x720 saved in
   `docs/screenshots/`.

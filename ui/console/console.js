@@ -744,11 +744,16 @@
       state.liveEvents = asArray(snapshot.trace_events).slice();
       let pkg = null;
       let pkgError = null;
-      try {
-        pkg = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/approval-package`);
-      } catch (err) {
-        if (token !== state.loadToken) return;
-        pkgError = err;
+      const hasPackageVersion =
+        snapshot.approval_package_version !== null &&
+        snapshot.approval_package_version !== undefined;
+      if (hasPackageVersion && !isRunning(snapshot.status) && snapshot.status !== 'failed') {
+        try {
+          pkg = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/approval-package`);
+        } catch (err) {
+          if (token !== state.loadToken) return;
+          pkgError = err;
+        }
       }
       if (token !== state.loadToken) return;
       state.package = pkg;
@@ -778,14 +783,23 @@
       state.snapshot = snapshot;
       mergeTraceEvents(snapshot.trace_events || []);
       if (fetchPackage) {
-        try {
-          state.package = await apiFetch(
-            `/api/jobs/${encodeURIComponent(jobId)}/approval-package`
-          );
+        const hasPackageVersion =
+          snapshot.approval_package_version !== null &&
+          snapshot.approval_package_version !== undefined;
+        if (hasPackageVersion && !isRunning(snapshot.status) && snapshot.status !== 'failed') {
+          try {
+            state.package = await apiFetch(
+              `/api/jobs/${encodeURIComponent(jobId)}/approval-package`
+            );
+            state.packageError = null;
+          } catch (err) {
+            if (token !== state.loadToken) return;
+            state.package = null;
+            state.packageError = err;
+          }
+        } else {
+          state.package = null;
           state.packageError = null;
-        } catch (err) {
-          if (token !== state.loadToken) return;
-          state.packageError = err;
         }
       }
       if (token !== state.loadToken) return;
@@ -2273,6 +2287,21 @@
             'empty',
             'Approval package pending',
             'The approval package appears after diagnosis finishes.'
+          )
+        );
+        return;
+      }
+      if (
+        !pkgError &&
+        snapshot.replay &&
+        (snapshot.approval_package_version === null ||
+          snapshot.approval_package_version === undefined)
+      ) {
+        section.appendChild(
+          stateBlock(
+            'empty',
+            'No approval package stored',
+            'This saved job has no approval package. The remediation section still shows any diagnosis recommendations.'
           )
         );
         return;

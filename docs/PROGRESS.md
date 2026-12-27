@@ -58,7 +58,7 @@ screenshots.
 `python -m unittest discover -s tests -v`
 
 ```
-Ran 253 tests in 54.867s
+Ran 253 tests in 54.375s
 OK
 ```
 
@@ -81,9 +81,8 @@ it and returned focus to the invoking exhibit reference, URL exhibit state
 cleared, reduced motion matched, skip-link focus ring rendered, reviewer and
 send-back validation messages shown, and a replay decision recorded with the
 three controls disabled afterwards. No page exceptions occurred; the only
-console network errors were expected 404 responses for saved jobs without an
-approval package and the missing-job error-state check. Saved-job testing used
-the clearly labelled Replay path.
+console network error was the expected 404 for the missing-job error-state
+check. Saved-job testing used the clearly labelled Replay path.
 
 ### Still open
 
