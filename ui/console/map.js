@@ -2,12 +2,12 @@
 
 (() => {
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const SIZES = { symptom: 55, root: 55, cause: 43.25, evidence: 34 };
+  const SIZES = { symptom: 89, root: 89, cause: 70, evidence: 55 };
   const COLUMNS = { symptom: 0, cause: 1, evidence: 2, root: 3 };
-  const COL_X = [0, 200, 400, 620];
-  const CAUSE_PITCH = 98.25;
-  const EVIDENCE_PITCH = 55;
-  const EVIDENCE_START = 80;
+  const COL_X = [0, 195, 390, 585];
+  const CAUSE_PITCH = 200;
+  const EVIDENCE_PITCH = 180;
+  const EVIDENCE_START = 150;
   const CAUSE_PRIORITY = { supported: 0, unknown: 1, refuted: 2 };
 
   function svgEl(tag, attrs, text) {
@@ -99,15 +99,36 @@
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const node of nodes) {
-      const labelPadX = 21;
-      const labelPadBottom = 55;
-      minX = Math.min(minX, node.x - node.r - labelPadX);
-      maxX = Math.max(maxX, node.x + node.r + labelPadX);
-      minY = Math.min(minY, node.y - node.r - labelPadX);
-      maxY = Math.max(maxY, node.y + node.r + labelPadBottom);
+      minX = Math.min(minX, node.x - node.r - 100);
+      maxX = Math.max(maxX, node.x + node.r + 100);
+      minY = Math.min(minY, node.y - node.r - 55);
+      maxY = Math.max(maxY, node.y + node.r + 105);
     }
     if (!Number.isFinite(minX)) return { minX: -100, minY: -100, maxX: 100, maxY: 100 };
     return { minX, minY, maxX, maxY };
+  }
+
+  function wrapHeadline(text, maxChars = 24, maxLines = 3) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+      if (!line) {
+        line = word;
+        continue;
+      }
+      const next = `${line} ${word}`;
+      if (next.length <= maxChars) {
+        line = next;
+      } else {
+        lines.push(line);
+        line = word;
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (line && lines.length < maxLines) lines.push(line);
+    if (!lines.length) return ['Detail not recorded in this diagnosis.'];
+    return lines;
   }
 
   function edgePath(from, to) {
@@ -234,28 +255,31 @@
         inner.appendChild(
           svgEl('circle', { class: 'map-node-focus-ring', r: String(node.r + 8) })
         );
-        if (node.type === 'evidence') {
-          inner.appendChild(
-            svgEl(
-              'text',
-              { class: 'map-node-label map-node-label--inside', x: '0', y: '4', 'text-anchor': 'middle' },
-              node.label || ''
-            )
+        inner.appendChild(
+          svgEl(
+            'text',
+            {
+              class: 'map-node-caption',
+              x: '0',
+              y: String(-(node.r + 13)),
+              'text-anchor': 'middle',
+            },
+            node.caption || ''
+          )
+        );
+        const headline = svgEl('text', {
+          class: 'map-node-label map-node-headline',
+          x: '0',
+          y: String(node.r + 21),
+          'text-anchor': 'middle',
+        });
+        const lines = wrapHeadline(node.headline || node.label || 'Detail not recorded in this diagnosis.', 23, 3);
+        lines.forEach((line, index) => {
+          headline.appendChild(
+            svgEl('tspan', { x: '0', dy: index === 0 ? '0' : '18' }, index < lines.length - 1 ? `${line} ` : line)
           );
-        } else {
-          inner.appendChild(
-            svgEl(
-              'text',
-              {
-                class: `map-node-label${node.kind === 'supported' ? ' map-node-label--supported' : ''}`,
-                x: '0',
-                y: String(node.r + 21),
-                'text-anchor': 'middle',
-              },
-              node.shortLabel || node.label || ''
-            )
-          );
-        }
+        });
+        inner.appendChild(headline);
         const count = Number.isFinite(node.evidenceCount) ? node.evidenceCount : 0;
         const badge = svgEl('g', {
           class: 'map-node-count',
@@ -499,8 +523,9 @@
       );
       const size = this.stageSize();
       const scale = Math.min(size.width / viewBox.w, size.height / viewBox.h);
-      this.svg.classList.toggle('map-svg--dense', scale < 0.72);
-      this.stage.classList.toggle('map-stage--dense', scale < 0.72);
+      const dense = this.explore && scale < 0.72;
+      this.svg.classList.toggle('map-svg--dense', dense);
+      this.stage.classList.toggle('map-stage--dense', dense);
     }
 
     animateViewBox(target, duration = 420) {
@@ -535,7 +560,7 @@
       const visible = this.visibleNodes();
       const nodes = visible.length ? visible : this.layout.nodes;
       const bbox = nodesBBox(nodes);
-      const target = this.fitViewBox(bbox, { maxScale });
+      const target = this.fitViewBox(bbox, { padding: 5, maxScale });
       this.animateViewBox(target, animate ? 420 : 0);
     }
 
@@ -556,7 +581,7 @@
       }
       const nodes = [...related].map((id) => this.layout.byId.get(id)).filter(Boolean);
       const bbox = nodesBBox(nodes.length ? nodes : [node]);
-      const target = this.fitViewBox(bbox, { padding: 55, maxScale: 1.4 });
+      const target = this.fitViewBox(bbox, { padding: 13, maxScale: 1.4 });
       this.animateViewBox(target, animate ? 420 : 0);
     }
 
@@ -570,7 +595,7 @@
         return;
       }
       const bbox = nodesBBox(nodes);
-      const target = this.fitViewBox(bbox, { padding: 55, maxScale });
+      const target = this.fitViewBox(bbox, { padding: 13, maxScale });
       this.animateViewBox(target, animate ? 420 : 0);
     }
 

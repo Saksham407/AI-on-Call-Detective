@@ -34,7 +34,7 @@ No magnifying glasses, fingerprints, police tape or cartoon art. Wording is plai
 - Posture: full-palette, area ratio 61.8 background, 23.6 panels, 14.6 accents
 - Signature: living incident map with glowing symptom, cause, evidence and root cause nodes joined by paths
 - Overrides: depth, glass, glow and motion limits are allowed by explicit user request; contrast still overrides the area ratio and every text pair meets WCAG AA
-- Golden layout: open side sheet 38.2% and map 61.8%; node sizes 34px evidence, 43.25px cause, 55px anchor, stepping by 1.272; spacing 5, 8, 13, 21, 34, 55 px; type scale 1.272
+- Golden layout: open side sheet 38.2% and map 61.8%; node sizes 55px evidence, 70px cause, 89px anchor, stepping by 1.272; spacing 5, 8, 13, 21, 34, 55 px; type scale 1.272
 
 The Hallmark stamp and critique line are the first two comments in `tokens.css`, followed by the override waiver.
 
@@ -117,7 +117,7 @@ Controls use radius 13px; panels and raised focus cards use radius 21px. Actions
 - A three-step guide sits in the top bar: 1 What happened, 2 Why we think so, 3 What to do, with Next and Back. Each step moves the camera smoothly to its part of the map and opens the matching sheet. Free node clicking still works.
 - A thin timeline along the bottom scrubs through real trace events. Nodes and paths reveal as events arrive, ruled-out causes fade and shrink at evaluation, the supported cause brightens, and the verdict pulse and confidence ring fill land at the diagnosis event. A Replay investigation button plays saved trace events and is labelled Replay.
 - Spacing scale: 5, 8, 13, 21, 34 and 55px only (`--space-1` to `--space-6`). Type scale 1.272, base 16px: 12.58, 16, 20.35, 25.89, 32.93, 41.89, 53.28, 67.77px.
-- Node sizes step by 1.272: evidence 34px, cause 43.25px, symptom and root cause 55px. Few labels show at once; other labels reveal on hover, focus or selection, and the map enters a dense mode when zoomed out.
+- Node sizes step by 1.272: evidence groups 55px, causes 70px, symptom and root cause 89px. Every visible node shows a data-built headline of up to three wrapped lines with no ellipsis, plus a small caption. Explore groups evidence under each cause into one "N exhibits" node that opens the side sheet on click; dense mode keeps labels at 14px and normal mode at 16px.
 - The verdict card floats top right of the map stage: verdict, severity, confidence ring, what broke, why and what to change, with one Fix and decide action. Job id, trace id, window, tool calls and tokens are folded into sheet details.
 - Real and saved cases sit above samples in the rail; samples and Paste signal JSON are folded away.
 - Loading, empty, error and inconclusive states exist for the rail, map stage, side sheet, remediation and approval. Loading uses shaped skeletons, errors name what broke and what to do, empty states offer one action, and inconclusive diagnoses show missing evidence and next checks instead of a fix.
@@ -194,7 +194,7 @@ Glass panels and cards use `color-mix` of the opaque panel or raised token with 
 | Leading and tracking | `--leading-label`, `--leading-body`, `--leading-heading`, `--leading-tight`, `--tracking-display`, `--tracking-body`, `--tracking-label` | 1.35, 1.55, 1.15, 1.06, -0.028em, 0, 0 |
 | Weights | `--weight-regular`, `--weight-medium`, `--weight-semibold` | 400, 500, 600 |
 | Spacing | `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6` | 5px, 8px, 13px, 21px, 34px, 55px |
-| Layout | `--container-max`, `--gutter`, `--layout-main`, `--layout-side`, `--layout-gap`, `--layout-split`, `--control-height`, `--row-height`, `--hit-target`, `--rail-width`, `--rail-width-collapsed`, `--topbar-height`, `--timeline-height`, `--verdict-width`, `--map-node-evidence`, `--map-node-cause`, `--map-node-anchor`, `--sheet-open-ratio`, `--map-open-ratio` | 1440px, 34px, 61.8fr, 38.2fr, 34px, `minmax(0, 61.8fr) minmax(0, 38.2fr)`, 34px, 55px, 44px, 220px, 55px, 55px, 55px, 330px, 34px, 43.25px, 55px, 38.2%, 61.8% |
+| Layout | `--container-max`, `--gutter`, `--layout-main`, `--layout-side`, `--layout-gap`, `--layout-split`, `--control-height`, `--row-height`, `--hit-target`, `--rail-width`, `--rail-width-collapsed`, `--topbar-height`, `--timeline-height`, `--verdict-width`, `--map-node-evidence`, `--map-node-cause`, `--map-node-anchor`, `--sheet-open-ratio`, `--map-open-ratio` | 1440px, 34px, 61.8fr, 38.2fr, 34px, `minmax(0, 61.8fr) minmax(0, 38.2fr)`, 34px, 55px, 44px, 220px, 55px, 55px, 55px, 330px, 55px, 70px, 89px, 38.2%, 61.8% |
 | Depth | `--radius-control`, `--radius-panel`, `--radius-pill`, `--rule-hair`, `--focus-ring`, `--blur-glass` | 13px, 21px, 999px, 1px, 2px, 21px |
 | Glows | `--glow-indigo`, `--glow-teal` | Soft indigo upper-left and teal upper-right radial background glows |
 | Shadows | `--shadow-panel`, `--shadow-raised`, `--shadow-node`, `--shadow-node-accent`, `--shadow-node-second`, `--shadow-dialog` | 8, 21 and 55px blurred smoke layers with light inset top edge; indigo, coral and teal node glows; dialog depth |

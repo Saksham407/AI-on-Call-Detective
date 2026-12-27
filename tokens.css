@@ -137,9 +137,9 @@
   --topbar-height: var(--space-6);
   --timeline-height: var(--space-6);
   --verdict-width: calc(var(--space-6) * 6);
-  --map-node-evidence: var(--space-5);
-  --map-node-cause: 43.25px;
-  --map-node-anchor: var(--space-6);
+  --map-node-evidence: 55px;
+  --map-node-cause: 70px;
+  --map-node-anchor: 89px;
   --sheet-open-ratio: 38.2%;
   --map-open-ratio: 61.8%;
 

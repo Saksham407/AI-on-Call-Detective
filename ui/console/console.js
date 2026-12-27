@@ -224,6 +224,217 @@
     return `${raw.slice(0, max - 1)}…`;
   }
 
+  function stripLongIds(text) {
+    return String(text || '')
+      .replace(/\bin\s+commit\s+[0-9a-f]{7,40}\b/gi, '')
+      .replace(/\bcommit\s+[0-9a-f]{7,40}\b/gi, '')
+      .replace(/\b[0-9a-f]{40}\b/gi, '')
+      .replace(/\b(?:mon-)?ing-[A-Za-z0-9-]{8,}\b/gi, '')
+      .replace(/\bjob-[A-Za-z0-9-]{8,}\b/gi, '')
+      .replace(/\binc-[A-Za-z0-9-]{8,}\b/gi, '')
+      .replace(/\s+([.,;:])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function firstSentence(text) {
+    const clean = stripLongIds(text);
+    if (!clean) return '';
+    const match = clean.match(/^([\s\S]*?[.!?])(?:\s|$)/);
+    return (match ? match[1] : clean).trim();
+  }
+
+  function cleanSentence(text) {
+    const first = firstSentence(text);
+    if (!first) return '';
+    return /[.!?]$/.test(first) ? first : `${first}.`;
+  }
+
+  function shortSymptomHeadline(symptom) {
+    const clean = stripLongIds(symptom);
+    if (!clean) return '';
+    const metric = clean.match(/^([A-Za-z0-9_.]+).*?\bwas\s+([^\s,;]+)/i);
+    if (metric) return `${metric[1]} was ${metric[2]}`;
+    return firstSentence(clean);
+  }
+
+  function shortHeadline(text, maxChars = 64) {
+    const clean = firstSentence(text);
+    if (!clean) return '';
+    if (clean.length <= maxChars) return clean;
+    const clause = clean.split(/[,;:]/)[0].trim();
+    if (clause.length >= 12 && clause.length <= maxChars) return clause;
+    const words = clean.split(/\s+/);
+    let output = '';
+    for (const word of words) {
+      const next = output ? `${output} ${word}` : word;
+      if (next.length > maxChars && output) break;
+      output = next;
+    }
+    return output || clean.slice(0, maxChars);
+  }
+
+  function formatJobTime(job) {
+    const raw = job && (job.updated_at || job.created_at);
+    if (!raw) return 'Time not reported';
+    const text = String(raw);
+    const date = new Date(text);
+    if (Number.isNaN(date.getTime())) return text;
+    return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  }
+
+  function plainJobTitle(job) {
+    if (!job) return 'Untitled case';
+    return shortSymptomHeadline(job.symptom) || textOr(job.incident_id || job.job_id, 'Untitled case');
+  }
+
+  function findCheckRecord(value, depth = 0) {
+    if (depth > 6 || value === null || value === undefined) return null;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = findCheckRecord(item, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (typeof value !== 'object') return null;
+    const name = value.metric_name ?? value.check_name ?? value.rule_name;
+    const observed = value.metric_value ?? value.observed ?? value.observed_value ?? value.actual;
+    const expected = value.threshold ?? value.expected ?? value.expected_value ?? value.limit;
+    if (name !== undefined && observed !== undefined && expected !== undefined) {
+      const details = value.details && typeof value.details === 'object' ? value.details : {};
+      const comparison = details.comparison || details.operator || value.comparison || value.operator || '';
+      return {
+        name: String(name),
+        observed: String(observed),
+        expected: String(expected),
+        comparison: String(comparison),
+      };
+    }
+    for (const child of Object.values(value)) {
+      const found = findCheckRecord(child, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function extractCheckInfo(snapshot) {
+    const diagnosis = (snapshot && snapshot.diagnosis) || {};
+    const evidenceItems = asArray(diagnosis.evidence);
+    for (const evidence of evidenceItems) {
+      const found = findCheckRecord(evidence && evidence.masked_content);
+      if (found) return found;
+    }
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
+    const texts = [
+      root.evidence_quote,
+      root.summary,
+      root.mechanism,
+      ...asArray(diagnosis.causal_chain).map((step) => step && step.claim),
+      ...asArray(diagnosis.timeline).map((item) => item && item.description),
+    ].filter(Boolean).map(String);
+    for (const text of texts) {
+      const match = text.match(/([A-Za-z][A-Za-z0-9_.]*)\s*=\s*([^\s,;]+)[^.]*?threshold\s*=\s*([^\s,;]+)/i);
+      if (match) {
+        return { name: match[1], observed: match[2], expected: match[3], comparison: '' };
+      }
+    }
+    return null;
+  }
+
+  function extractChangeInfo(snapshot) {
+    const diagnosis = (snapshot && snapshot.diagnosis) || {};
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
+    const option = topRemediationOption();
+    let setting = option && option.target_setting ? String(option.target_setting) : '';
+    const texts = [
+      root.summary,
+      root.mechanism,
+      ...asArray(diagnosis.causal_chain).map((step) => step && step.claim),
+      ...asArray(diagnosis.timeline).map((item) => item && item.description),
+      option && option.why,
+    ].filter(Boolean).map(String);
+    const combined = texts.join(' ');
+    let oldValue = null;
+    let newValue = null;
+    const fromTo = combined.match(/\bfrom\s+([^\s,.;]+)\s+to\s+([^\s,.;]+)/i);
+    if (fromTo) {
+      oldValue = fromTo[1];
+      newValue = fromTo[2];
+    } else {
+      const toOnly = combined.match(/\b(?:raised|lowered|increased|decreased|changed|set|updated)\b[^.]*?\bto\s+([^\s,.;]+)/i);
+      if (toOnly) newValue = toOnly[1];
+    }
+    if (!setting) {
+      const dottedMatches = [...combined.matchAll(/(?<![\/\w.])([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\b/g)]
+        .map((match) => match[1])
+        .filter((token) => !/\.(yaml|yml|json|py|sql|md|csv|txt)$/i.test(token));
+      if (dottedMatches.length) {
+        setting = dottedMatches.find((token) => /(threshold|limit|rows|setting|rate|min|max)/i.test(token)) || dottedMatches[0];
+      }
+    }
+    if (!setting) {
+      const thresholdName = combined.match(/\b([A-Za-z0-9_.]+)\s+(?:threshold|setting|limit|rule)\b/i);
+      const candidate = thresholdName ? thresholdName[1] : '';
+      if (candidate && !/^(quality|gate|check|rule|data|the|a|an)$/i.test(candidate)) setting = candidate;
+    }
+    if (!setting) {
+      const dotted = combined.match(/\b([A-Za-z0-9_]+\.[A-Za-z0-9_.]+)\s+(?:was\s+)?(?:raised|lowered|increased|decreased|changed|set|updated)\b/i);
+      if (dotted) setting = dotted[1];
+    }
+    if (setting && setting.includes('/')) {
+      const last = setting.split('/').pop();
+      if (last && last.includes('.')) setting = last;
+    }
+    return { setting: setting || '', oldValue, newValue };
+  }
+
+  function extractDiagnosisFacts(snapshot) {
+    const diagnosis = (snapshot && snapshot.diagnosis) || {};
+    const incident = (snapshot && snapshot.incident) || {};
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
+    const check = extractCheckInfo(snapshot);
+    const change = extractChangeInfo(snapshot);
+    const rootSummary = cleanSentence(root.summary || '');
+    const mechanism = cleanSentence(root.mechanism || '');
+    const symptomSentence = cleanSentence(incident.symptom || '');
+    const symptomHeadline = shortSymptomHeadline(incident.symptom || '');
+    const whatFailedHeadline = symptomHeadline || (check ? `${check.name} failed.` : 'What failed is not recorded in this diagnosis.');
+    const comparison = check && check.comparison ? `${check.comparison} ` : '';
+    const checkHeadline = check
+      ? `${check.name} observed ${check.observed}, expected ${comparison}${check.expected}`
+      : 'Deciding check not recorded in this diagnosis.';
+    let changeHeadline = 'Change values not recorded in this diagnosis.';
+    if (change.setting && change.oldValue && change.newValue) {
+      changeHeadline = `${change.setting} changed from ${change.oldValue} to ${change.newValue}`;
+    } else if (change.setting && change.newValue) {
+      changeHeadline = `${change.setting} changed to ${change.newValue}; old value not recorded in this diagnosis.`;
+    } else if (change.oldValue && change.newValue) {
+      changeHeadline = `Value changed from ${change.oldValue} to ${change.newValue}`;
+    }
+    let whatBroke = 'What broke is not recorded in this diagnosis.';
+    if (check && change.setting && change.oldValue && change.newValue) {
+      whatBroke = `${check.name} failed after ${change.setting} changed from ${change.oldValue} to ${change.newValue}.`;
+    } else if (check && change.setting) {
+      whatBroke = `${check.name} failed after ${change.setting} changed; old and new values not recorded in this diagnosis.`;
+    } else if (rootSummary) {
+      whatBroke = rootSummary;
+    } else if (symptomSentence) {
+      whatBroke = symptomSentence;
+    }
+    let why = 'Why is not recorded in this diagnosis.';
+    if (check && change.oldValue && change.newValue) {
+      why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected} after the change from ${change.oldValue} to ${change.newValue}.`;
+    } else if (check) {
+      why = `${check.name} observed ${check.observed} against expected ${comparison}${check.expected}.`;
+    } else if (mechanism) {
+      why = mechanism;
+    } else if (rootSummary) {
+      why = rootSummary;
+    }
+    return { check, change, whatFailedHeadline, checkHeadline, changeHeadline, whatBroke, why, rootSummary, mechanism };
+  }
+
   function isRunning(status) {
     return ['queued', 'running', 'pending', 'started', 'in_progress'].includes(String(status || '').toLowerCase());
   }
@@ -682,6 +893,8 @@
     const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
     const timeline = asArray(diagnosis.timeline);
     const chain = asArray(diagnosis.causal_chain);
+    const facts = extractDiagnosisFacts(snapshot);
+    state.diagnosisFacts = facts;
     const symptomIds = uniqueList(
       timeline
         .filter((item) => ['detection', 'failure'].includes(String(item && item.phase)))
@@ -696,15 +909,19 @@
       type: 'symptom',
       kind: 'symptom',
       label: 'Symptom',
-      shortLabel: 'Symptom',
+      caption: 'Symptom',
+      headline: facts.whatFailedHeadline,
       summary: textOr(incident.symptom, 'No symptom text recorded.'),
       evidenceIds: symptomIds,
       evidenceCount: symptomIds.length,
-      ariaLabel: `Symptom: ${textOr(incident.symptom, 'not reported')}. ${symptomIds.length} evidence items. Press Enter to open.`,
+      ariaLabel: `Symptom: ${facts.whatFailedHeadline}. ${symptomIds.length} evidence items. Press Enter to open.`,
     };
     const causeNodes = hypotheses.map((item, index) => {
       const ids = uniqueList([...item.supporting_evidence_ids, ...item.contradicting_evidence_ids]);
       const kindLabel = { supported: 'Supported cause', refuted: 'Ruled out cause', unknown: 'Still open cause' }[item.kind];
+      const headline = item.kind === 'supported'
+        ? facts.checkHeadline
+        : shortHeadline(item.component || item.statement || 'Cause detail not recorded in this diagnosis.');
       return {
         id: `cause:${item.id || index}`,
         type: 'cause',
@@ -712,7 +929,8 @@
         order: index,
         hypothesisId: item.id,
         label: kindLabel,
-        shortLabel: truncate(item.statement || item.component || kindLabel, 28),
+        caption: kindLabel,
+        headline,
         statement: item.statement,
         component: item.component,
         failureDomain: item.failure_domain,
@@ -725,7 +943,7 @@
         contradicting: item.contradicting_evidence_ids,
         evidenceIds: ids,
         evidenceCount: ids.length,
-        ariaLabel: `${kindLabel}: ${truncate(item.statement || item.component || 'cause', 80)}. ${ids.length} evidence items. Press Enter to open.`,
+        ariaLabel: `${kindLabel}: ${headline}. ${ids.length} evidence items. Press Enter to open.`,
       };
     });
     const rootNode = {
@@ -733,9 +951,8 @@
       type: 'root',
       kind: 'root',
       label: 'Root cause',
-      shortLabel: ['inconclusive', 'insufficient_evidence'].includes(String(diagnosis.verdict || '').toLowerCase())
-        ? 'Unresolved'
-        : 'Root cause',
+      caption: 'Root cause',
+      headline: facts.changeHeadline,
       summary: textOr(root.summary || root.mechanism, 'Root cause not reported.'),
       component: root.component,
       mechanism: root.mechanism,
@@ -743,34 +960,42 @@
       onsetAt: root.onset_at,
       evidenceIds: rootIds,
       evidenceCount: rootIds.length,
-      ariaLabel: `Root cause: ${truncate(root.summary || root.mechanism || 'not reported', 80)}. ${rootIds.length} evidence items. Press Enter to open.`,
+      ariaLabel: `Root cause: ${facts.changeHeadline}. ${rootIds.length} evidence items. Press Enter to open.`,
     };
     const evidenceIdsOrdered = state.exhibitOrder.filter((id) => state.evidenceMap.has(id));
-    const evidenceNodes = evidenceIdsOrdered.map((evidenceId) => {
-      const evidence = state.evidenceMap.get(evidenceId);
+    const ownerNodes = [symptomNode, ...causeNodes, rootNode];
+    const ownerEvidence = new Map();
+    for (const evidenceId of evidenceIdsOrdered) {
       const owner =
         causeNodes.find((node) => node.evidenceIds.includes(evidenceId)) ||
         (rootIds.includes(evidenceId) ? rootNode : null) ||
         (symptomIds.includes(evidenceId) ? symptomNode : null) ||
         rootNode;
-      const label = exhibitLabel(evidenceId);
-      return {
-        id: `evidence:${evidenceId}`,
+      if (!ownerEvidence.has(owner.id)) ownerEvidence.set(owner.id, []);
+      ownerEvidence.get(owner.id).push(evidenceId);
+    }
+    const evidenceNodes = [];
+    for (const owner of ownerNodes) {
+      const ids = ownerEvidence.get(owner.id) || [];
+      if (!ids.length) continue;
+      const count = ids.length;
+      const label = `${count} exhibit${count === 1 ? '' : 's'}`;
+      evidenceNodes.push({
+        id: `evidence:${owner.id}`,
         type: 'evidence',
         kind: 'evidence',
-        evidenceId,
+        isGroup: true,
         ownerId: owner.id,
         label,
-        shortLabel: label,
-        summary: `${textOr(evidence && evidence.source, 'Evidence')} for ${label}`,
-        evidenceIds: [evidenceId],
-        evidenceCount: 1,
-        ariaLabel: `Evidence ${label} from ${textOr(evidence && evidence.source, 'unknown source')}. Press Enter to open.`,
-      };
-    });
+        caption: 'Evidence',
+        headline: label,
+        evidenceIds: ids,
+        evidenceCount: count,
+        ariaLabel: `${label} under ${owner.caption || owner.label || 'cause'}. Press Enter to expand.`,
+      });
+    }
     const nodes = [symptomNode, ...causeNodes, ...evidenceNodes, rootNode];
     const edges = [];
-    const hasCauses = causeNodes.length > 0;
     const supportedCauses = causeNodes.filter((node) => node.kind === 'supported');
     for (const cause of causeNodes) {
       edges.push({ id: `edge:symptom:${cause.id}`, from: 'symptom', to: cause.id, kind: 'trail', status: cause.kind });
@@ -824,7 +1049,12 @@
 
     for (const node of nodes) {
       if (node.type === 'symptom') node.arrivalIndex = 0;
-      else if (node.type === 'evidence') node.arrivalIndex = evidenceArrival.has(node.evidenceId) ? evidenceArrival.get(node.evidenceId) : 0;
+      else if (node.type === 'evidence') {
+        const arrivals = node.evidenceIds
+          .map((id) => evidenceArrival.get(id))
+          .filter((value) => value !== undefined);
+        node.arrivalIndex = arrivals.length ? Math.min(...arrivals) : 0;
+      }
       else if (node.type === 'root') node.arrivalIndex = verdictIndex;
       else {
         let arrival = -1;
@@ -1260,17 +1490,16 @@
 
   function signalListItem(item) {
     const selected = state.selectedSignal === item;
+    const signal = (item && item.signal) || {};
+    const metaParts = [textOr(signal.timestamp, 'Time not reported')];
+    if (item.source === 'sample') metaParts.push('Sample');
     const button = h('button', {
       type: 'button',
       class: 'list-button',
       'aria-pressed': selected ? 'true' : 'false',
     }, [
-      h('span', { class: 'list-title' }, [
-        h('span', {}, signalDisplayName(item)),
-        item.source === 'sample' ? h('span', { class: 'replay-badge' }, 'Sample') : null,
-      ]),
-      h('span', { class: 'list-sub' }, signalDisplayMeta(item)),
-      h('span', { class: 'list-meta' }, signalDisplaySource(item)),
+      h('span', { class: 'list-title' }, signalDisplayName(item)),
+      h('span', { class: 'list-meta' }, metaParts.join(' | ')),
     ]);
     button.addEventListener('click', () => {
       state.selectedSignal = item;
@@ -1389,15 +1618,11 @@
           class: 'list-button',
           'aria-current': selected ? 'true' : 'false',
         }, [
-          h('span', { class: 'list-title' }, [
-            h('span', {}, textOr(job.incident_id || job.job_id, 'Case')),
-            job.replay ? h('span', { class: 'replay-badge' }, 'Replay') : null,
-          ]),
-          h('span', { class: 'list-sub' }, textOr(job.symptom, 'No symptom text recorded.')),
+          h('span', { class: 'list-title' }, plainJobTitle(job)),
           h('span', { class: 'list-meta' }, [
-            `Status: ${humanize(job.status || 'unknown')}`,
-            job.verdict ? `Verdict: ${verdictLabel(job.verdict)}` : null,
-            job.severity ? `Severity: ${severityLabel(job.severity)}` : null,
+            verdictLabel(job.verdict),
+            job.replay ? 'Replay' : null,
+            formatJobTime(job),
           ].filter(Boolean).join(' | ')),
         ]);
         button.addEventListener('click', () => selectJob(job.job_id, { updateUrl: true }));
@@ -1493,12 +1718,10 @@
     progress.style.strokeDasharray = String(circumference);
     progress.style.strokeDashoffset = String(circumference * (1 - actual));
     svg.appendChild(progress);
-    const value = svgEl('text', { class: 'ring-value', x: '48', y: '54', 'text-anchor': 'middle' }, pct === null ? '--' : `${pct}%`);
-    svg.appendChild(value);
     state.ringProgressEl = progress;
     state.ringCircumference = circumference;
     state.ringActual = actual;
-    state.ringValueEl = value;
+    state.ringValueEl = null;
     return h('div', { class: 'confidence-ring' }, svg);
   }
 
@@ -1511,21 +1734,18 @@
     dom.verdictCard.hidden = false;
     dom.verdictBody.replaceChildren();
     const diagnosis = state.snapshot.diagnosis || {};
-    const incident = state.snapshot.incident || {};
     const verdict = diagnosis.verdict || currentVerdict();
     const severity = diagnosis.severity || currentSeverity();
     const confidence = diagnosis.confidence || {};
-    const score = confidenceScoreValue(confidence);
     const verdictKey = String(verdict || '').toLowerCase();
     const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
-    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
     const option = topRemediationOption();
+    const facts = extractDiagnosisFacts(state.snapshot);
 
     const ring = confidenceRing();
     const confidenceCopy = h('div', { class: 'verdict-confidence-copy' }, [
       h('div', { class: 'verdict-label' }, 'Confidence'),
       h('div', { class: 'verdict-level' }, confidenceLabel(confidence.level)),
-      h('div', { class: 'verdict-score' }, score === null ? 'Score not reported' : `Score ${score}`),
     ]);
     dom.verdictBody.appendChild(
       h('div', { class: 'verdict-head' }, [
@@ -1541,13 +1761,13 @@
     dom.verdictBody.appendChild(
       h('div', { class: 'verdict-block' }, [
         h('div', { class: 'verdict-label' }, 'What broke'),
-        h('div', { class: 'verdict-symptom' }, textOr(incident.symptom, 'No symptom text recorded.')),
+        h('div', { class: 'verdict-symptom' }, facts.whatBroke),
       ])
     );
     dom.verdictBody.appendChild(
       h('div', { class: 'verdict-block' }, [
         h('div', { class: 'verdict-label' }, 'Why'),
-        h('div', { class: 'verdict-text' }, textOr(root.summary || root.mechanism, 'Root cause not reported.')),
+        h('div', { class: 'verdict-text' }, facts.why),
       ])
     );
     const changeNode = option
@@ -1625,7 +1845,7 @@
     if (!node) return '';
     if (node.type === 'symptom') return 'What happened';
     if (node.type === 'root') return 'Root cause';
-    if (node.type === 'evidence') return 'Exhibit';
+    if (node.type === 'evidence') return node.isGroup ? 'Evidence' : 'Exhibit';
     if (node.kind === 'supported') return 'Supported cause';
     if (node.kind === 'refuted') return 'Ruled out cause';
     return 'Still open cause';
@@ -1638,7 +1858,7 @@
       if (state.currentStep === 0) state.currentStep = 2;
     }
     updateStepBar();
-    if (node.type === 'evidence') {
+    if (node.type === 'evidence' && !node.isGroup) {
       openEvidenceSheet(node.evidenceId, document.activeElement, { nodeId: node.id });
     } else {
       openNodeSheet(node.id, { focusNode: true });
@@ -1729,11 +1949,21 @@
 
   function buildNodeSheetBody(node) {
     const body = h('div', { class: 'sheet-section' });
+    if (node.type === 'evidence') {
+      const owner = state.mapModel && state.mapModel.nodes.find((item) => item.id === node.ownerId);
+      body.appendChild(
+        h('p', {}, `Evidence grouped under ${owner ? owner.caption || owner.label : 'this case'}. Click an exhibit to expand it.`)
+      );
+      body.appendChild(evidenceListSection(node.evidenceIds, 'Exhibits'));
+      return body;
+    }
     if (node.type === 'symptom') {
       body.appendChild(h('p', {}, node.summary));
       const incident = currentIncident();
       const windowInfo = incident.window || {};
       const meta = metaGrid([
+        state.snapshot ? { label: 'Job id', value: state.snapshot.job_id, mono: true } : null,
+        state.snapshot && state.snapshot.trace_id ? { label: 'Trace id', value: state.snapshot.trace_id, mono: true } : null,
         incident.services && incident.services.length ? { label: 'Services', value: asArray(incident.services).join(', ') } : null,
         incident.assets && incident.assets.length ? { label: 'Assets', value: asArray(incident.assets).join(', ') } : null,
         windowInfo.start || windowInfo.end
@@ -1750,11 +1980,13 @@
     if (node.type === 'root') {
       body.appendChild(
         h('div', { class: 'sheet-actions' }, [
-          statusBadge('supported', node.shortLabel === 'Unresolved' ? 'Unresolved' : 'Root cause'),
+          statusBadge('supported', node.caption === 'Unresolved root cause' ? 'Unresolved' : 'Root cause'),
         ])
       );
       body.appendChild(h('p', {}, node.summary));
       const meta = metaGrid([
+        state.snapshot ? { label: 'Job id', value: state.snapshot.job_id, mono: true } : null,
+        state.snapshot && state.snapshot.trace_id ? { label: 'Trace id', value: state.snapshot.trace_id, mono: true } : null,
         node.component ? { label: 'Component', value: String(node.component), mono: true } : null,
         node.mechanism ? { label: 'Mechanism', value: String(node.mechanism) } : null,
         node.trigger ? { label: 'Trigger', value: String(node.trigger) } : null,
@@ -1822,7 +2054,7 @@
     if (!state.mapModel) return;
     const node = state.mapModel.nodes.find((item) => item.id === nodeId);
     if (!node) return;
-    if (node.type === 'evidence') {
+    if (node.type === 'evidence' && !node.isGroup) {
       openEvidenceSheet(node.evidenceId, options.trigger, { nodeId: node.id });
       return;
     }
@@ -1832,7 +2064,7 @@
     const title = node.type === 'symptom'
       ? 'Symptom'
       : node.type === 'root'
-      ? (node.shortLabel === 'Unresolved' ? 'Unresolved root cause' : 'Root cause')
+      ? (node.caption === 'Unresolved root cause' ? 'Unresolved root cause' : 'Root cause')
       : node.label;
     openSheet({ kicker, title, body: buildNodeSheetBody(node), trigger: options.trigger || state.sheetTrigger });
     if (state.map) {

@@ -1182,3 +1182,30 @@ textarea:disabled, input[type="text"]:disabled { background: var(--panel-card); 
 .lineage-node text { fill: var(--panel-text); }
 .lineage-node text.layer { fill: var(--panel-muted); }
 .lineage-node--seed text.layer { fill: var(--panel-text); }
+
+/* Map polish: larger nodes and labels, rail flow messages, full verdict sentences. */
+.incident-rail .state-slot {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  display: block;
+  padding: 0;
+  pointer-events: auto;
+}
+.incident-rail .state-slot:empty { display: none; }
+.incident-rail .state-slot > * { width: 100%; max-width: none; }
+.map-node-label { opacity: 1; font-size: 16px; font-weight: 500; }
+.map-node-caption {
+  fill: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 1;
+  pointer-events: none;
+}
+.map-svg--dense .map-node-label { opacity: 1; font-size: 14px; }
+.map-svg--dense .map-node-caption { font-size: 14px; }
+.map-node-label--inside { display: none; }
+.verdict-symptom, .verdict-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.map-node-count text { font-size: 14px; }
+.map-stage--dense .map-legend { display: flex; }
