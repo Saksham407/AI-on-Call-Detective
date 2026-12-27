@@ -1,5 +1,87 @@
 # Progress
 
+## Fault lab label wrap, monitor warm-up and network isolation (2026-12-27)
+
+### Task
+
+On port 8502, keeping the design and fault logic: make stage labels and
+descriptions wrap within each node width with no overlap at 1280x720 and
+1920x1080; investigate the healthy-baseline `pipeline.ingestion_duration_ms`
+signal and fix the monitor generically so warm-up runs do not alert without
+hiding real slowness, then reset three times and show zero signals; write API,
+GCP, SQL and database correctly and mark simulated faults; test whether
+`agent-api` can reach the demo panel and isolate them with separate Docker
+networks; run tests, verify in a browser and commit.
+
+### What changed
+
+- `platform/ingestion/app/monitor_core.py` and `platform/config/pipeline.yaml`
+  (commit `6973d79`): latency alerts now require the configured warm-up
+  baseline of 3 prior successful durations (default and config both 3). The
+  baseline factor and minimum delta are unchanged, so real slowness after the
+  warm-up still alerts. Added a warm-up test and updated the latency test to
+  use three prior samples.
+- `demo/panel.js` and `demo/panel.css`: wrapped pipeline stage labels and
+  descriptions within 14 characters per line using SVG `tspan` lines, increased
+  label/detail separation so there is no overlap at 1280x720 or 1920x1080,
+  and added "Simulated" badges, simulated wording in the confirm dialog and
+  pipeline caption. Text content keeps spaces between wrapped lines.
+- `demo/panel_state.py`: acronym-aware labels now render API, GCP, SQL and
+  database correctly, pipeline detail says PostgreSQL storage, and each fault
+  carries `simulated: true`.
+- `docker-compose.yml`: demo-panel now joins only the `lab` network
+  (`incident-agent-lab`), with no agent API URL environment and no dependency on
+  agent-api; the agent and UI stay on the default network. Banner wording is
+  now true because `agent-api` cannot resolve or reach the panel.
+- `tests/test_demo_panel.py`: checks acronym labels, simulated flags,
+  PostgreSQL detail and compose network isolation.
+- `docs/screenshots/09-fault-lab-1280x720.png` and
+  `10-fault-lab-1920x1080.png`: refreshed fault lab captures.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 259 tests in 60.760s
+OK
+```
+
+`PYTHONPATH=platform/ingestion;platform python -m pytest platform/tests/test_operational_monitor.py -q`
+
+```
+6 passed in 0.20s
+```
+
+`node --check demo/panel.js` and `python -m py_compile` passed. The platform
+profile test ran 12 passed with 2 pre-existing harness-marker leak-check
+failures from older progress entries; the operational monitor tests and all
+root tests pass.
+
+Reset verification through the panel API: three consecutive resets all
+finished with `success=True`, `exit_code=0`, pipeline status `succeeded`, 0
+lines in `platform/artifacts/signals.jsonl` and `signals_emitted: 0` in
+`pipeline_status.json`.
+
+Browser checks at 1280x720 and 1920x1080: no page scroll; pipeline label and
+description bounding boxes have zero overlaps and stay inside each node's
+column width; stage text wraps as "Loads and transforms", "PostgreSQL storage"
+and similar; all 11 fault labels show API, GCP, SQL and database correctly with
+11 Simulated badges and 11 Inject buttons; confirm dialog says "Inject
+simulated fault"; health shows succeeded with 0 signals; no browser errors.
+
+Network isolation check: demo-panel is attached only to
+`incident-agent-lab`, agent-api only to `incident-agent_default`; a request
+from `agent-api` to `http://demo-panel:8502/api/panel/state` fails with name
+resolution error, while the host browser still gets 200 on port 8502.
+
+### Still open
+
+- The fault lab remains a test lab; the persistent note and Simulated badges
+  make that explicit.
+- The legacy `demo/panel.py` and `ui/app.py` files remain for reference but are
+  not started.
+
 ## Running-state console text and rebuilt fault lab (2026-12-27)
 
 ### Task

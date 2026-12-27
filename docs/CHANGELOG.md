@@ -268,3 +268,22 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   running-state text on 8501 and the 8502 baseline plus fake inject, reset,
   heal and error flows at 1280x720 with no page scroll and no console errors.
 - Undo: `git revert 734d9bf 98e23de`
+
+## 16. Fault lab label wrap, monitor warm-up and network isolation
+
+- Commits: `6973d79`, `468382a`
+- Change: fixed warm-up latency alerts by requiring three prior successful
+  baseline durations in the operational monitor (keeping the same factor and
+  minimum delta for real slowness), wrapped pipeline labels and descriptions
+  inside each node column, corrected API/GCP/SQL/database labels, marked all
+  faults as simulated, and isolated demo-panel on its own lab Docker network
+  with no agent API URL or dependency. Reset three times with zero signals.
+- Why it helps any platform: warm-up runs no longer create false latency
+  signals while real slow runs after baseline still alert; the test lab labels
+  read correctly, faults are clearly simulated, and the agent cannot reach the
+  lab container over the network.
+- Test: root suite `Ran 259 tests in 60.760s` (`OK`); platform operational
+  monitor tests `6 passed`; three resets each ended with 0 signals and
+  `signals_emitted: 0`; browser checks at 1280x720 and 1920x1080 showed zero
+  label overlaps; agent-api cannot resolve demo-panel.
+- Undo: `git revert 468382a 6973d79`
