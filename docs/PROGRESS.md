@@ -1,5 +1,103 @@
 # Progress
 
+## Plain HTML incident console on port 8501 (2026-12-27)
+
+### Task
+
+Build the incident console from `design.md` and `tokens.css` as plain HTML, CSS
+and JS served by a small Python server on port 8501, using the existing API and
+event stream. Keep the old UI until the new one passes. Left 38.2 is the
+incident inbox and live investigation steps; right 61.8 is verdict, severity
+and confidence first, then causal chain as a connected timeline, hypothesis
+board, lineage graph, evidence drawer, remediation with diff, risks, validation
+and rollback, and the approval gate with approve, reject and send back. Log and
+commit text is untrusted and rendered with `textContent`, never `innerHTML`.
+Design loading, empty, error and inconclusive states, keyboard access, visible
+focus, reduced motion, usable at 1280x720, no invented numbers. Test with saved
+jobs and clearly labelled replay if live calls fail; test in a browser and save
+screenshots.
+
+### What changed
+
+- `ui/console/index.html`, `ui/console/console.css`, `ui/console/console.js`:
+  working HTML console with the 38.2/61.8 split, top bar with case number,
+  severity, verdict, replay badge and API status, incident inbox with signals,
+  paste JSON and cases, live investigation steps streamed over EventSource,
+  case summary, connected causal trail where each step claim and exhibit link
+  opens the evidence drawer, hypothesis board, SVG lineage graph, remediation
+  options with diff, risks, validation and rollback, approval gate with
+  Approve, Reject and Send back, and an accessible right-side `<dialog>`
+  evidence drawer with URL state and focus return. All dynamic values use
+  `textContent` and `createElement`; no HTML string injection APIs are used.
+- `ui/console_server.py`: standard-library HTTP server on 8501 serving the
+  console, `tokens.css` and local fonts, proxying live API routes and SSE event
+  stream to `AGENT_API_URL`, and falling back to saved jobs.
+- `ui/replay_store.py`: reads saved jobs from `runtime/agent_runs`, builds
+  clean replay snapshots (strips trace `settings` and raw `evidence`), marks
+  every saved job `replay: true` with its reason, serves saved approval
+  packages, and records replay decisions only in
+  `runtime/console_replay_decisions/<job>.jsonl` without changing original job
+  files or applying anything.
+- `ui/Dockerfile`, `docker-compose.yml`, `ui/requirements.txt`: the UI
+  container now runs `python ui/console_server.py` with no third-party
+  dependencies, copies `tokens.css` and `fonts`, mounts `runtime` for saved
+  jobs, and health-checks `/api/health`. The legacy `ui/app.py` was left
+  unchanged and is no longer started.
+- `design.md`: updated the incident console screen to match the implemented
+  left 38.2 / right 61.8 layout, evidence drawer, replay behaviour and states.
+- `tests/test_console_server.py`: 9 tests for static serving and path safety,
+  replay markers and snapshot cleaning, replay SSE, replay package and
+  decision logging isolation, send-back validation, traversal rejection, and
+  live API proxy plus replay merge.
+- `docs/screenshots/`: six 1280x720 browser captures of the replay console,
+  evidence drawer, remediation and approval gate, inconclusive state, error
+  state, and recorded replay decision.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 54.867s
+OK
+```
+
+`node .hallmark-skill/skills/hallmark/scripts/sloplint.mjs ui/console/index.html ui/console/console.css --genre modern-minimal --scope app`
+
+```
+sloplint: clean. 0 FAIL, 0 REFLEX, 0 WARN across 2 file(s).
+```
+
+`python -m py_compile ui/console_server.py ui/replay_store.py` and
+`node --check ui/console/console.js` passed. `docker compose up -d --build ui`
+rebuilt and started the UI container healthy on 8501 with `/api/health`
+reporting `api_reachable: true` and 10 replay jobs.
+
+Browser checks used headless Chrome 159 through CDP at 1280x720 against both
+the local server and the rebuilt Docker UI: no horizontal overflow (viewport
+and scroll width 1280), left 434px / right 702px split, all three local fonts
+served 200, evidence drawer opened from a causal link and claim, Escape closed
+it and returned focus to the invoking exhibit reference, URL exhibit state
+cleared, reduced motion matched, skip-link focus ring rendered, reviewer and
+send-back validation messages shown, and a replay decision recorded with the
+three controls disabled afterwards. No page exceptions occurred; the only
+console network errors were expected 404 responses for saved jobs without an
+approval package and the missing-job error-state check. Saved-job testing used
+the clearly labelled Replay path.
+
+### Still open
+
+- The fault lab on port 8502 is still design only and was not part of this
+  build.
+- Live model runs were not exercised because quota may be exhausted; the live
+  API proxy and event stream path is covered by `tests/test_console_server.py`,
+  while browser checks used saved jobs with the Replay badge and saved-file
+  notice.
+- The legacy Streamlit file `ui/app.py` is kept but no longer started; it can
+  be removed after the HTML console is accepted.
+- Replay decisions are isolated local records only; they never call the
+  existing send-back rerun path or apply changes.
+
 ## Design system and tokens for the two screens (2026-12-27)
 
 ### Task

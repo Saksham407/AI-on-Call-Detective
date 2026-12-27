@@ -118,3 +118,22 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   investigation regardless of domain.
 - Test: `tests/test_token_use.py`.
 - Undo: `git revert 728c8b3`
+
+## 9. Plain HTML incident console served on 8501
+
+- Commit: `d9d507a`
+- Change: added the stdlib console server in `ui/console_server.py` and
+  `ui/replay_store.py` with plain HTML, CSS and JS in `ui/console/`; replaced
+  the Streamlit startup in `ui/Dockerfile` and `docker-compose.yml`; added
+  saved-job replay with an explicit Replay label and isolated replay decision
+  log; added `tests/test_console_server.py` and browser screenshots in
+  `docs/screenshots/`.
+- Why it helps any platform: the console reads the generic API and event
+  stream only, works offline with local tokens and fonts, keeps log, commit and
+  model text as `textContent` data, and still lets the engineer inspect saved
+  cases when model quota blocks live calls.
+- Test: `tests/test_console_server.py`; full suite `Ran 253 tests in 54.867s`
+  (`OK`); Hallmark `sloplint` clean on `ui/console/index.html` and
+  `ui/console/console.css`; headless Chrome CDP checks at 1280x720 saved in
+  `docs/screenshots/`.
+- Undo: `git revert d9d507a`
