@@ -63,6 +63,34 @@ Colour is never the only signal. Every status carries its plain label and one in
 | Warning | `--color-status-warning` | Warning | warning triangle | 11.49:1 / 9.82:1 / 8.08:1 |
 | Unknown | `--color-status-unknown` | Still open | question mark | 7.90:1 / 6.75:1 / 5.56:1 |
 
+## Surrounding panel recolour
+
+The incident map itself, including its node colours, path colours and map background, keeps the R8b tokens above unchanged. Only the surroundings are recoloured: top bar, incident rail, verdict card, side sheets, drawers, buttons, legend and timeline. Hues are golden-angle steps: gold 85, sky 222.5, rose 0.
+
+- Area ratio around the map: 61.8 surface and card, 23.6 soft tints, 14.6 accents.
+- Box identities: incident rail uses `--panel-sky-tint`; verdict card gets a gold top edge; side sheet gets a rose top edge; inner boxes get a thin left bar: diff gold, risks rose, validation sky, rollback teal.
+- Text roles: heading gold, label sky, body ivory, secondary muted. Side sheet titles use rose; rejected actions and ruled-out text use rose; links use sky. Text is never coloured at random.
+- Buttons: Approve is gold with a check icon; Reject is rose with a cross icon; Send back is sky with a return icon. Main buttons are gold with surface ink; secondary buttons use card and edge. No bright blue panels and no pure white.
+- Every text pair below meets WCAG AA. Bright fills use `--panel-surface` as their ink: 10.28:1 on gold, 9.55:1 on sky, 8.35:1 on rose and 9.06:1 on teal.
+
+| Token | OKLCH | Hex | Contrast ratio |
+| --- | --- | --- | --- |
+| `--panel-surface` | `oklch(22% 0.025 0)` | `#24161A` | 15.06:1 with `--panel-text`; 9.02:1 with `--panel-muted` |
+| `--panel-card` | `oklch(27% 0.03 0)` | `#332026` | 13.20:1 with `--panel-text`; 7.90:1 with `--panel-muted` |
+| `--panel-edge` | `oklch(42% 0.04 0)` | `#60444C` | 2.02:1 on surface (border, not text) |
+| `--panel-gold` | `oklch(83% 0.11 85)` | `#E8C270` | 10.28:1 on surface; 9.00:1 on card; 9.42:1 on gold tint; 10.28:1 with surface ink |
+| `--panel-sky` | `oklch(80% 0.08 222.5)` | `#82CAE3` | 9.55:1 on surface; 8.37:1 on card; 8.97:1 on sky tint; 9.55:1 with surface ink |
+| `--panel-rose` | `oklch(78% 0.09 0)` | `#E89FB5` | 8.35:1 on surface; 7.31:1 on card; 7.71:1 on rose tint; 8.35:1 with surface ink |
+| `--panel-teal` | `oklch(78% 0.1 180)` | `#66CCBA` | 9.06:1 on surface; 7.93:1 on card; 8.47:1 on teal tint; 9.06:1 with surface ink |
+| `--panel-text` | `oklch(95% 0.012 85)` | `#F2EEE6` | 15.06:1 on surface; 13.20:1 on card; 14.14:1 on sky tint; 13.81:1 on gold tint; 13.91:1 on rose tint; 14.08:1 on teal tint |
+| `--panel-muted` | `oklch(79% 0.02 85)` | `#C0BAAC` | 9.02:1 on surface; 7.90:1 on card; 8.46:1 on sky tint; 8.27:1 on gold tint; 8.32:1 on rose tint; 8.43:1 on teal tint |
+| `--panel-sky-tint` | `oklch(24% 0.025 222.5)` | `#112228` | 14.14:1 with `--panel-text`; 8.97:1 with `--panel-sky` |
+| `--panel-gold-tint` | `oklch(25% 0.025 85)` | `#272114` | 13.81:1 with `--panel-text`; 9.42:1 with `--panel-gold` |
+| `--panel-rose-tint` | `oklch(25% 0.025 0)` | `#2C1D21` | 13.91:1 with `--panel-text`; 7.71:1 with `--panel-rose` |
+| `--panel-teal-tint` | `oklch(24% 0.022 180)` | `#132320` | 14.08:1 with `--panel-text`; 8.47:1 with `--panel-teal` |
+
+Glass surroundings use `color-mix` of `--panel-card` or `--panel-surface` with transparency over the unchanged map background, which darkens the effective fill and holds or improves every checked ratio.
+
 ## Depth and motion
 
 Three planes:
@@ -160,6 +188,7 @@ Glass panels and cards use `color-mix` of the opaque panel or raised token with 
 | Group | Tokens | Values |
 | --- | --- | --- |
 | Area budget | `--area-background`, `--area-panels`, `--area-accent` | 61.8%, 23.6%, 14.6% |
+| Surrounding area budget | `--panel-surface-ratio`, `--panel-tint-ratio`, `--panel-accent-ratio` | 61.8%, 23.6%, 14.6% |
 | Fonts | `--font-display`, `--font-body`, `--font-outlier` | Familjen Grotesk, IBM Plex Sans, JetBrains Mono with local fallbacks |
 | Type scale | `--text-label`, `--text-body`, `--text-lead`, `--text-title`, `--text-heading`, `--text-case`, `--text-display`, `--text-display-lg` | 12.58px, 16px, 20.35px, 25.89px, 32.93px, 41.89px, 53.28px, 67.77px (ratio 1.272) |
 | Leading and tracking | `--leading-label`, `--leading-body`, `--leading-heading`, `--leading-tight`, `--tracking-display`, `--tracking-body`, `--tracking-label` | 1.35, 1.55, 1.15, 1.06, -0.028em, 0, 0 |

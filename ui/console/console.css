@@ -890,3 +890,295 @@ input[type="text"]:disabled, textarea:disabled { background: color-mix(in oklab,
   .skeleton-stack { animation: none; }
 }
 
+
+/* Surrounding panel recolour: golden-angle steps gold 85, sky 222.5, rose 0.
+   Map nodes, paths, swatches and map background keep the rules above unchanged. */
+html { color: var(--panel-text); scrollbar-color: var(--panel-edge) var(--panel-surface); }
+::selection { background: var(--panel-gold); color: var(--panel-surface); }
+:focus-visible { outline-color: var(--panel-gold); }
+h1, h2, h3 { color: var(--panel-gold); }
+.skip-link { border-color: var(--panel-edge); background: var(--panel-card); color: var(--panel-text); }
+
+/* Top bar and controls. */
+.stage-topbar {
+  border-bottom-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 80%, transparent);
+  box-shadow: inset 0 2px 0 var(--panel-gold), var(--shadow-panel);
+}
+.brand { color: var(--panel-gold); }
+.case-number { color: var(--panel-sky); }
+.topbar-status { color: var(--panel-sky); }
+.step-button { color: var(--panel-sky); }
+.step-button:hover { color: var(--panel-gold); border-color: var(--panel-gold); }
+.step-button[aria-current="step"] {
+  color: var(--panel-gold);
+  border-color: var(--panel-gold);
+  background: color-mix(in oklab, var(--panel-gold) 16%, var(--panel-card));
+  box-shadow: 0 0 21px color-mix(in oklab, var(--panel-gold) 24%, transparent);
+}
+.step-index { background: var(--panel-surface); color: var(--panel-sky); }
+.step-button[aria-current="step"] .step-index { background: var(--panel-gold); color: var(--panel-surface); }
+.explore-toggle {
+  border-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 88%, transparent);
+  color: var(--panel-sky);
+}
+.explore-toggle:hover { border-color: var(--panel-gold); color: var(--panel-gold); }
+.switch-track { background: color-mix(in oklab, var(--panel-edge) 72%, transparent); }
+.switch-thumb { background: var(--panel-text); }
+.explore-toggle[aria-pressed="true"] { color: var(--panel-gold); border-color: var(--panel-gold); }
+.explore-toggle[aria-pressed="true"] .switch-track { background: color-mix(in oklab, var(--panel-sky) 55%, transparent); }
+.explore-toggle[aria-pressed="true"] .switch-thumb { background: var(--panel-surface); }
+.replay-badge {
+  border-color: var(--panel-sky);
+  background: var(--panel-sky-tint);
+  color: var(--panel-sky);
+}
+
+/* Buttons: gold main, rose reject, sky send back. */
+.key {
+  border-color: var(--panel-edge);
+  border-top-color: color-mix(in oklab, var(--panel-text) 22%, transparent);
+  background: color-mix(in oklab, var(--panel-card) 88%, transparent);
+  color: var(--panel-text);
+  box-shadow: 0 8px 8px color-mix(in oklab, var(--panel-surface) 66%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--panel-text) 18%, transparent);
+}
+.key:hover {
+  background: color-mix(in oklab, var(--panel-card) 98%, transparent);
+  border-color: var(--panel-gold);
+}
+.key--primary {
+  border-color: var(--panel-gold);
+  background: var(--panel-gold);
+  color: var(--panel-surface);
+  box-shadow: 0 8px 8px color-mix(in oklab, var(--panel-gold) 24%, transparent),
+    0 0 21px color-mix(in oklab, var(--panel-gold) 28%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--panel-text) 55%, transparent);
+}
+.key--primary:hover {
+  background: color-mix(in oklab, var(--panel-gold) 86%, var(--panel-surface));
+  border-color: var(--panel-gold);
+  box-shadow: 0 8px 13px color-mix(in oklab, var(--panel-gold) 34%, transparent),
+    0 0 34px color-mix(in oklab, var(--panel-gold) 32%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--panel-text) 55%, transparent);
+}
+.key--reject {
+  border-color: var(--panel-rose);
+  background: var(--panel-rose-tint);
+  color: var(--panel-rose);
+}
+.key--reject:hover {
+  background: color-mix(in oklab, var(--panel-rose) 18%, var(--panel-card));
+  border-color: var(--panel-rose);
+  color: var(--panel-rose);
+}
+.key--sendback {
+  border-color: var(--panel-sky);
+  background: var(--panel-sky-tint);
+  color: var(--panel-sky);
+}
+.key--sendback:hover {
+  background: color-mix(in oklab, var(--panel-sky) 18%, var(--panel-card));
+  border-color: var(--panel-sky);
+  color: var(--panel-sky);
+}
+.key--quiet { color: var(--panel-sky); }
+.key--quiet:hover { background: color-mix(in oklab, var(--panel-sky) 14%, transparent); border-color: transparent; color: var(--panel-gold); }
+
+/* Status text roles. */
+.status--supported { color: var(--panel-teal); }
+.status--refuted { color: var(--panel-rose); }
+.status--warning { color: var(--panel-gold); }
+.status--unknown { color: var(--panel-sky); }
+.ruled-out-text { color: var(--panel-rose); }
+
+/* Incident rail: sky tint. */
+.incident-rail {
+  border-right-color: color-mix(in oklab, var(--panel-sky) 32%, var(--panel-edge));
+  background: color-mix(in oklab, var(--panel-sky-tint) 84%, transparent);
+  box-shadow: inset 0 2px 0 var(--panel-sky), var(--shadow-panel);
+}
+.rail-head { border-bottom-color: color-mix(in oklab, var(--panel-sky) 30%, var(--panel-edge)); }
+.rail-stub { color: var(--panel-sky); }
+.incident-rail[data-collapsed="true"] .rail-toggle::after { color: var(--panel-sky); }
+.section-head h2 { color: var(--panel-gold); }
+.meta-text { color: var(--panel-muted); }
+.list-button {
+  border-color: var(--panel-edge);
+  border-top-color: color-mix(in oklab, var(--panel-text) 16%, transparent);
+  background: color-mix(in oklab, var(--panel-surface) 74%, transparent);
+  color: var(--panel-text);
+}
+.list-button:hover { border-color: var(--panel-sky); background: color-mix(in oklab, var(--panel-card) 88%, transparent); }
+.list-button[aria-current="true"], .list-button[aria-pressed="true"] {
+  border-color: var(--panel-gold);
+  background: var(--panel-gold-tint);
+  box-shadow: 0 0 13px color-mix(in oklab, var(--panel-gold) 22%, transparent);
+}
+.list-title { color: var(--panel-text); }
+.list-sub, .list-meta { color: var(--panel-muted); }
+.signal-preview {
+  border-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 88%, transparent);
+  color: var(--panel-text);
+}
+.paste-details summary, .samples-details summary, .run-details summary, .confidence-reasons summary { color: var(--panel-sky); }
+.paste-details label, .field label { color: var(--panel-sky); }
+textarea, input[type="text"] {
+  border-color: var(--panel-edge);
+  background: var(--panel-surface);
+  color: var(--panel-text);
+}
+textarea::placeholder, input[type="text"]::placeholder { color: var(--panel-muted); }
+textarea:hover, input[type="text"]:hover { border-color: var(--panel-sky); }
+textarea:disabled, input[type="text"]:disabled { background: var(--panel-card); color: var(--panel-muted); }
+
+/* Verdict card: gold top edge and confidence. */
+.verdict-card {
+  border-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 88%, transparent);
+  box-shadow: inset 0 2px 0 var(--panel-gold), var(--shadow-raised);
+}
+.verdict-verdict, .verdict-verdict--inconclusive { color: var(--panel-gold); }
+.verdict-severity { color: var(--panel-muted); }
+.verdict-label { color: var(--panel-sky); }
+.verdict-level { color: var(--panel-gold); }
+.verdict-score { color: var(--panel-muted); }
+.verdict-symptom { color: var(--panel-text); }
+.verdict-text { color: var(--panel-muted); }
+.verdict-change { color: var(--panel-gold); }
+.verdict-change:hover { color: var(--panel-text); }
+.ring-track { stroke: var(--panel-edge); }
+.ring-progress {
+  stroke: var(--panel-gold);
+  filter: drop-shadow(0 0 8px color-mix(in oklab, var(--panel-gold) 65%, transparent));
+}
+.ring-value { fill: var(--panel-gold); }
+.not-applied { color: var(--panel-gold); }
+
+/* Timeline and legend. */
+.timeline-bar {
+  border-top-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 80%, transparent);
+  box-shadow: var(--shadow-panel);
+}
+.timeline-range::-webkit-slider-runnable-track { background: color-mix(in oklab, var(--panel-edge) 72%, transparent); }
+.timeline-range::-moz-range-track { background: color-mix(in oklab, var(--panel-edge) 72%, transparent); }
+.timeline-range::-webkit-slider-thumb {
+  background: var(--panel-gold);
+  border-color: var(--panel-surface);
+  box-shadow: 0 0 13px color-mix(in oklab, var(--panel-gold) 65%, transparent);
+}
+.timeline-range::-moz-range-thumb {
+  background: var(--panel-gold);
+  border-color: var(--panel-surface);
+  box-shadow: 0 0 13px color-mix(in oklab, var(--panel-gold) 65%, transparent);
+}
+.timeline-tick { background: var(--panel-muted); }
+.timeline-tick--ok { background: var(--panel-teal); }
+.timeline-tick--error { background: var(--panel-rose); }
+.timeline-tick--fallback { background: var(--panel-gold); }
+.timeline-tick--active { box-shadow: 0 0 8px var(--panel-gold); }
+.timeline-label { color: var(--panel-sky); }
+.map-legend {
+  border-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 82%, transparent);
+  color: var(--panel-sky);
+}
+
+/* Side sheet: rose top edge and title. */
+.side-sheet {
+  border-left-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 90%, transparent);
+  box-shadow: inset 0 2px 0 var(--panel-rose), var(--shadow-dialog);
+}
+.sheet-head { border-bottom-color: color-mix(in oklab, var(--panel-edge) 72%, transparent); }
+.sheet-kicker { color: var(--panel-sky); }
+.sheet-head h2 { color: var(--panel-rose); }
+.sheet-body { color: var(--panel-text); }
+.sheet-section > h3 { color: var(--panel-gold); }
+.sheet-section > p, .sheet-section > .text { color: var(--panel-text); }
+.sheet-empty { color: var(--panel-muted); }
+
+/* Shared sheet blocks. */
+.state-block {
+  border-color: var(--panel-edge);
+  background: color-mix(in oklab, var(--panel-card) 84%, transparent);
+  color: var(--panel-text);
+  box-shadow: 0 8px 8px color-mix(in oklab, var(--panel-surface) 62%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--panel-text) 14%, transparent);
+}
+.state-block--error { border-color: var(--panel-rose); }
+.state-block--warning, .state-block--inconclusive { border-color: var(--panel-gold); }
+.state-title { color: var(--panel-gold); }
+.state-text { color: var(--panel-muted); }
+.inline-error { border-color: var(--panel-rose); background: var(--panel-rose-tint); color: var(--panel-rose); }
+.inline-success { border-color: var(--panel-teal); background: var(--panel-teal-tint); color: var(--panel-teal); }
+.skeleton { background: linear-gradient(90deg, var(--panel-surface), var(--panel-card), var(--panel-surface)); }
+
+.code-block {
+  border-color: var(--panel-edge);
+  background: var(--panel-surface);
+  color: var(--panel-text);
+}
+.evidence-ref { color: var(--panel-sky); }
+.evidence-ref:hover { color: var(--panel-gold); text-decoration-color: var(--panel-sky); text-shadow: 0 0 13px color-mix(in oklab, var(--panel-sky) 55%, transparent); }
+.replay-notice {
+  border-color: color-mix(in oklab, var(--panel-gold) 55%, var(--panel-edge));
+  background: var(--panel-card);
+  color: var(--panel-text);
+}
+.replay-notice strong { color: var(--panel-gold); }
+.meta-term { color: var(--panel-sky); }
+.meta-value { color: var(--panel-text); }
+
+.evidence-item {
+  border-color: var(--panel-edge);
+  border-top-color: color-mix(in oklab, var(--panel-text) 16%, transparent);
+  background: var(--panel-card);
+}
+.evidence-item-body { border-top-color: color-mix(in oklab, var(--panel-edge) 62%, transparent); }
+.evidence-id { color: var(--panel-sky); }
+.evidence-source { color: var(--panel-text); }
+.evidence-meta, .evidence-note { color: var(--panel-muted); }
+
+.option {
+  border-color: var(--panel-edge);
+  border-top-color: color-mix(in oklab, var(--panel-text) 20%, transparent);
+  background: var(--panel-card);
+  box-shadow: 0 8px 8px color-mix(in oklab, var(--panel-surface) 55%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--panel-text) 14%, transparent);
+}
+.option-title { color: var(--panel-gold); }
+.option-sub { color: var(--panel-muted); }
+.option-body { border-top-color: color-mix(in oklab, var(--panel-edge) 60%, transparent); }
+.option-block h3 { color: var(--panel-gold); }
+.option-block p, .option-block li { color: var(--panel-text); }
+.option-block--diff { border-left: 3px solid var(--panel-gold); padding-left: var(--space-2); }
+.option-block--risks { border-left: 3px solid var(--panel-rose); padding-left: var(--space-2); }
+.option-block--validation { border-left: 3px solid var(--panel-sky); padding-left: var(--space-2); }
+.option-block--rollback { border-left: 3px solid var(--panel-teal); padding-left: var(--space-2); }
+.diff {
+  border-color: var(--panel-edge);
+  background: var(--panel-surface);
+  color: var(--panel-text);
+}
+.diff-add { color: var(--panel-teal); }
+.diff-del { color: var(--panel-rose); }
+.diff-hunk { color: var(--panel-muted); }
+.diff-meta { color: var(--panel-sky); }
+.missing-item { border-left-color: var(--panel-gold); }
+.missing-title { color: var(--panel-gold); }
+.missing-meta, .missing-text { color: var(--panel-muted); }
+.approval-rule { color: var(--panel-muted); }
+.approval-meta-item { color: var(--panel-muted); }
+.decision-item { border-color: var(--panel-edge); background: var(--panel-card); }
+.decision-comment { color: var(--panel-muted); }
+.lineage-edge { stroke: var(--panel-edge); }
+.lineage-arrow { fill: var(--panel-edge); }
+.lineage-node rect { fill: var(--panel-card); stroke: var(--panel-edge); }
+.lineage-node--seed rect { fill: var(--panel-teal-tint); stroke: var(--panel-teal); }
+.lineage-node text { fill: var(--panel-text); }
+.lineage-node text.layer { fill: var(--panel-muted); }
+.lineage-node--seed text.layer { fill: var(--panel-text); }

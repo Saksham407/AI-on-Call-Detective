@@ -79,6 +79,7 @@
   const ICON_PATHS = {
     check: ['M3 8.5l3 2.8 7-6.8'],
     cross: ['M4 4l8 8', 'M12 4l-8 8'],
+    return: ['M6 4L3 7l3 3', 'M3 7h6a3 3 0 0 1 0 6H7'],
     warning: ['M8 2.2l6.2 11.4H1.8L8 2.2z', 'M8 6.2v3.2', 'M8 11.4h.01'],
     question: ['M5.7 5.8a2.4 2.4 0 1 1 3.8 2.1c-.9.6-1.5 1.1-1.5 2.1', 'M8 11.9h.01'],
   };
@@ -1791,7 +1792,7 @@
             : null,
         ])
       );
-      body.appendChild(h('p', {}, node.statement || 'Statement not reported.'));
+      body.appendChild(h('p', { class: node.kind === 'refuted' ? 'ruled-out-text' : '' }, node.statement || 'Statement not reported.'));
       const meta = metaGrid([
         node.component ? { label: 'Component', value: String(node.component), mono: true } : null,
         node.failureDomain ? { label: 'Domain', value: humanize(node.failureDomain) } : null,
@@ -1800,7 +1801,7 @@
       ]);
       if (meta) body.appendChild(meta);
       if (node.reasonRejected) {
-        body.appendChild(h('p', { class: 'evidence-note' }, node.reasonRejected));
+        body.appendChild(h('p', { class: `evidence-note${node.kind === 'refuted' ? ' ruled-out-text' : ''}` }, node.reasonRejected));
       }
       if (node.evidenceQuote) {
         body.appendChild(h('pre', { class: 'code-block' }, String(node.evidenceQuote)));
@@ -2116,9 +2117,9 @@
     return uniqueList(ids);
   }
 
-  function optionListBlock(title, items, emptyText) {
+  function optionListBlock(title, items, emptyText, barClass) {
     const clean = asArray(items).filter((item) => item !== null && item !== undefined && item !== '');
-    const block = h('div', { class: 'option-block' }, [h('h3', {}, title)]);
+    const block = h('div', { class: `option-block${barClass ? ` ${barClass}` : ''}` }, [h('h3', {}, title)]);
     if (!clean.length) {
       block.appendChild(h('p', {}, emptyText));
       return block;
@@ -2239,11 +2240,14 @@
     }, draft.comment);
     comment.addEventListener('input', () => { draft.comment = comment.value; });
     const buttons = [
-      ['approve', 'Approve', 'key key--primary'],
-      ['reject', 'Reject', 'key'],
-      ['send_back', 'Send back', 'key'],
-    ].map(([decision, label, cls]) => {
-      const button = h('button', { type: 'button', class: cls, disabled: formDisabled }, label);
+      ['approve', 'Approve', 'key key--primary key--approve', 'check'],
+      ['reject', 'Reject', 'key key--reject', 'cross'],
+      ['send_back', 'Send back', 'key key--sendback', 'return'],
+    ].map(([decision, label, cls, iconName]) => {
+      const button = h('button', { type: 'button', class: cls, disabled: formDisabled }, [
+        icon(iconName),
+        h('span', {}, label),
+      ]);
       button.addEventListener('click', () => submitDecision(decision));
       return button;
     });
@@ -2335,7 +2339,7 @@
         if (option.why) {
           optionBody.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, 'Why'), h('p', {}, String(option.why))]));
         }
-        const diffBlock = h('div', { class: 'option-block' }, [h('h3', {}, 'Proposed diff')]);
+        const diffBlock = h('div', { class: 'option-block option-block--diff' }, [h('h3', {}, 'Proposed diff')]);
         if (option.diff_withheld) {
           diffBlock.appendChild(stateBlock('warning', 'Diff withheld', textOr(option.unsafe_reason, 'The diff was withheld because it did not pass the safety check.')));
         } else if (option.diff) {
@@ -2347,9 +2351,9 @@
           diffBlock.appendChild(h('p', { class: 'option-sub' }, `Safety check: ${option.temp_copy_check.detail}`));
         }
         optionBody.appendChild(diffBlock);
-        optionBody.appendChild(optionListBlock('Risks', option.risks, 'No risks listed.'));
-        optionBody.appendChild(optionListBlock('Validation', option.validation_steps, 'No validation steps listed.'));
-        optionBody.appendChild(optionListBlock('Rollback', option.rollback_steps, 'No rollback steps listed.'));
+        optionBody.appendChild(optionListBlock('Risks', option.risks, 'No risks listed.', 'option-block--risks'));
+        optionBody.appendChild(optionListBlock('Validation', option.validation_steps, 'No validation steps listed.', 'option-block--validation'));
+        optionBody.appendChild(optionListBlock('Rollback', option.rollback_steps, 'No rollback steps listed.', 'option-block--rollback'));
         if (option.if_nothing_done) {
           optionBody.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, 'If nothing is done'), h('p', {}, String(option.if_nothing_done))]));
         }
