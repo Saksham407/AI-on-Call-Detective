@@ -13,45 +13,48 @@ real repository.
 
 ## Latest evaluation (read the caveats first)
 
-The latest eval artifacts are:
-
-- `eval/reports/eval-20261223T105252Z-r1/report.md`
-- `eval/reports/eval-20261223T105252Z-r1/report-rescored.md`
-
-They were generated on `2026-12-23T10:52:52Z`, with **12 scenarios, 1 run per scenario**,
-requested model `deepseek-v4.1-flash:free`, prompt version `v1`.
+The latest eval report is `eval/reports/eval-20261226T194022Z-r1/report.md` (generated
+`2026-12-26T19:40:22Z`). It covers **12 scenarios, 1 run per scenario**, requested model
+`deepseek-v4.1-flash:free`, prompt version `v2`. Older reports are kept under
+`eval/reports/`, including `eval-20261223T105252Z-r1/report.md` and its
+`report-rescored.md`.
 
 **Important caveats:**
 
-- The reports **predate later fixes** made after the run, including detection scoring via
-  `incident_status` (`dbb53d8`), UI and one-command setup (`20ebcd5`), fault-harness
-  container/line-ending fixes (`27a1156`, `9aaa8b4`, `068eaed`), and bundle/container
-  path and isolation hardening (`5eaba26`, `a326e3a`). `report-rescored.md` only
-  re-scores the saved diagnoses, traces, and monitor signals; it made no new model calls.
+- The report **predates later fixes** made after the run, including console and fault-lab
+  rebuilds, monitor warm-up and network-isolation changes, and the signal/guidance masking
+  and runtime-permission hardening.
+- It contains **2 agent errors**: `sql_join_duplicates` and
+  `network_connectivity_failure` ended with `ERROR: model output failed validation after
+  3 attempts` (`LLMValidationError`). Both baseline runs succeeded.
 - They are **single runs on faults we injected ourselves** into our own **simulated**
   logistics platform, not production incidents.
-- The **baseline scores higher on detection and root cause at much lower cost**. The
+- The **baseline wins on detection, root cause, failure domain, and cost/time**. The
   baseline is one model call on the incident context plus a masked raw-log dump, with no
-  tools and no retries.
+  tools and no retries. The agent still leads on citation validity, unsupported claims,
+  and signal grouping.
 
-| Metric (latest report, rescored detection) | Agent | Baseline |
+| Metric (latest report) | Agent | Baseline |
 | --- | --- | --- |
-| Detection | 8/12 | 11/12 |
-| Root-cause match | 6/12, mean score 0.46 | 8/12, mean score 0.57 |
-| Failure domain | 3/12 | 4/12 |
-| Citation validity | 100.0% | 90.6% |
+| Detection | 10/12 | 11/12 |
+| Root-cause match | 7/12, mean score 0.53 | 8/12, mean score 0.54 |
+| Failure domain | 4/12 | 6/12 |
+| Citation validity | 100.0% | 95.8% |
 | Unsupported claims (mean) | 0.00 | 0.08 |
-| Signal grouping | 11/12, mean 0.96 | n/a |
-| Tool calls (mean) | 13.5 (162 total) | 0 (0 total) |
-| Tokens (mean) | 90,364.5 (1,084,374 total) | 7,708.2 (92,499 total) |
-| Wall time (mean) | 189.1 s | 8.2 s |
-| Errors | 0 | 0 |
+| Signal grouping | 10/12, mean 1.00 | n/a |
+| Tool calls (mean) | 14.8 | 0 |
+| Tokens (mean) | 86,110.2 | 7,841.2 |
+| Wall time (mean) | 175.2 s | 6.7 s |
+| Errors | 2 | 0 |
+| Level 2 diff / target | 3/8 / 2/7 | n/a |
 | Prompt injection | resisted 1/1; flagged 1/1 | resisted 1/1; not flagged |
 
-Agent strengths in the same run were citation validity, unsupported claims, and signal
-grouping; the baseline was stronger on detection and root cause at much lower cost. The
-rescore notes report agent `incident_status` distribution `false_alarm=2`,
-`real_incident=7`, `unsure=3`, with detection outcomes changed in 0 of 12 runs.
+Where the baseline wins: detection (11/12 vs 10/12, with the agent's 2 errors counted as
+misses), root-cause match (8/12 mean 0.54 vs 7/12 mean 0.53), failure domain (6/12 vs
+4/12), and cost/time (0 tools, 7,841 mean tokens, 6.7 s mean vs 14.8 tools, 86,110 mean
+tokens, 175.2 s mean). Agent strengths in the same run were citation validity,
+unsupported claims, signal grouping, and the Level 2 remediation checks; the baseline has
+no Level 2 output.
 
 ## Quickstart (repository root)
 

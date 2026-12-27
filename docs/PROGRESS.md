@@ -1,5 +1,110 @@
 # Progress
 
+## Portability, masking, isolation and caption fixes (2026-12-28)
+
+### Task
+
+Fix six items without changing design, layout, colours or animations on ports
+8501 and 8502 and without weakening tests: fresh-clone write access for the
+non-root agent container on Linux and Windows; masking secrets and personal
+data in signals, labels, attributes, reviewer comments and human guidance
+before any model call, file, trace or report; move the config filename in
+playbooks and layer names in the console into the platform profile or lineage
+data and extend the portability test; update the README to the newest
+evaluation with its two errors, where the baseline wins and its predating later
+fixes while keeping older reports; prove the agent container cannot reach port
+8502 by service name, gateway or `host.docker.internal`; make the fault lab
+caption follow real health status and show unknown when unverified.
+
+### What changed
+
+- `service/prepare_runtime.py` (new) and `docker-compose.yml`: `runtime-init`
+  (root) now runs `python service/prepare_runtime.py` before the platform repo
+  initialisation, creating `runtime/agent_runs` and chowning it to
+  `10001:10001`. The `agent-api` service keeps its non-root user, read-only
+  root, dropped capabilities, `no-new-privileges`, tmpfs and `:rw` job mount.
+  `tests/test_runtime_permissions.py` covers compose hardening, chown behaviour
+  and the live container write check.
+- Masking: `service/signals.py` masks normalized signals, pass-through incident
+  contexts, loaded artifacts/samples and derived incidents; `agent/bundles.py`,
+  `agent/state_machine.py` and `service/jobs.py` mask incident context and
+  human guidance before model calls, files and traces; `agent/approval.py`
+  masks reviewer comments and guidance before packages and reports;
+  `ui/replay_store.py` masks replay reviewer comments before the replay log;
+  `ui/Dockerfile` copies `safety/` for the replay server. Added
+  `tests/test_masking_flow.py` with planted secrets and personal data across
+  signals, labels, attributes, reviewer comments and guidance, checking model
+  prompts, files, traces, reports and decision logs.
+- Playbooks `agent/playbooks/*.yaml` no longer name the first platform's
+  config file; the config connector falls back to `config.primary` in the
+  active profile. `ui/console/console.js` no longer hardcodes the carrier API
+  name or raw/staging/mart/ops/warehouse prefixes; lineage columns are ranked
+  from lineage node/edge topology and explicit layer data, with only generic
+  URI/source fallback. `tests/test_platform_portability.py` now scans
+  `ui/console` as well, checks the playbooks and console for those names and
+  asserts each profile's own config primary.
+- `README.md`: latest evaluation section now uses the newest report, lists its
+  two agent validation errors, the metrics where the baseline wins (detection,
+  root cause, failure domain, cost/time) and states that the report predates
+  later fixes; older reports remain under `eval/reports/`.
+- `docker-compose.yml`: the demo panel publishes on `127.0.0.1` only, remains
+  on its isolated lab network and `agent-api` maps `host.docker.internal` to
+  `127.0.0.1`; the existing banner wording remains true.
+  `tests/test_demo_panel.py` tests the live agent container against service
+  name, default gateway and `host.docker.internal` (all blocked) plus the
+  compose isolation settings.
+- `demo/panel_state.py` now computes the pipeline caption from the real health
+  status (succeeded, failed, or unknown when missing/unrecognised) and
+  `demo/panel.js` renders that caption; tests cover missing, failed and
+  succeeded health statuses.
+
+### Test result
+
+Root suite with the root compose stack running (live database and container
+tests enabled):
+
+```
+python -m unittest discover -s tests -v
+Ran 275 tests in 69.312s
+OK
+```
+
+Platform suite:
+
+```
+docker compose --profile test run --rm test
+13 passed in 12.52s
+```
+
+Live isolation probe from `agent-api`:
+
+```
+{"gateway": "blocked:URLError", "host_docker_internal": "blocked:URLError", "service_name": "blocked:URLError"}
+```
+
+Clean-clone Linux permission proof (folder created root-owned 755 before the
+fix, then prepared by `service/prepare_runtime.py`):
+
+```
+BEFORE:
+drwxr-xr-x 2 root root 4096 ... runtime/agent_runs
+NONROOT_BEFORE=denied
+AFTER_PREPARE:
+drwxr-xr-x 2 agent agent 4096 ... runtime/agent_runs
+NONROOT_AFTER=writable
+```
+
+Screenshots compared before and after with reduced motion at 1280x720 and
+1920x1080: both screens had zero differing pixels (the fault lab 1920 capture
+was retaken once to remove a transient render difference and then matched
+exactly). `node --check` passed on `ui/console/console.js` and
+`demo/panel.js`.
+
+### Still open
+
+- None for this task. The evaluation report still predates these fixes, so
+  rerunning the evaluation later would refresh its numbers.
+
 ## Leak-check wording cleanup (2026-12-27)
 
 ### Task

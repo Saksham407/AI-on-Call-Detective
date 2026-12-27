@@ -80,8 +80,6 @@ evidence_to_collect:
   - order: 3
     connector: config
     purpose: Read current application settings and feature flags.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - configuration values and environment references
     discriminates:

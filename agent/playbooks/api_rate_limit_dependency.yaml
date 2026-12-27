@@ -80,8 +80,6 @@ evidence_to_collect:
   - order: 3
     connector: config
     purpose: Read API client endpoint, timeout, retry, and credential references.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - client settings and limits
     discriminates:

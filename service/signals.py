@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agent.platform_profile import load_platform_profile
 from agent.timeline import parse_timestamp
+from safety.masking import sanitize_payload
 
 
 SIGNAL_STANDARD_KEYS = {
@@ -153,7 +154,8 @@ def parse_signal_payload(payload, now=None, window=None, profile=None):
     if isinstance(payload, str):
         payload = _parse_json_text(payload)
     if is_incident_context(payload):
-        return dict(payload)
+        incident, _stats = sanitize_payload(dict(payload))
+        return incident
     raw_records = _extract_signal_records(payload)
     if not raw_records:
         raise ValueError("no signal records found in payload")
@@ -269,6 +271,7 @@ def normalize_signal(record, now=None):
         signal["unit"] = str(item["unit"])
     if item.get("dedupe_key") is not None:
         signal["dedupe_key"] = str(item["dedupe_key"])
+    signal, _stats = sanitize_payload(signal)
     return signal
 
 
@@ -361,7 +364,7 @@ def build_incident_from_signals(signals, now=None, window=None, profile=None):
     labels = primary.get("labels") if isinstance(primary.get("labels"), dict) else {}
     if labels.get("status"):
         metadata["status"] = labels["status"]
-    return {
+    incident = {
         "incident_id": str(primary.get("incident_id") or f"sig-{_slug(primary.get('id'))}"),
         "services": services,
         "assets": assets,
@@ -370,6 +373,8 @@ def build_incident_from_signals(signals, now=None, window=None, profile=None):
         "window": {"start": _iso_z(start), "end": _iso_z(end)},
         "metadata": metadata,
     }
+    incident, _stats = sanitize_payload(incident)
+    return incident
 
 
 def _read_jsonl(path):
@@ -460,12 +465,14 @@ def load_available_signals(workspace_root=None, dsn=None, include_samples=True):
     live = []
     seen = set()
     for signal in _load_signals_from_db(dsn, profile=profile):
+        signal, _stats = sanitize_payload(signal)
         marker = str(signal.get("id") or _canonical(signal))
         if marker in seen:
             continue
         seen.add(marker)
         live.append({"source": "db", "signal": signal})
     for signal in _read_jsonl(artifacts_dir / "signals.jsonl"):
+        signal, _stats = sanitize_payload(signal)
         marker = str(signal.get("id") or _canonical(signal))
         if marker in seen:
             continue
@@ -486,6 +493,7 @@ def load_available_signals(workspace_root=None, dsn=None, include_samples=True):
                         continue
                     if "signal" in record and isinstance(record["signal"], dict):
                         record = record["signal"]
+                    record, _stats = sanitize_payload(record)
                     samples.append(
                         {
                             "source": "sample",

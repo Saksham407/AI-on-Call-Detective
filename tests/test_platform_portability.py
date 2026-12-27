@@ -60,6 +60,7 @@ FIRST_PLATFORM_TOKENS = (
     "holiday",
     "logistics-pipeline",
     "logistics-incident-platform",
+    "pipeline.yaml",
 )
 
 SECOND_BUNDLE = ROOT / "bundles" / "grid-incident"
@@ -304,11 +305,11 @@ class ScriptedGridClient:
 class PlatformProfilePortabilityTests(unittest.TestCase):
     def test_agent_and_service_contain_no_first_platform_names(self):
         offenders = []
-        for directory in ("agent", "service"):
+        for directory in ("agent", "service", "ui/console"):
             for path in sorted((ROOT / directory).rglob("*")):
                 if not path.is_file() or "__pycache__" in path.parts:
                     continue
-                if path.suffix.lower() not in {".py", ".md", ".yaml", ".yml", ".json", ".txt"}:
+                if path.suffix.lower() not in {".py", ".md", ".yaml", ".yml", ".json", ".txt", ".js", ".html", ".css"}:
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore").lower()
                 for token in FIRST_PLATFORM_TOKENS:
@@ -317,6 +318,31 @@ class PlatformProfilePortabilityTests(unittest.TestCase):
                             f"{path.relative_to(ROOT).as_posix()}: {token}"
                         )
         self.assertEqual(offenders, [])
+
+    def test_console_and_playbooks_have_no_first_platform_layer_or_config_names(self):
+        console = (ROOT / "ui" / "console" / "console.js").read_text(encoding="utf-8").lower()
+        for token in (
+            "carrier-api",
+            "pipeline.yaml",
+            "marts",
+            "warehouse",
+            "'staging'",
+            "'ops'",
+            "'mart'",
+            "'raw'",
+        ):
+            self.assertNotIn(token, console)
+        for path in sorted((ROOT / "agent" / "playbooks").glob("*.yaml")):
+            text = path.read_text(encoding="utf-8").lower()
+            self.assertNotIn("pipeline.yaml", text, path.name)
+        self.assertEqual(
+            load_platform_profile(explicit=FIRST_PROFILE).config_primary,
+            "pipeline.yaml",
+        )
+        self.assertEqual(
+            load_platform_profile(bundle_dir=SECOND_BUNDLE).config_primary,
+            "ingest.yaml",
+        )
 
     def test_platform_profile_is_the_documented_single_source(self):
         self.assertTrue(FIRST_PROFILE.is_file())

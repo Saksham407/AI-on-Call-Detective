@@ -22,7 +22,7 @@ from agent.lineage import walk_lineage
 from agent.platform_profile import load_platform_profile
 from agent.preflight import DatabasePreflightError
 from agent.state_machine import AgentError, IncidentAgent
-from safety.masking import redact_text
+from safety.masking import redact_text, sanitize_payload
 from safety.paths import PathAccessError, resolve_bundle_dir
 from service.signals import parse_signal_payload
 
@@ -112,8 +112,8 @@ class Job:
         self.updated_at = self.created_at
         self.started_at = None
         self.finished_at = None
-        self.incident = incident
-        self.signals = signals or []
+        self.incident, _incident_stats = sanitize_payload(incident)
+        self.signals, _signal_stats = sanitize_payload(signals or [])
         self.bundle_dir = bundle_dir
         self.root = Path(root or _workspace_root()).resolve()
         self.job_dir = self.root / "runtime" / "agent_runs" / job_id
@@ -130,7 +130,7 @@ class Job:
         self._lock = threading.Lock()
         self.job_dir.mkdir(parents=True, exist_ok=True)
         self.incident_path.write_text(
-            json.dumps(incident, indent=2, sort_keys=True, default=str),
+            json.dumps(self.incident, indent=2, sort_keys=True, default=str),
             encoding="utf-8",
         )
 

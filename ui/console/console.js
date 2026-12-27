@@ -2170,18 +2170,50 @@
 
   function inferLayer(name) {
     const value = String(name || '');
-    if (value.includes('://') || value.startsWith('carrier-api')) return 'source';
-    const prefix = value.split('.')[0].toLowerCase();
-    if (['raw', 'staging', 'marts', 'mart', 'ops', 'config', 'warehouse'].includes(prefix)) {
-      return prefix === 'marts' ? 'mart' : prefix;
-    }
+    if (value.includes('://')) return 'source';
     return 'unknown';
   }
 
   function layerRank(layer, name) {
     const key = String(layer || inferLayer(name)).toLowerCase();
-    const order = { source: 0, http: 0, config: 0, raw: 1, staging: 2, mart: 3, marts: 3, warehouse: 3, artifact: 4, ops: 5, unknown: 2 };
+    const order = { source: 0, http: 0, config: 0, artifact: 4 };
     return order[key] !== undefined ? order[key] : 2;
+  }
+
+  function computeLayerRanks(nodes, edges) {
+    const byName = new Map(nodes.map((node) => [node.name, node]));
+    const upstreamOf = new Map(nodes.map((node) => [node.name, new Set()]));
+    for (const node of nodes) {
+      for (const upstream of asArray(node.upstream)) {
+        if (byName.has(upstream)) upstreamOf.get(node.name).add(upstream);
+      }
+    }
+    for (const edge of edges) {
+      if (!edge || !edge.from || !edge.to) continue;
+      if (!upstreamOf.has(edge.from)) upstreamOf.set(edge.from, new Set());
+      if (byName.has(edge.to)) upstreamOf.get(edge.from).add(edge.to);
+    }
+    const memo = new Map();
+    const visiting = new Set();
+    function rank(name) {
+      if (memo.has(name)) return memo.get(name);
+      if (visiting.has(name)) return layerRank((byName.get(name) || {}).layer, name);
+      visiting.add(name);
+      const upstream = [...(upstreamOf.get(name) || [])].filter((item) => byName.has(item));
+      let value;
+      if (!upstream.length) {
+        const node = byName.get(name) || {};
+        value = layerRank(node.layer, node.name);
+      } else {
+        value = 1 + Math.max(...upstream.map(rank));
+      }
+      visiting.delete(name);
+      memo.set(name, value);
+      return value;
+    }
+    const ranks = new Map();
+    for (const node of nodes) ranks.set(node.name, rank(node.name));
+    return ranks;
   }
 
   function lineageFromDocument(documentNode, incident) {
@@ -2252,8 +2284,7 @@
     const edges = asArray(lineage.edges);
     if (!nodes.length) return null;
     const seeds = new Set(asArray(lineage.seeds));
-    const rankOf = new Map();
-    for (const node of nodes) rankOf.set(node.name, layerRank(node.layer, node.name));
+    const rankOf = computeLayerRanks(nodes, edges);
     const columns = new Map();
     for (const node of nodes) {
       const rank = rankOf.get(node.name);

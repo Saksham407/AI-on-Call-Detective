@@ -59,8 +59,6 @@ evidence_to_collect:
   - order: 1
     connector: config
     purpose: Confirm the identity, role, endpoint, and secret reference used by the failing job.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - configured role, endpoint, and credential reference
     discriminates:

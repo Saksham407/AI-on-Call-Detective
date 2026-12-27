@@ -227,23 +227,10 @@
   }
 
   function renderPipelineCaption(payload) {
-    const job = payload.job || {};
-    const busy = Boolean(job.busy || state.localBusy);
-    const activeFault = payload.active_fault;
-    const targetNode = faultNode(activeFault);
-    const node = targetNode
-      ? (payload.pipeline_nodes || []).find((item) => item.id === targetNode)
-      : null;
-    const nodeLabel = node ? node.label : 'pipeline stage';
-    if (busy && job.action === 'inject') {
-      dom.pipelineCaption.textContent = `Injecting simulated fault ${faultLabel(job.fault)}: lighting up ${nodeLabel} as the broken stage.`;
-    } else if (busy && job.action === 'reset') {
-      dom.pipelineCaption.textContent = 'Resetting the baseline: healing the pipeline stages.';
-    } else if (activeFault) {
-      dom.pipelineCaption.textContent = `Simulated fault active: ${faultLabel(activeFault)} breaks ${nodeLabel}.`;
-    } else {
-      dom.pipelineCaption.textContent = 'Pipeline connected and healthy at every stage shown.';
-    }
+    dom.pipelineCaption.textContent = plain(
+      payload.pipeline_caption,
+      'Pipeline health unknown: status could not be verified.'
+    );
   }
 
   function renderPipelineState(payload) {

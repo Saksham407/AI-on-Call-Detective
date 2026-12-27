@@ -346,6 +346,28 @@ class ConsoleServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
 
+    def test_replay_decision_masks_planted_comment_before_log(self):
+        comment = (
+            "Approved for Alice Johnson at alice.johnson@example.test "
+            "with token sk-live-PLANTEDSECRET1234567890"
+        )
+        status, _headers, result = self.json_request(
+            "POST",
+            "/api/jobs/job-test-1/approval-package/decisions",
+            {"decision": "approve", "reviewer": "Tester", "comment": comment},
+        )
+        self.assertEqual(status, 200)
+        replay_log = self.workspace / "runtime" / "console_replay_decisions" / "job-test-1.jsonl"
+        text = replay_log.read_text(encoding="utf-8")
+        for raw in (
+            "Alice Johnson",
+            "alice.johnson@example.test",
+            "sk-live-PLANTEDSECRET1234567890",
+        ):
+            self.assertNotIn(raw, text)
+            self.assertNotIn(raw, json.dumps(result))
+        self.assertIn("[REDACTED_SECRET]", text)
+
     def test_send_back_requires_comment_and_replay_does_not_rerun(self):
         status, _headers, error = self.json_request(
             "POST",

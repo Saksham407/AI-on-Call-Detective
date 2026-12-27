@@ -17,7 +17,10 @@ services:
     volumes:
       - .:/workspace:ro
       - ./runtime:/workspace/runtime
-    command: ["python", "platform/scripts/init_platform_repo.py"]
+    command:
+      - "sh"
+      - "-c"
+      - "python service/prepare_runtime.py && python platform/scripts/init_platform_repo.py"
     restart: "no"
 
   agent-api:
@@ -34,6 +37,8 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:size=64m,mode=1777
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
     environment:
       WORKSPACE_ROOT: /workspace
       PLATFORM_ROOT: /workspace/platform
@@ -107,7 +112,7 @@ services:
       - .:/workspace
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
-      - "${DEMO_PANEL_PORT:-8502}:8502"
+      - "127.0.0.1:${DEMO_PANEL_PORT:-8502}:8502"
     networks:
       - lab
 

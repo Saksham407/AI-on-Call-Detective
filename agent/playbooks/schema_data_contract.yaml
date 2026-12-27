@@ -71,8 +71,6 @@ evidence_to_collect:
   - order: 2
     connector: config
     purpose: Read declared contract and quality expectations.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - expected fields, thresholds, and constraints
     discriminates:

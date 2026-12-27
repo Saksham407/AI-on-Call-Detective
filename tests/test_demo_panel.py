@@ -1,5 +1,7 @@
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -213,11 +215,41 @@ class DemoPanelServerTests(unittest.TestCase):
         self.assertIn("breaks the pipeline on purpose", data["note"])
         self.assertTrue(data["console_url"].startswith("http://"))
 
-    def test_compose_isolates_demo_panel_on_lab_network(self):
+    def test_caption_follows_real_health_and_is_unknown_when_unverified(self):
+        status, _headers, data = self.json_request("GET", "/api/panel/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["health"]["status"], "missing")
+        self.assertIn("unknown", data["pipeline_caption"].lower())
+        self.assertNotIn("healthy", data["pipeline_caption"].lower())
+
+        artifacts = self.workspace / "platform" / "artifacts"
+        artifacts.mkdir(parents=True, exist_ok=True)
+        (artifacts / "pipeline_status.json").write_text(
+            json.dumps({"status": "failed", "updated_at": "2026-12-27T18:00:00Z"}),
+            encoding="utf-8",
+        )
+        status, _headers, data = self.json_request("GET", "/api/panel/state")
+        self.assertEqual(status, 200)
+        self.assertIn("failed", data["pipeline_caption"].lower())
+        self.assertNotIn("healthy", data["pipeline_caption"].lower())
+
+        (artifacts / "pipeline_status.json").write_text(
+            json.dumps({"status": "succeeded", "updated_at": "2026-12-27T18:00:00Z"}),
+            encoding="utf-8",
+        )
+        status, _headers, data = self.json_request("GET", "/api/panel/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            data["pipeline_caption"],
+            "Pipeline connected and healthy at every stage shown.",
+        )
+
+    def test_compose_isolates_demo_panel_on_lab_network_and_loopback_port(self):
         text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         block = text.split("  demo-panel:", 1)[1]
         self.assertIn("networks:\n      - lab", block)
         self.assertIn("networks:\n  lab:\n    name: incident-agent-lab", text)
+        self.assertIn('"127.0.0.1:${DEMO_PANEL_PORT:-8502}:8502"', block)
         self.assertNotIn("AGENT_API_URL", block)
 
     def test_inject_runs_in_background_and_sets_health_and_signal(self):
@@ -268,6 +300,94 @@ class DemoPanelServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertIn("Unknown fault", unknown["error"])
+
+
+ISOLATION_PROBE = """
+import json
+import urllib.request
+
+
+def default_gateway():
+    try:
+        with open('/proc/net/route', encoding='utf-8') as handle:
+            for line in handle.readlines()[1:]:
+                parts = line.split()
+                if len(parts) > 2 and parts[1] == '00000000':
+                    value = parts[2]
+                    return '.'.join(str(int(value[i:i + 2], 16)) for i in (6, 4, 2, 0))
+    except OSError:
+        pass
+    return None
+
+
+targets = {
+    'service_name': 'http://demo-panel:8502/',
+    'host_docker_internal': 'http://host.docker.internal:8502/',
+}
+gateway = default_gateway()
+if gateway:
+    targets['gateway'] = f'http://{gateway}:8502/'
+results = {}
+for name, url in targets.items():
+    try:
+        urllib.request.urlopen(url, timeout=3)
+        results[name] = 'reachable'
+    except Exception as exc:
+        results[name] = f'blocked:{type(exc).__name__}'
+print(json.dumps(results, sort_keys=True))
+"""
+
+
+class AgentCannotReachFaultLabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("docker"):
+            raise unittest.SkipTest("docker CLI is not available")
+        for service in ("agent-api", "demo-panel"):
+            running = subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "-f",
+                    str(ROOT / "docker-compose.yml"),
+                    "ps",
+                    "-q",
+                    service,
+                ],
+                cwd=str(ROOT),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            if running.returncode != 0 or not running.stdout.strip():
+                raise unittest.SkipTest(f"{service} container is not running")
+
+    def test_agent_container_cannot_reach_port_8502_by_service_gateway_or_host(self):
+        result = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(ROOT / "docker-compose.yml"),
+                "exec",
+                "-T",
+                "agent-api",
+                "python",
+                "-c",
+                ISOLATION_PROBE,
+            ],
+            cwd=str(ROOT),
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertIn("service_name", payload)
+        self.assertIn("gateway", payload)
+        self.assertIn("host_docker_internal", payload)
+        for name, outcome in payload.items():
+            self.assertNotEqual(outcome, "reachable", f"{name} reached the fault lab: {outcome}")
 
 
 if __name__ == "__main__":

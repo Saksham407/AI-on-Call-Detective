@@ -8,6 +8,7 @@ WORKDIR /app
 
 COPY tokens.css /app/tokens.css
 COPY fonts /app/fonts
+COPY safety /app/safety
 COPY ui /app/ui
 
 EXPOSE 8501

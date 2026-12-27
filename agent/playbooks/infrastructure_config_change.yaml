@@ -79,8 +79,6 @@ evidence_to_collect:
   - order: 3
     connector: config
     purpose: Read current effective configuration and thresholds.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - current values matching or differing from changed settings
     discriminates:

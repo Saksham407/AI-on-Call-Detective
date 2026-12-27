@@ -69,8 +69,6 @@ evidence_to_collect:
   - order: 2
     connector: config
     purpose: Read cloud client and environment configuration references.
-    arguments_hint:
-      name: pipeline.yaml
     expected_observations:
       - endpoint, region, timeout, quota, and credential references
     discriminates:

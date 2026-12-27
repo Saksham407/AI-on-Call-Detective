@@ -5,7 +5,7 @@ from pathlib import Path
 from agent.grouping import group_signals, primary_group
 from agent.timeline import parse_timestamp
 from connectors.bundle import bundle_inventory, load_bundle_connectors
-from safety.masking import redact_text
+from safety.masking import redact_text, sanitize_payload
 
 
 def _read_json_file(path):
@@ -136,6 +136,7 @@ def load_bundle_incident(bundle_dir):
                 "start": start.isoformat().replace("+00:00", "Z"),
                 "end": end.isoformat().replace("+00:00", "Z"),
             }
+    incident, _stats = sanitize_payload(incident)
     return incident
 
 

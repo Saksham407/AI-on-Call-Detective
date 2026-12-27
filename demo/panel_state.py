@@ -193,6 +193,44 @@ class PanelState:
         data = self._read_json(self.workspace_root / "runtime" / "fault_state.json")
         return bool(isinstance(data, dict) and data.get("active"))
 
+    def _fault_node(self, fault_name: str | None) -> str | None:
+        if not fault_name:
+            return None
+        for group in self.groups:
+            for fault in group.get("faults") or []:
+                if fault.get("name") == fault_name:
+                    return fault.get("node")
+        return None
+
+    def _node_label(self, fault_name: str | None) -> str:
+        node_id = self._fault_node(fault_name)
+        for node in PIPELINE_NODES:
+            if node["id"] == node_id:
+                return node["label"]
+        return "pipeline stage"
+
+    def pipeline_caption(self, job: dict[str, Any], active_fault: str | None, health: dict[str, Any]) -> str:
+        status = str(health.get("status") or "").strip().lower()
+        verified = status if status in {"succeeded", "failed"} else "unknown"
+        busy = bool(job.get("busy"))
+        if busy and job.get("action") == "inject":
+            return (
+                f"Injecting simulated fault {self._fault_label(job.get('fault'))}: "
+                f"lighting up {self._node_label(job.get('fault'))} as the broken stage."
+            )
+        if busy and job.get("action") == "reset":
+            return "Resetting the baseline: healing the pipeline stages."
+        if active_fault:
+            return (
+                f"Simulated fault active: {self._fault_label(active_fault)} breaks "
+                f"{self._node_label(active_fault)}. Pipeline status: {verified}."
+            )
+        if verified == "succeeded":
+            return "Pipeline connected and healthy at every stage shown."
+        if verified == "failed":
+            return "Pipeline failed. Check the health panel for the failing check."
+        return "Pipeline health unknown: status could not be verified."
+
     def health(self) -> dict[str, Any]:
         status = self._pipeline_status()
         checks = status.get("checks") if isinstance(status.get("checks"), dict) else {}
@@ -213,6 +251,7 @@ class PanelState:
         with self.lock:
             job = dict(self.job)
             active_fault = self.active_fault
+        health = self.health()
         return {
             "job": job,
             "active_fault": active_fault,
@@ -220,7 +259,8 @@ class PanelState:
             "fault_groups": self.groups,
             "pipeline_nodes": PIPELINE_NODES,
             "pipeline_edges": PIPELINE_EDGES,
-            "health": self.health(),
+            "health": health,
+            "pipeline_caption": self.pipeline_caption(job, active_fault, health),
             "latest_signal": self._latest_signal(),
             "console_url": console_url,
             "note": TEST_LAB_NOTE,

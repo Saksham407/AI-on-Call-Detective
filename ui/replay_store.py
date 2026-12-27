@@ -9,11 +9,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from safety.masking import mask_text, redact_text
 
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 EVIDENCE_ID_RE = re.compile(r"ev:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
@@ -478,11 +485,12 @@ def _int_or_none(value: Any) -> int | None:
 def normalize_decision(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("decision payload must be a JSON object")
-    reviewer = str(payload.get("reviewer") or "").strip()
-    if not reviewer:
+    reviewer_raw = str(payload.get("reviewer") or "").strip()
+    if not reviewer_raw:
         raise ValueError("reviewer is required")
-    if len(reviewer) > 200:
+    if len(reviewer_raw) > 200:
         raise ValueError("reviewer must be at most 200 characters")
+    reviewer = mask_text(reviewer_raw, mask_names=False)
     raw = str(
         payload.get("decision")
         or payload.get("action")
@@ -492,11 +500,12 @@ def normalize_decision(payload: Any) -> dict[str, Any]:
     decision = DECISION_ALIASES.get(raw)
     if not decision:
         raise ValueError("decision must be one of: approve, reject, send_back")
-    comment = str(payload.get("comment") or payload.get("note") or "").strip()
-    if decision == "send_back" and not comment:
+    comment_raw = str(payload.get("comment") or payload.get("note") or "").strip()
+    if decision == "send_back" and not comment_raw:
         raise ValueError("send_back requires a comment")
-    if len(comment) > 4000:
+    if len(comment_raw) > 4000:
         raise ValueError("comment must be at most 4000 characters")
+    comment = redact_text(comment_raw)
     return {
         "decision": decision,
         "reviewer": reviewer,

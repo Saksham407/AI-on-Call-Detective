@@ -302,3 +302,27 @@ and how to undo it. Undo one entry with `git revert <commit>`.
 - Test: platform profile `14 passed in 20.76s`; root suite `Ran 259 tests in
   61.313s` (`OK`).
 - Undo: `git revert b017ec9`
+
+## 18. Fresh-clone runtime permissions, input masking, portability and isolation fixes
+
+- Change: added `service/prepare_runtime.py` and made root `runtime-init`
+  prepare `runtime/agent_runs` for the non-root agent while keeping the
+  container hardening; masked signals, labels, attributes, incident context,
+  reviewer comments and human guidance before model calls, files, traces and
+  reports; removed the first-platform config filename from playbooks and layer
+  names from console lineage ranking (now profile/lineage driven); updated the
+  README to the newest evaluation with its two errors and baseline wins; bound
+  the fault lab port to host loopback and mapped `host.docker.internal` for
+  the agent container; made the fault lab caption follow real health status
+  with an unknown state.
+- Why it helps any platform: fresh Linux clones can run the non-root agent,
+  sensitive values never leave the agent through prompts, files, traces or
+  reports, portability is enforced for playbooks and console lineage, and the
+  fault lab cannot be reached from the agent by service name, gateway or host
+  gateway.
+- Test: root suite `Ran 275 tests in 69.312s` (`OK`) with the stack running;
+  platform suite `13 passed in 12.52s`; live isolation probe blocked service name,
+  gateway and `host.docker.internal`; clean-clone root-owned `agent_runs`
+  became `agent`-owned and writable; reduced-motion before/after screenshots
+  matched pixel-for-pixel at 1280x720 and 1920x1080.
+- Undo: `git revert <commit>`

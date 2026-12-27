@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
+from safety.masking import mask_text, redact_text, sanitize_payload
+
 APPROVAL_SCHEMA_ID = "incident-approval-package"
 APPROVAL_SCHEMA_VERSION = "1.0"
 DECISION_LOG_NAME = "decision_log.jsonl"
@@ -114,19 +116,21 @@ def normalize_decision(value):
 def validate_decision_payload(payload):
     if not isinstance(payload, dict):
         raise ApprovalValidationError("decision payload must be a JSON object")
-    reviewer = str(payload.get("reviewer") or "").strip()
-    if not reviewer:
+    reviewer_raw = str(payload.get("reviewer") or "").strip()
+    if not reviewer_raw:
         raise ApprovalValidationError("reviewer is required")
-    if len(reviewer) > 200:
+    if len(reviewer_raw) > 200:
         raise ApprovalValidationError("reviewer must be at most 200 characters")
+    reviewer = mask_text(reviewer_raw, mask_names=False)
     decision = normalize_decision(
         payload.get("decision") or payload.get("action") or payload.get("gate_decision")
     )
-    comment = str(payload.get("comment") or payload.get("note") or "").strip()
-    if decision == "send_back" and not comment:
+    comment_raw = str(payload.get("comment") or payload.get("note") or "").strip()
+    if decision == "send_back" and not comment_raw:
         raise ApprovalValidationError("send_back requires a comment")
-    if len(comment) > 4000:
+    if len(comment_raw) > 4000:
         raise ApprovalValidationError("comment must be at most 4000 characters")
+    comment = redact_text(comment_raw)
     package_hash = payload.get("package_hash") or payload.get("package_sha256")
     if package_hash is not None:
         package_hash = str(package_hash).strip() or None
@@ -510,6 +514,8 @@ def build_approval_package(
 ):
     diagnosis_dict = _to_plain(diagnosis) or {}
     incident_dict = _to_plain(incident) or {}
+    incident_dict, _incident_stats = sanitize_payload(incident_dict)
+    safe_guidance = redact_text(str(guidance)) if guidance else guidance
     evidence_list = _to_plain(
         evidence if evidence is not None else diagnosis_dict.get("evidence") or []
     )
@@ -597,7 +603,7 @@ def build_approval_package(
         "trace_link": trace_link or f"/jobs/{job_id}/trace",
         "trace_path": trace_path,
         "report_path": report_path,
-        "guidance": guidance,
+        "guidance": safe_guidance,
         "previous_package_version": previous_version,
         "previous_package_hash": previous_package_hash,
         "decision_schema": {
@@ -710,7 +716,7 @@ def render_approval_report(package):
         conf_text = str(confidence or "unknown")
     lines.append(f"- **Confidence:** {conf_text}")
     if package.get("guidance"):
-        lines.append(f"- **Human guidance:** {package.get('guidance')}")
+        lines.append(f"- **Human guidance:** {redact_text(str(package.get('guidance')))}")
     lines.extend(
         [
             "",

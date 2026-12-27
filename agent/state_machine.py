@@ -5653,11 +5653,13 @@ class IncidentAgent:
 
     def run(self, incident, human_guidance=None):
         if isinstance(incident, IncidentContext):
-            self.incident = incident
+            incident_data = incident.model_dump(mode="json")
         else:
-            self.incident = IncidentContext.model_validate(incident)
+            incident_data = incident
+        sanitized_incident, _stats = sanitize_payload(incident_data)
+        self.incident = IncidentContext.model_validate(sanitized_incident)
         self.human_guidance = (
-            str(human_guidance).strip()[:4000] if human_guidance else None
+            redact_text(str(human_guidance)).strip()[:4000] if human_guidance else None
         ) or None
         started = self._now()
         trace_id = f"trc-{started.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
