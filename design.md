@@ -2,13 +2,13 @@
 
 The locked system for the Incident Agent screens: the incident console on port 8501 and the fault lab on port 8502. `tokens.css` at the project root is the source of truth for values. The incident console is implemented as plain HTML, CSS and JS in `ui/console/`, served by `ui/console_server.py`; the fault lab remains specified here and is not built yet.
 
-This revision applies an explicit user override: a bold, dark, spatial interface replaces the earlier Cobalt light surfaces, and depth, glass and glow are allowed. Where these rules conflict with the earlier Cobalt palette or Hallmark's no-depth, no-glass or no-glow guidance, this file and the user's override win. Text rendering, keyboard access, honest states and the read-only, human-gated behaviour stay in force.
+This revision applies the Hallmark Map / Diagram macrostructure to the working incident console and keeps the R8b dark palette, golden-angle hues, 61.8 / 23.6 / 14.6 colour ratio and spatial depth. It replaces every earlier layout, including the two-column scroll and Bento Grid. Where these rules conflict with earlier layout, motion limits or Hallmark's no-depth, no-glass or no-glow guidance, this file and the user's override win. Text rendering, keyboard access, honest states and the read-only, human-gated behaviour stay in force.
 
 Hallmark v2.0.0 (MIT), the skill and gate system by Hallmark contributors, supplied the floor, gates, theme structure and design file format. Hallmark is credited in `tokens.css`, here and in `THIRD_PARTY_LICENSES.md`.
 
 ## User and job
 
-The user is a tired on-call engineer who must see what broke, why and what to decide in seconds. The first view at 1280x720 shows what broke, why, what to change, verdict, severity, a confidence ring and the start of the causal chain without scrolling. One page scroll carries the rest. Nothing waits for hover to become readable.
+The user is a tired on-call engineer who must see what broke, why and what to decide in seconds. The stage fills the screen with no page scrolling at 1280x720 or larger. The first view shows the living incident map, the floating verdict card with what broke, why, what to change and the confidence ring, the slim incident rail, the three-step guide and the bottom timeline. Nothing waits for hover or motion to become readable.
 
 The incident console turns each incident into a case file. The fault lab is where test cases are staged. Both screens use the same case language, numbering, status words, status icons and 38.2 / 61.8 split.
 
@@ -24,6 +24,7 @@ No magnifying glasses, fingerprints, police tape or cartoon art. Wording is plai
 ## System
 
 - Genre: atmospheric (dark spatial override)
+- Macrostructure: Map / Diagram, adapted to a working incident console
 - Shape: app screen
 - Theme: custom dark spatial, overriding Cobalt light surfaces
 - Base hue: 265
@@ -31,9 +32,9 @@ No magnifying glasses, fingerprints, police tape or cartoon art. Wording is plai
 - Hues: main 265 indigo; first rotation `265 + 137.5 = 42.5` coral amber; second rotation `42.5 + 137.5 = 180` teal
 - Axes: dark 18/265 / grotesk-sans / indigo 265, coral amber 42.5, teal 180
 - Posture: full-palette, area ratio 61.8 background, 23.6 panels, 14.6 accents
-- Signature: glowing numbered causal path whose links open exhibits
-- Overrides: depth, glass and glow are allowed; contrast still overrides the area ratio and every text pair meets WCAG AA
-- Layout: 38.2 / 61.8 columns, spacing 5, 8, 13, 21, 34, 55 px, type scale 1.272
+- Signature: living incident map with glowing symptom, cause, evidence and root cause nodes joined by paths
+- Overrides: depth, glass, glow and motion limits are allowed by explicit user request; contrast still overrides the area ratio and every text pair meets WCAG AA
+- Golden layout: open side sheet 38.2% and map 61.8%; node sizes 34px evidence, 43.25px cause, 55px anchor, stepping by 1.272; spacing 5, 8, 13, 21, 34, 55 px; type scale 1.272
 
 The Hallmark stamp and critique line are the first two comments in `tokens.css`, followed by the override waiver.
 
@@ -72,31 +73,36 @@ Three planes:
 
 Controls use radius 13px; panels and raised focus cards use radius 21px. Actions and exhibit links keep the 44px hit target.
 
-- Cards lift slightly on hover: `translateY(-2px)` with a stronger shadow, 150 to 200ms, transform and shadow only.
-- The evidence drawer slides in from the right above a dimmed scene: `<dialog>` with `::backdrop` in `color-mix` of `--color-bg` 62%, slide 21px and fade over 250ms. It uses `--shadow-dialog` and glass blur.
-- Causal chain: glowing numbered nodes on a connected vertical path. Root cause is coral with `--shadow-node-accent`. Numbered steps glow indigo with `--shadow-node`. The end symptom marker uses teal with `--shadow-node-second`. Each step claim and exhibit reference opens the evidence drawer.
-- Motion is 150 to 250ms (`--dur-micro` 150ms, `--dur-short` 200ms, `--dur-long` 250ms), transform, opacity, box-shadow and background-color only, never `transition: all`, never width, height, top or left. Under `prefers-reduced-motion: reduce` all durations collapse, animations stop and scroll is instant.
+- Cards lift slightly on hover: `translateY(-2px)` with a stronger shadow, 150 to 200ms, transform and shadow only. The verdict card tilts slightly toward the pointer.
+- The side sheet glides open in the 38.2% column with a 250ms translateX and opacity transition over the dimmed map edge, using `--shadow-dialog` and glass blur.
+- The living map is drawn in SVG: glowing nodes for symptom, suspected causes, evidence and root cause, joined by paths in fixed left-to-right lanes. Root cause is coral; evidence and supported causes are teal; ruled-out causes fade and shrink; the supported cause brightens.
+- Motion is driven only by real trace events: nodes appear with a soft spring as evidence is gathered, paths draw in, and when the verdict lands a coral pulse travels from root cause to symptom while the confidence ring fills. The Replay investigation button plays saved trace events and is clearly labelled Replay.
+- Motion uses CSS, SVG and the Web Animations API only, animates transform and opacity for 60fps, never delays reading, and has a still version under `prefers-reduced-motion: reduce`. Background glows drift slowly. These motion rules override Hallmark's earlier motion limits.
 
 ## Layout
 
-- 38.2 / 61.8 columns, gap 34px, capped at 1440px, centred, gutter 34px.
-- One page scroll: no nested scrollbars in the inbox, cases, live steps or case column. Both columns flow with the page.
-- First view at 1280x720: what broke, why, what to change, verdict, severity, a confidence ring and the start of the causal chain are all visible without scrolling.
-- Run details folded away: job id, trace id, window, tool calls and tokens live in one closed `<details>` called Run details.
-- Real and saved cases sit above samples. Live signals are shown as a small list; samples are folded away in a closed Samples disclosure.
-- Repeated domain text is removed: the failure domain appears once in Run details, not in multiple summary stats.
-- Spacing scale: 5, 8, 13, 21, 34 and 55px only (`--space-1` to `--space-6`).
-- Type scale: 1.272, base 16px: 12.58, 16, 20.35, 25.89, 32.93, 41.89, 53.28, 67.77px.
-- Evidence references are underlined body-face buttons with a 44px hit area; activating one opens the right-side `<dialog>` evidence drawer, sets focus to its heading and returns focus on close. Exhibit id stays in the URL.
-- Loading, empty, error and inconclusive states exist for inbox, cases, live steps, case file, lineage, remediation and approval. Loading uses shaped skeletons, errors name what broke and what to do, empty states offer one action, and inconclusive diagnoses show missing evidence and next checks instead of a fix.
-- Approval gate: Approve, Reject and Send back are always visible; Select decisions record only and never apply or execute. Replay decisions are labelled as local replay records.
+- No page scrolling at 1280x720 or larger: the stage is exactly 100dvh with hidden overflow, a slim collapsible incident rail on the left, a top bar, a central SVG map stage, a bottom timeline and a side sheet column.
+- Golden proportions: when the side sheet opens it takes 38.2% of the workspace width and the map keeps 61.8%; when closed the map takes the full workspace width. The rail is 220px expanded and collapses to 55px.
+- Map lanes are fixed left to right: symptom, suspected causes, evidence, root cause. Nodes never overlap or jump. The layout is computed once per case; Explore only changes visibility and opacity.
+- Calm by default: only the trail from symptom to root cause and the verdict card are visible, at most 7 nodes before exploring. The Explore switch reveals ruled-out causes and evidence nodes.
+- Evidence shows as a count on each node and opens in the side sheet. Clicking any node glides open the matching side sheet with its evidence. Clicking Fix and decide opens the sheet with diff, risks, validation, rollback and Approve, Reject and Send back.
+- A three-step guide sits in the top bar: 1 What happened, 2 Why we think so, 3 What to do, with Next and Back. Each step moves the camera smoothly to its part of the map and opens the matching sheet. Free node clicking still works.
+- A thin timeline along the bottom scrubs through real trace events. Nodes and paths reveal as events arrive, ruled-out causes fade and shrink at evaluation, the supported cause brightens, and the verdict pulse and confidence ring fill land at the diagnosis event. A Replay investigation button plays saved trace events and is labelled Replay.
+- Spacing scale: 5, 8, 13, 21, 34 and 55px only (`--space-1` to `--space-6`). Type scale 1.272, base 16px: 12.58, 16, 20.35, 25.89, 32.93, 41.89, 53.28, 67.77px.
+- Node sizes step by 1.272: evidence 34px, cause 43.25px, symptom and root cause 55px. Few labels show at once; other labels reveal on hover, focus or selection, and the map enters a dense mode when zoomed out.
+- The verdict card floats top right of the map stage: verdict, severity, confidence ring, what broke, why and what to change, with one Fix and decide action. Job id, trace id, window, tool calls and tokens are folded into sheet details.
+- Real and saved cases sit above samples in the rail; samples and Paste signal JSON are folded away.
+- Loading, empty, error and inconclusive states exist for the rail, map stage, side sheet, remediation and approval. Loading uses shaped skeletons, errors name what broke and what to do, empty states offer one action, and inconclusive diagnoses show missing evidence and next checks instead of a fix.
+- Approval gate: Approve, Reject and Send back are always visible; decisions record only and never apply or execute. Replay decisions are labelled as local replay records.
 
 ### Incident console, port 8501
 
-One top bar holds Incident Agent, case number, severity, verdict, Replay badge and API status. Below it the 38.2 / 61.8 split runs the full page.
+The screen is one map stage, not a scroll of cards.
 
-- Left 38.2 column: floating glass incident inbox with Cases first (real and saved cases above samples), live Signals, Samples folded away, Paste signal JSON folded away; below it the floating glass Live investigation steps fed by the event stream.
-- Right 61.8 column: raised hero case card with verdict, severity, confidence ring, what broke (symptom), why (root cause) and what to change (top remediation option, labelled NOT APPLIED), with Run details folded away; then the causal hero panel with root cause and the connected glowing trail; then hypothesis board, lineage graph, remediation with diff, risks, validation and rollback, and the approval gate.
+- Incident rail: slim glass column on the left with a collapse toggle, Cases above Samples, live Signals, folded Samples and folded Paste signal JSON.
+- Top bar: Incident Agent, case number, the three-step guide with Back and Next, Explore switch, Replay badge and API status.
+- Map stage: full-height SVG living map in fixed lanes (symptom, suspected causes, evidence, root cause), glowing nodes joined by paths, evidence counts on nodes, map legend, and the floating verdict card top right.
+- Side sheet: glides open at 38.2% width with node evidence, exhibit details, confidence reasons, lineage, or Fix and decide with diff, risks, validation, rollback and the approval gate. Escape closes it and returns focus.
 
 ### Fault lab, port 8502
 
@@ -159,20 +165,20 @@ Glass panels and cards use `color-mix` of the opaque panel or raised token with 
 | Leading and tracking | `--leading-label`, `--leading-body`, `--leading-heading`, `--leading-tight`, `--tracking-display`, `--tracking-body`, `--tracking-label` | 1.35, 1.55, 1.15, 1.06, -0.028em, 0, 0 |
 | Weights | `--weight-regular`, `--weight-medium`, `--weight-semibold` | 400, 500, 600 |
 | Spacing | `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6` | 5px, 8px, 13px, 21px, 34px, 55px |
-| Layout | `--container-max`, `--gutter`, `--layout-main`, `--layout-side`, `--layout-gap`, `--layout-split`, `--control-height`, `--row-height`, `--hit-target` | 1440px, 34px, 61.8fr, 38.2fr, 34px, `minmax(0, 61.8fr) minmax(0, 38.2fr)`, 34px, 55px, 44px |
+| Layout | `--container-max`, `--gutter`, `--layout-main`, `--layout-side`, `--layout-gap`, `--layout-split`, `--control-height`, `--row-height`, `--hit-target`, `--rail-width`, `--rail-width-collapsed`, `--topbar-height`, `--timeline-height`, `--verdict-width`, `--map-node-evidence`, `--map-node-cause`, `--map-node-anchor`, `--sheet-open-ratio`, `--map-open-ratio` | 1440px, 34px, 61.8fr, 38.2fr, 34px, `minmax(0, 61.8fr) minmax(0, 38.2fr)`, 34px, 55px, 44px, 220px, 55px, 55px, 55px, 330px, 34px, 43.25px, 55px, 38.2%, 61.8% |
 | Depth | `--radius-control`, `--radius-panel`, `--radius-pill`, `--rule-hair`, `--focus-ring`, `--blur-glass` | 13px, 21px, 999px, 1px, 2px, 21px |
 | Glows | `--glow-indigo`, `--glow-teal` | Soft indigo upper-left and teal upper-right radial background glows |
 | Shadows | `--shadow-panel`, `--shadow-raised`, `--shadow-node`, `--shadow-node-accent`, `--shadow-node-second`, `--shadow-dialog` | 8, 21 and 55px blurred smoke layers with light inset top edge; indigo, coral and teal node glows; dialog depth |
-| Motion | `--ease-out`, `--ease-in`, `--ease-in-out`, `--dur-micro`, `--dur-short`, `--dur-long` | cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.7, 0, 0.84, 0), cubic-bezier(0.65, 0, 0.35, 1), 150ms, 200ms, 250ms |
+| Motion | `--ease-out`, `--ease-in`, `--ease-in-out`, `--dur-micro`, `--dur-short`, `--dur-long`, `--dur-spring`, `--dur-pulse` | cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.7, 0, 0.84, 0), cubic-bezier(0.65, 0, 0.35, 1), 150ms, 200ms, 250ms, 420ms, 700ms |
 | Layers | `--z-base`, `--z-raised`, `--z-dropdown`, `--z-sticky`, `--z-sticky-nav`, `--z-modal`, `--z-toast`, `--z-tooltip` | 1, 10, 100, 200, 300, 400, 500, 600 |
 
 ## Controls and access
 
 - Primary actions use accent coral with `--color-bg` ink, radius 13px, top-edge light line and shadow. Secondary controls use the glass raised plane and text ink. Focus ring is 2px `--color-primary` with 2px offset, visible immediately.
-- Links and exhibit references use `--color-second` teal, underlined, with a 44px hit area. They open the drawer from any claim.
+- Links and exhibit references use `--color-second` teal, underlined, with a 44px hit area. They open the side sheet from any claim.
 - Status labels always include their icon and text; colour is never the only signal.
-- Evidence drawer: native `<dialog>` with `aria-labelledby`, heading focus on open, Escape to close, native focus return to the invoking reference, URL exhibit state and previous/next controls.
-- Reduced motion disables animations, transitions and smooth scrolling.
+- Map nodes are keyboard focusable buttons (`tabindex="0"`, Enter or Space opens the side sheet) with visible focus rings. The side sheet has a heading focus target, Escape to close and focus return to the invoking node or button.
+- Reduced motion disables animations, transitions, camera glide, pulses and smooth scrolling; the map renders the settled still version and the confidence ring is filled immediately.
 - Text never dips below AA at any surface in use. Contrast overrides the 61.8 / 23.6 / 14.6 area ratio and overrides any decorative preference.
 
 ## Exports

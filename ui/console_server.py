@@ -671,6 +671,15 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 return
             self._send_error_json(404, "console.js is missing")
             return
+        if path == "/assets/map.js":
+            if self._serve_file(
+                self.console.static_dir,
+                "map.js",
+                content_type="text/javascript; charset=utf-8",
+            ):
+                return
+            self._send_error_json(404, "map.js is missing")
+            return
         if path.startswith("/assets/fonts/"):
             name = urllib.parse.unquote(path[len("/assets/fonts/") :])
             if not FONT_FILE_RE.match(name) or "/" in name or "\\" in name:

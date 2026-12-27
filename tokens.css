@@ -103,7 +103,7 @@
   --space-5: 34px;
   --space-6: 55px;
 
-  /* Layout: 38.2 / 61.8 columns, capped and centred, one page scroll. */
+  /* Layout: 38.2 / 61.8 golden split, capped and centred, one stage, no page scroll. */
   --container-max: 1440px;
   --gutter: var(--space-5);
   --layout-main: 61.8fr;
@@ -113,6 +113,16 @@
   --control-height: var(--space-5);
   --row-height: var(--space-6);
   --hit-target: 44px;
+  --rail-width: 220px;
+  --rail-width-collapsed: var(--space-6);
+  --topbar-height: var(--space-6);
+  --timeline-height: var(--space-6);
+  --verdict-width: calc(var(--space-6) * 6);
+  --map-node-evidence: var(--space-5);
+  --map-node-cause: 43.25px;
+  --map-node-anchor: var(--space-6);
+  --sheet-open-ratio: 38.2%;
+  --map-open-ratio: 61.8%;
 
   /* Depth: 13 and 21 radius, thin light top edge, 8 / 21 / 55 smoke shadows. */
   --radius-control: 13px;
@@ -137,6 +147,8 @@
   --dur-micro: 150ms;
   --dur-short: 200ms;
   --dur-long: 250ms;
+  --dur-spring: 420ms;
+  --dur-pulse: 700ms;
 
   /* Layers. */
   --z-base: 1;

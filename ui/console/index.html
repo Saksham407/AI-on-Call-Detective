@@ -9,91 +9,115 @@
   <link rel="stylesheet" href="/assets/console.css">
 </head>
 <body>
-  <a class="skip-link" href="#case-column">Skip to case file</a>
-  <header class="topbar" role="banner">
-    <div class="brand">Incident Agent</div>
-    <div class="case-strip" id="case-strip" aria-label="Current case">
-      <span class="case-number" id="top-case-number">No case selected</span>
-      <span class="topbar-meta" id="top-severity">Severity not reported</span>
-      <span class="topbar-meta" id="top-verdict">Verdict not reported</span>
-      <span class="replay-badge" id="top-replay" hidden>Replay</span>
-    </div>
-    <div class="topbar-status" id="api-status" role="status">Checking API</div>
-  </header>
-
-  <div class="console-shell">
-    <aside class="inbox-column" aria-label="Incident inbox and live investigation steps">
-      <section class="panel-section glass-panel" id="inbox-section" aria-labelledby="inbox-heading">
-        <div class="section-head">
-          <h1 id="inbox-heading">Incident inbox</h1>
-          <button id="refresh-btn" class="key key--small key--quiet" type="button">Refresh</button>
+  <div class="ambient-glow ambient-glow--indigo" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow--teal" aria-hidden="true"></div>
+  <a class="skip-link" href="#map-stage">Skip to incident map</a>
+  <div class="app-shell" id="app-shell">
+    <aside class="incident-rail" id="incident-rail" aria-label="Incident inbox" data-collapsed="false">
+      <div class="rail-head">
+        <button id="rail-toggle" class="rail-toggle key key--small" type="button" aria-expanded="true" aria-controls="rail-body">
+          <span class="rail-toggle-label">Collapse</span>
+        </button>
+        <span class="rail-stub" aria-hidden="true">Incidents</span>
+      </div>
+      <div class="rail-body" id="rail-body">
+        <div class="rail-section">
+          <div class="section-head">
+            <h2>Cases</h2>
+            <button id="refresh-btn" class="key key--small key--quiet" type="button">Refresh</button>
+          </div>
+          <div id="jobs-state" class="state-slot" aria-live="polite"></div>
+          <ul id="jobs-list" class="job-list" aria-describedby="jobs-state"></ul>
         </div>
-
-        <div class="section-head section-head--sub">
-          <h2 id="jobs-heading">Cases</h2>
+        <div class="rail-section">
+          <div class="section-head">
+            <h2>Signals</h2>
+          </div>
+          <div id="signals-state" class="state-slot" aria-live="polite"></div>
+          <ul id="signals-list" class="signal-list" aria-describedby="signals-state"></ul>
+          <div id="signal-preview" class="signal-preview" hidden></div>
+          <details class="samples-details" id="samples-details" hidden>
+            <summary id="samples-summary">Samples</summary>
+            <ul id="samples-list" class="signal-list"></ul>
+          </details>
+          <details class="paste-details" id="paste-details">
+            <summary>Paste signal JSON</summary>
+            <label for="paste-input">Signal JSON, list or JSONL</label>
+            <textarea id="paste-input" rows="3" spellcheck="false"></textarea>
+            <button id="start-paste-btn" class="key key--primary" type="button">Start from JSON</button>
+            <div id="paste-error" class="inline-error" role="alert" hidden></div>
+          </details>
         </div>
-        <div id="jobs-state" class="state-slot" aria-live="polite"></div>
-        <ul id="jobs-list" class="job-list" aria-describedby="jobs-state"></ul>
-
-        <div class="section-head section-head--sub">
-          <h2 id="signals-heading">Signals</h2>
-        </div>
-        <div id="signals-state" class="state-slot" aria-live="polite"></div>
-        <ul id="signals-list" class="signal-list" aria-describedby="signals-state"></ul>
-        <div id="signal-preview" class="signal-preview" hidden></div>
-
-        <details class="samples-details" id="samples-details" hidden>
-          <summary id="samples-summary">Samples</summary>
-          <ul id="samples-list" class="signal-list"></ul>
-        </details>
-
-        <details class="paste-details" id="paste-details">
-          <summary>Paste signal JSON</summary>
-          <label for="paste-input">Signal JSON, list or JSONL</label>
-          <textarea id="paste-input" rows="4" spellcheck="false"></textarea>
-          <button id="start-paste-btn" class="key key--primary" type="button">Start from JSON</button>
-          <div id="paste-error" class="inline-error" role="alert" hidden></div>
-        </details>
-      </section>
-
-      <section class="panel-section live-section glass-panel" id="live-section" aria-labelledby="live-heading">
-        <div class="section-head">
-          <h2 id="live-heading">Live investigation steps</h2>
-          <span id="live-meta" class="meta-text"></span>
-        </div>
-        <div id="live-state" class="state-slot" aria-live="polite"></div>
-        <ol id="live-steps" class="step-list" aria-live="polite"></ol>
-      </section>
+      </div>
     </aside>
 
-    <main class="case-column" id="case-column" tabindex="-1">
-      <div id="case-state" class="state-slot" aria-live="polite"></div>
-      <div id="case-content" hidden>
-        <section id="case-summary" class="case-section hero-panel" aria-label="Case summary"></section>
-        <section id="causal-section" class="case-section glass-panel" aria-labelledby="causal-heading"></section>
-        <section id="hypotheses-section" class="case-section glass-panel" aria-labelledby="hypotheses-heading"></section>
-        <section id="lineage-section" class="case-section glass-panel" aria-labelledby="lineage-heading"></section>
-        <section id="remediation-section" class="case-section glass-panel" aria-labelledby="remediation-heading"></section>
-        <section id="approval-section" class="case-section glass-panel" aria-labelledby="approval-heading"></section>
+    <header class="stage-topbar" role="banner">
+      <div class="brand">Incident Agent</div>
+      <span class="case-number" id="top-case-number">No case selected</span>
+      <nav class="step-bar" aria-label="Investigation guide">
+        <button class="step-button" type="button" data-step="1" aria-current="false">
+          <span class="step-index">1</span><span>What happened</span>
+        </button>
+        <button class="step-button" type="button" data-step="2" aria-current="false">
+          <span class="step-index">2</span><span>Why we think so</span>
+        </button>
+        <button class="step-button" type="button" data-step="3" aria-current="false">
+          <span class="step-index">3</span><span>What to do</span>
+        </button>
+      </nav>
+      <div class="step-nav">
+        <button id="step-back" class="key key--small" type="button" disabled>Back</button>
+        <button id="step-next" class="key key--small key--primary" type="button">Next</button>
       </div>
+      <div class="topbar-actions">
+        <button id="explore-toggle" class="explore-toggle" type="button" aria-pressed="false">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span>Explore</span>
+        </button>
+        <span id="top-replay" class="replay-badge" hidden>Replay</span>
+        <span id="api-status" class="topbar-status" role="status">Checking API</span>
+      </div>
+    </header>
+
+    <main class="map-stage" id="map-stage" tabindex="-1">
+      <div id="stage-state" class="state-slot" aria-live="polite"></div>
+      <svg id="incident-map" class="map-svg" role="img" aria-label="Incident map"></svg>
+      <div class="map-legend" aria-label="Map legend">
+        <span><i class="legend-swatch legend-swatch--symptom"></i>Symptom</span>
+        <span><i class="legend-swatch legend-swatch--supported"></i>Supported</span>
+        <span><i class="legend-swatch legend-swatch--refuted"></i>Ruled out</span>
+        <span><i class="legend-swatch legend-swatch--evidence"></i>Evidence</span>
+        <span><i class="legend-swatch legend-swatch--root"></i>Root cause</span>
+      </div>
+      <article class="verdict-card tilt-card" id="verdict-card" aria-label="Verdict" hidden>
+        <div id="verdict-body"></div>
+      </article>
     </main>
+
+    <footer class="timeline-bar" id="timeline-bar" aria-label="Investigation timeline">
+      <button id="replay-btn" class="key key--small replay-btn" type="button" disabled>
+        <span>Replay investigation</span>
+      </button>
+      <div class="timeline-track-wrap">
+        <input id="timeline-range" class="timeline-range" type="range" min="0" max="0" step="1" value="0" aria-label="Investigation timeline" disabled>
+        <div id="timeline-ticks" class="timeline-ticks" aria-hidden="true"></div>
+      </div>
+      <output id="timeline-label" class="timeline-label" for="timeline-range">No trace steps</output>
+    </footer>
+
+    <aside class="side-sheet" id="side-sheet" aria-label="Detail sheet" hidden>
+      <div class="sheet-head">
+        <div class="sheet-title-block">
+          <p class="sheet-kicker" id="sheet-kicker"></p>
+          <h2 id="sheet-title" tabindex="-1"></h2>
+        </div>
+        <button id="sheet-close" class="key key--small" type="button">Close</button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </aside>
   </div>
 
-  <dialog id="evidence-drawer" class="evidence-drawer" aria-labelledby="evidence-title">
-    <div class="drawer-head">
-      <div class="drawer-title-block">
-        <p class="exhibit-number" id="evidence-exhibit-number">Exhibit</p>
-        <h2 id="evidence-title" tabindex="-1">Exhibit</h2>
-      </div>
-      <div class="drawer-actions">
-        <button id="evidence-prev" class="key key--small" type="button">Previous</button>
-        <button id="evidence-next" class="key key--small" type="button">Next</button>
-        <button id="evidence-close" class="key key--small" type="button">Close</button>
-      </div>
-    </div>
-    <div id="evidence-body" class="drawer-body"></div>
-  </dialog>
-
+  <script src="/assets/map.js" defer></script>
   <script src="/assets/console.js" defer></script>
 </body>
 </html>

@@ -22,22 +22,38 @@
     snapshot: null,
     package: null,
     packageError: null,
-    packageLoading: false,
     liveEvents: [],
     eventSource: null,
     pollTimer: null,
     refreshTimer: null,
+    map: null,
+    mapModel: null,
+    traceEvents: [],
+    currentTraceIndex: 0,
+    verdictIndex: 0,
+    evalIndex: 0,
+    verdictLanded: true,
+    explore: false,
+    currentStep: 0,
+    sheetMode: null,
+    sheetNodeId: null,
+    sheetTrigger: null,
+    railCollapsed: false,
+    playback: { playing: false, timer: null },
+    evidenceMap: new Map(),
     exhibitOrder: [],
     exhibitNumber: new Map(),
-    evidenceMap: new Map(),
-    activeExhibitId: null,
-    lastEvidenceTrigger: null,
     lineageFallback: null,
     lineageFallbackError: null,
     decisionBusy: false,
     decisionMessage: null,
     decisionError: null,
+    approvalDraft: { reviewer: '', comment: '', packageKey: '' },
     pasteBusy: false,
+    ringProgressEl: null,
+    ringCircumference: 0,
+    ringActual: 0,
+    ringValueEl: null,
   };
 
   const dom = {};
@@ -51,23 +67,9 @@
     insufficient_evidence: 'Inconclusive',
     inconclusive: 'Inconclusive',
   };
-  const SEVERITY_LABELS = {
-    critical: 'Critical',
-    high: 'High',
-    medium: 'Medium',
-    low: 'Low',
-    info: 'Info',
-  };
-  const CONFIDENCE_LABELS = {
-    high: 'High',
-    medium: 'Medium',
-    low: 'Low',
-  };
-  const DECISION_LABELS = {
-    approve: 'Approve',
-    reject: 'Reject',
-    send_back: 'Send back',
-  };
+  const SEVERITY_LABELS = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
+  const CONFIDENCE_LABELS = { high: 'High', medium: 'Medium', low: 'Low' };
+  const DECISION_LABELS = { approve: 'Approve', reject: 'Reject', send_back: 'Send back' };
   const DECISION_STATUS_LABELS = {
     pending_review: 'Pending review',
     approved: 'Approved',
@@ -101,27 +103,18 @@
   function applyAttrs(node, attrs) {
     for (const [key, value] of Object.entries(attrs || {})) {
       if (value === null || value === undefined || value === false) continue;
-      if (key === 'class') {
-        node.setAttribute('class', String(value));
-      } else if (key === 'text') {
-        node.textContent = String(value);
-      } else if (key === 'dataset') {
-        for (const [dataKey, dataValue] of Object.entries(value)) {
-          node.dataset[dataKey] = String(dataValue);
-        }
+      if (key === 'class') node.setAttribute('class', String(value));
+      else if (key === 'text') node.textContent = String(value);
+      else if (key === 'dataset') {
+        for (const [dk, dv] of Object.entries(value)) node.dataset[dk] = String(dv);
       } else if (key === 'aria') {
-        for (const [ariaKey, ariaValue] of Object.entries(value)) {
-          if (ariaValue !== null && ariaValue !== undefined && ariaValue !== false) {
-            node.setAttribute(`aria-${ariaKey}`, String(ariaValue));
-          }
+        for (const [ak, av] of Object.entries(value)) {
+          if (av !== null && av !== undefined && av !== false) node.setAttribute(`aria-${ak}`, String(av));
         }
       } else if (key.startsWith('on') && typeof value === 'function') {
         node.addEventListener(key.slice(2).toLowerCase(), value);
-      } else if (value === true) {
-        node.setAttribute(key, '');
-      } else {
-        node.setAttribute(key, String(value));
-      }
+      } else if (value === true) node.setAttribute(key, '');
+      else node.setAttribute(key, String(value));
     }
   }
 
@@ -135,35 +128,19 @@
   function svgEl(tag, attrs, text) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
     applyAttrs(node, attrs);
-    if (text !== null && text !== undefined) node.textContent = String(text);
+    if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   }
 
   function icon(name) {
-    const svg = svgEl('svg', {
-      class: 'icon',
-      viewBox: '0 0 16 16',
-      'aria-hidden': 'true',
-      focusable: 'false',
-    });
-    for (const d of ICON_PATHS[name] || []) {
-      svg.appendChild(svgEl('path', { d }));
-    }
+    const svg = svgEl('svg', { class: 'icon', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' });
+    for (const d of ICON_PATHS[name] || []) svg.appendChild(svgEl('path', { d }));
     return svg;
   }
 
   function statusBadge(kind, label) {
-    const iconName = {
-      supported: 'check',
-      refuted: 'cross',
-      warning: 'warning',
-      unknown: 'question',
-    }[kind] || 'question';
-    return h(
-      'span',
-      { class: `status status--${kind}` },
-      [icon(iconName), h('span', {}, label)]
-    );
+    const iconName = { supported: 'check', refuted: 'cross', warning: 'warning', unknown: 'question' }[kind] || 'question';
+    return h('span', { class: `status status--${kind}` }, [icon(iconName), h('span', {}, label)]);
   }
 
   function asArray(value) {
@@ -217,9 +194,7 @@
   function extractEvidenceIds(value) {
     if (!value) return [];
     if (Array.isArray(value)) return value.flatMap(extractEvidenceIds);
-    if (typeof value === 'string') {
-      return value.match(/ev:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+/g) || [];
-    }
+    if (typeof value === 'string') return value.match(/ev:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+/g) || [];
     return [];
   }
 
@@ -234,22 +209,26 @@
   }
 
   function uniqueList(values) {
-    return [...new Set(values.filter((item) => item !== null && item !== undefined && item !== ''))];
+    return [...new Set(values.filter((v) => v !== null && v !== undefined && v !== ''))];
   }
 
   function prettyJson(value) {
     if (typeof value === 'string') return value;
-    try {
-      return JSON.stringify(value, null, 2);
-    } catch (_err) {
-      return String(value);
-    }
+    try { return JSON.stringify(value, null, 2); } catch (_err) { return String(value); }
+  }
+
+  function truncate(text, max = 28) {
+    const raw = String(text || '').trim();
+    if (raw.length <= max) return raw;
+    return `${raw.slice(0, max - 1)}…`;
   }
 
   function isRunning(status) {
-    return ['queued', 'running', 'pending', 'started', 'in_progress'].includes(
-      String(status || '').toLowerCase()
-    );
+    return ['queued', 'running', 'pending', 'started', 'in_progress'].includes(String(status || '').toLowerCase());
+  }
+
+  function prefersReduced() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function currentJobSummary() {
@@ -295,6 +274,23 @@
     return 'No case selected';
   }
 
+  function confidenceScoreValue(confidence) {
+    if (!confidence) return null;
+    const raw = confidence.score;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) return Number(raw);
+    return null;
+  }
+
+  function setUrlState(params) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(params)) {
+      if (value === null || value === undefined || value === '') url.searchParams.delete(key);
+      else url.searchParams.set(key, String(value));
+    }
+    window.history.replaceState({}, '', url.toString());
+  }
+
   async function apiFetch(path, options = {}) {
     const headers = Object.assign({ Accept: 'application/json' }, options.headers || {});
     let body = options.body;
@@ -310,17 +306,15 @@
     }
     const contentType = response.headers.get('content-type') || '';
     let data = null;
-    if (contentType.includes('application/json')) {
-      data = await response.json().catch(() => null);
-    } else {
+    if (contentType.includes('application/json')) data = await response.json().catch(() => null);
+    else {
       const raw = await response.text().catch(() => '');
       data = raw ? { raw } : null;
     }
     if (!response.ok) {
-      const detail =
-        data && (data.detail || data.error || data.message)
-          ? String(data.detail || data.error || data.message)
-          : `Request failed with ${response.status}`;
+      const detail = data && (data.detail || data.error || data.message)
+        ? String(data.detail || data.error || data.message)
+        : `Request failed with ${response.status}`;
       const error = new Error(detail);
       error.status = response.status;
       error.payload = data;
@@ -329,22 +323,12 @@
     return data;
   }
 
-  function setUrlState(params) {
-    const url = new URL(window.location.href);
-    for (const [key, value] of Object.entries(params)) {
-      if (value === null || value === undefined || value === '') url.searchParams.delete(key);
-      else url.searchParams.set(key, String(value));
-    }
-    window.history.replaceState({}, '', url.toString());
-  }
-
   function rebuildExhibits() {
     const snapshot = state.snapshot || {};
     const pkg = state.package || {};
-    const diagnosis = (snapshot.diagnosis || {});
+    const diagnosis = snapshot.diagnosis || {};
     const order = [];
     const seen = new Set();
-
     function addId(value) {
       for (const id of idList(value)) {
         const clean = String(id || '').trim();
@@ -353,33 +337,22 @@
         order.push(clean);
       }
     }
-
     addId(diagnosis.root_cause && diagnosis.root_cause.evidence_ids);
     for (const step of asArray(diagnosis.causal_chain)) addId(step && step.evidence_ids);
     for (const item of asArray(diagnosis.timeline)) addId(item && item.evidence_ids);
-    for (const item of asArray(diagnosis.rejected_hypotheses)) {
-      addId(item && item.contradicting_evidence_ids);
-    }
+    for (const item of asArray(diagnosis.rejected_hypotheses)) addId(item && item.contradicting_evidence_ids);
     for (const item of asArray(snapshot.hypotheses)) {
       addId(item && item.supporting_evidence_ids);
       addId(item && item.contradicting_evidence_ids);
       addId(item && item.evidence_ids);
-      addId(item && item.evidence_id);
     }
     const options = asArray(pkg.options).length ? pkg.options : asArray(diagnosis.recommendations);
     for (const option of options) {
       addId(option && option.evidence_ids);
-      for (const citation of asArray(option && option.citations)) {
-        addId(citation && citation.evidence_ids);
-      }
+      for (const citation of asArray(option && option.citations)) addId(citation && citation.evidence_ids);
     }
-    const confidence = diagnosis.confidence || {};
-    for (const reason of asArray(confidence.reasons)) {
+    for (const reason of asArray(diagnosis.confidence && diagnosis.confidence.reasons)) {
       for (const id of extractEvidenceIds(reason)) addId(id);
-    }
-    for (const item of asArray(diagnosis.missing_evidence)) {
-      for (const source of asArray(item && item.attempted_sources)) addId(source);
-      for (const id of extractEvidenceIds(item && item.attempted_sources)) addId(id);
     }
     for (const event of asArray(snapshot.trace_events)) {
       addId(event && event.evidence_id);
@@ -393,9 +366,7 @@
     state.exhibitOrder = order;
     state.exhibitNumber = map;
     state.evidenceMap = new Map(
-      asArray(snapshot.evidence)
-        .filter((item) => item && item.id)
-        .map((item) => [item.id, item])
+      asArray(snapshot.evidence).filter((item) => item && item.id).map((item) => [item.id, item])
     );
   }
 
@@ -411,46 +382,66 @@
     return `E${exhibitNumber(id)}`;
   }
 
-  function evidenceRef(id, triggerLabel) {
-    const clean = String(id || '').trim();
-    if (!clean) return null;
-    const label = exhibitLabel(clean);
-    const evidence = state.evidenceMap.get(clean);
-    const source = evidence && evidence.source ? ` from ${evidence.source}` : '';
-    const button = h(
-      'button',
-      {
-        type: 'button',
-        class: 'evidence-ref',
-        dataset: { evidenceId: clean },
-        aria: { label: `Open exhibit ${label}${source}${triggerLabel ? `, ${triggerLabel}` : ''}` },
-      },
-      label
-    );
-    button.addEventListener('click', () => openEvidence(clean, button));
-    return button;
-  }
-
-  function evidenceRefs(ids, triggerLabel) {
-    const cleanIds = uniqueList(idList(ids));
-    if (!cleanIds.length) {
-      return h('span', { class: 'meta-text' }, 'No evidence cited.');
+  function normalizedHypotheses() {
+    const snapshot = state.snapshot || {};
+    const diagnosis = snapshot.diagnosis || {};
+    const pkg = state.package || {};
+    const items = [];
+    const seenIds = new Set();
+    const seenStatements = new Set();
+    function add(item, defaultStatus) {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.hypothesis_id || item.id || '').trim();
+      const statement = String(item.statement || item.claim || '').replace(/\s+/g, ' ').trim();
+      if (!id && !statement) return;
+      const keyId = id.toLowerCase();
+      const keyStmt = statement.toLowerCase();
+      if ((keyId && seenIds.has(keyId)) || (keyStmt && seenStatements.has(keyStmt))) return;
+      if (keyId) seenIds.add(keyId);
+      if (keyStmt) seenStatements.add(keyStmt);
+      const rawStatus = String(item.status || defaultStatus || 'active').toLowerCase();
+      let kind = 'unknown';
+      if (['selected', 'supported', 'confirmed'].includes(rawStatus)) kind = 'supported';
+      else if (['rejected', 'refuted', 'ruled_out', 'ruled-out'].includes(rawStatus)) kind = 'refuted';
+      items.push({
+        id,
+        statement,
+        kind,
+        component: item.component,
+        failure_domain: item.failure_domain,
+        mechanism: item.mechanism,
+        trigger: item.trigger,
+        supporting_evidence_ids: [...idList(item.supporting_evidence_ids), ...idList(item.evidence_ids)],
+        contradicting_evidence_ids: idList(item.contradicting_evidence_ids),
+        reason_rejected: item.reason_rejected || item.rejection_reason || '',
+        evidence_quote: item.evidence_quote || '',
+        score: item.score_at_rejection !== undefined ? item.score_at_rejection : item.score,
+      });
     }
-    return h(
-      'span',
-      { class: 'evidence-refs' },
-      cleanIds.map((id) => evidenceRef(id, triggerLabel))
-    );
+    for (const item of asArray(snapshot.hypotheses)) add(item, 'active');
+    for (const item of asArray(diagnosis.rejected_hypotheses)) add(Object.assign({}, item, { status: 'rejected' }), 'rejected');
+    for (const item of asArray(pkg.rejected_causes)) add(Object.assign({}, item, { status: 'rejected' }), 'rejected');
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : null;
+    if (root && !items.some((item) => item.kind === 'supported') && (root.summary || root.component || root.mechanism)) {
+      add({
+        id: 'hyp-selected-cause',
+        statement: root.summary || root.mechanism || 'Selected root cause',
+        component: root.component,
+        failure_domain: diagnosis.failure_domain,
+        mechanism: root.mechanism,
+        trigger: root.trigger,
+        supporting_evidence_ids: idList(root.evidence_ids),
+        status: 'selected',
+      }, 'selected');
+    }
+    return items;
   }
 
-  function evidenceRefsFromText(text, triggerLabel) {
-    const ids = uniqueList(extractEvidenceIds(text));
-    if (!ids.length) return null;
-    return h(
-      'span',
-      { class: 'evidence-refs reason-refs' },
-      ids.map((id) => evidenceRef(id, triggerLabel))
-    );
+  function topRemediationOption() {
+    const pkg = state.package || {};
+    const diagnosis = currentDiagnosis() || {};
+    const options = asArray(pkg.options).length ? asArray(pkg.options) : asArray(diagnosis.recommendations);
+    return options[0] || null;
   }
 
   async function loadHealth() {
@@ -460,6 +451,26 @@
       state.health = { api_reachable: false, api_error: errorMessage(err) };
     }
     renderTopbar();
+  }
+
+  function signalDisplayName(item) {
+    const signal = (item && item.signal) || {};
+    return textOr(signal.name || signal.metric_name || item.name, 'Unnamed signal');
+  }
+
+  function signalDisplayMeta(item) {
+    const signal = (item && item.signal) || {};
+    const parts = [];
+    if (signal.service) parts.push(String(signal.service));
+    if (signal.asset) parts.push(String(signal.asset));
+    if (signal.timestamp) parts.push(String(signal.timestamp));
+    return parts.join(', ') || 'No service, asset or time reported';
+  }
+
+  function signalDisplaySource(item) {
+    if (!item) return '';
+    if (item.source === 'sample') return `Sample${item.name ? `: ${item.name}` : ''}`;
+    return `Source: ${textOr(item.source || item.name, 'signal')}`;
   }
 
   async function loadSignals() {
@@ -472,13 +483,8 @@
       state.samples = asArray(data && data.samples);
       state.signalsLoaded = true;
       state.signalsError = null;
-      const allSignals = [...state.signals, ...state.samples];
-      if (
-        state.selectedSignal &&
-        !allSignals.some((item) => item === state.selectedSignal)
-      ) {
-        state.selectedSignal = null;
-      }
+      const all = [...state.signals, ...state.samples];
+      if (state.selectedSignal && !all.some((item) => item === state.selectedSignal)) state.selectedSignal = null;
     } catch (err) {
       state.signalsError = err;
       state.signalsLoaded = true;
@@ -498,16 +504,7 @@
       state.jobs = asArray(data && data.jobs);
       state.jobsLoaded = true;
       state.jobsError = null;
-      if (
-        state.selectedJobId &&
-        !state.jobs.some((item) => item.job_id === state.selectedJobId) &&
-        state.snapshot
-      ) {
-        state.selectedJobId = null;
-        state.snapshot = null;
-      }
       renderJobs();
-      renderTopbar();
       if (!options.skipAutoSelect && !state.selectedJobId && state.jobs.length) {
         const urlJob = new URL(window.location.href).searchParams.get('job');
         const preferUrl = urlJob && state.jobs.some((item) => item.job_id === urlJob);
@@ -561,10 +558,7 @@
     state.startError = null;
     renderPasteError();
     const button = dom.startPasteBtn;
-    if (button) {
-      button.disabled = true;
-      button.textContent = 'Starting';
-    }
+    if (button) { button.disabled = true; button.textContent = 'Starting'; }
     try {
       let result;
       try {
@@ -572,14 +566,8 @@
         result = await apiFetch('/api/signals', { method: 'POST', body: parsed });
       } catch (parseErr) {
         if (parseErr instanceof SyntaxError) {
-          result = await apiFetch('/api/signals', {
-            method: 'POST',
-            body: raw,
-            headers: { 'Content-Type': 'text/plain' },
-          });
-        } else {
-          throw parseErr;
-        }
+          result = await apiFetch('/api/signals', { method: 'POST', body: raw, headers: { 'Content-Type': 'text/plain' } });
+        } else throw parseErr;
       }
       if (!result || !result.job_id) throw new Error('The API did not return a job id.');
       await loadJobs({ skipAutoSelect: true });
@@ -589,10 +577,7 @@
       state.startError = errorMessage(err);
     } finally {
       state.pasteBusy = false;
-      if (button) {
-        button.disabled = false;
-        button.textContent = 'Start from JSON';
-      }
+      if (button) { button.disabled = false; button.textContent = 'Start from JSON'; }
       renderPasteError();
       renderSignalPreview();
     }
@@ -602,22 +587,17 @@
     const node = dom.pasteError;
     if (!node) return;
     node.replaceChildren();
-    if (state.startError) {
-      node.hidden = false;
-      node.textContent = state.startError;
-    } else {
-      node.hidden = true;
-    }
+    if (state.startError) { node.hidden = false; node.textContent = state.startError; }
+    else node.hidden = true;
   }
 
   function mergeTraceEvents(events) {
     const map = new Map();
     for (const event of [...state.liveEvents, ...asArray(events)]) {
       if (!event || typeof event !== 'object') continue;
-      const key =
-        event.seq !== undefined && event.seq !== null
-          ? `seq:${event.seq}`
-          : `${event.timestamp || ''}:${event.step || ''}:${event.decision_summary || ''}`;
+      const key = event.seq !== undefined && event.seq !== null
+        ? `seq:${event.seq}`
+        : `${event.timestamp || ''}:${event.step || ''}:${event.decision_summary || ''}`;
       map.set(key, event);
     }
     state.liveEvents = [...map.values()].sort((a, b) => {
@@ -629,18 +609,9 @@
   }
 
   function closeEvents() {
-    if (state.eventSource) {
-      state.eventSource.close();
-      state.eventSource = null;
-    }
-    if (state.pollTimer) {
-      window.clearInterval(state.pollTimer);
-      state.pollTimer = null;
-    }
-    if (state.refreshTimer) {
-      window.clearTimeout(state.refreshTimer);
-      state.refreshTimer = null;
-    }
+    if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+    if (state.pollTimer) { window.clearInterval(state.pollTimer); state.pollTimer = null; }
+    if (state.refreshTimer) { window.clearTimeout(state.refreshTimer); state.refreshTimer = null; }
   }
 
   function scheduleSnapshotRefresh(jobId, token) {
@@ -652,10 +623,7 @@
   }
 
   function attachEventSource(jobId, token) {
-    if (typeof EventSource === 'undefined') {
-      startPolling(jobId, token);
-      return;
-    }
+    if (typeof EventSource === 'undefined') { startPolling(jobId, token); return; }
     const source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`);
     state.eventSource = source;
     source.addEventListener('trace', (event) => {
@@ -663,11 +631,9 @@
       try {
         const parsed = JSON.parse(event.data);
         mergeTraceEvents([parsed]);
-        renderLiveSteps();
+        updateTimelineFromEvents();
         scheduleSnapshotRefresh(jobId, token);
-      } catch (_err) {
-        // Ignore a malformed stream frame and wait for the next one.
-      }
+      } catch (_err) { /* ignore malformed frame */ }
     });
     source.addEventListener('status', (event) => {
       if (token !== state.loadToken) return;
@@ -676,17 +642,14 @@
         if (state.snapshot && parsed) {
           if (parsed.status) state.snapshot.status = parsed.status;
           if (parsed.state) state.snapshot.state = parsed.state;
-          if (parsed.replay) state.snapshot.replay = true;
         }
         renderTopbar();
-        renderLiveSteps();
+        renderStageState();
         if (!isRunning(parsed && parsed.status)) {
           closeEvents();
           refreshSelectedJob(jobId, token, true);
         }
-      } catch (_err) {
-        // Ignore malformed status frame.
-      }
+      } catch (_err) { /* ignore */ }
     });
     source.addEventListener('done', () => {
       if (token !== state.loadToken) return;
@@ -703,42 +666,239 @@
   function startPolling(jobId, token) {
     if (state.pollTimer) window.clearInterval(state.pollTimer);
     state.pollTimer = window.setInterval(async () => {
-      if (token !== state.loadToken) {
-        closeEvents();
-        return;
-      }
+      if (token !== state.loadToken) { closeEvents(); return; }
       await refreshSelectedJob(jobId, token, false);
       const status = state.snapshot && state.snapshot.status;
-      if (!isRunning(status)) {
-        closeEvents();
-        await refreshSelectedJob(jobId, token, true);
-      }
+      if (!isRunning(status)) { closeEvents(); await refreshSelectedJob(jobId, token, true); }
     }, 1500);
+  }
+
+  function buildMapModel(snapshot) {
+    const diagnosis = snapshot.diagnosis || {};
+    const incident = snapshot.incident || {};
+    const traceEvents = asArray(snapshot.trace_events);
+    const hypotheses = normalizedHypotheses();
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
+    const timeline = asArray(diagnosis.timeline);
+    const chain = asArray(diagnosis.causal_chain);
+    const symptomIds = uniqueList(
+      timeline
+        .filter((item) => ['detection', 'failure'].includes(String(item && item.phase)))
+        .flatMap((item) => idList(item && item.evidence_ids))
+        .concat(
+          chain.length ? idList(chain[chain.length - 1] && chain[chain.length - 1].evidence_ids) : []
+        )
+    );
+    const rootIds = uniqueList(idList(root.evidence_ids));
+    const symptomNode = {
+      id: 'symptom',
+      type: 'symptom',
+      kind: 'symptom',
+      label: 'Symptom',
+      shortLabel: 'Symptom',
+      summary: textOr(incident.symptom, 'No symptom text recorded.'),
+      evidenceIds: symptomIds,
+      evidenceCount: symptomIds.length,
+      ariaLabel: `Symptom: ${textOr(incident.symptom, 'not reported')}. ${symptomIds.length} evidence items. Press Enter to open.`,
+    };
+    const causeNodes = hypotheses.map((item, index) => {
+      const ids = uniqueList([...item.supporting_evidence_ids, ...item.contradicting_evidence_ids]);
+      const kindLabel = { supported: 'Supported cause', refuted: 'Ruled out cause', unknown: 'Still open cause' }[item.kind];
+      return {
+        id: `cause:${item.id || index}`,
+        type: 'cause',
+        kind: item.kind,
+        order: index,
+        hypothesisId: item.id,
+        label: kindLabel,
+        shortLabel: truncate(item.statement || item.component || kindLabel, 28),
+        statement: item.statement,
+        component: item.component,
+        failureDomain: item.failure_domain,
+        mechanism: item.mechanism,
+        trigger: item.trigger,
+        reasonRejected: item.reason_rejected,
+        evidenceQuote: item.evidence_quote,
+        score: item.score,
+        supporting: item.supporting_evidence_ids,
+        contradicting: item.contradicting_evidence_ids,
+        evidenceIds: ids,
+        evidenceCount: ids.length,
+        ariaLabel: `${kindLabel}: ${truncate(item.statement || item.component || 'cause', 80)}. ${ids.length} evidence items. Press Enter to open.`,
+      };
+    });
+    const rootNode = {
+      id: 'root',
+      type: 'root',
+      kind: 'root',
+      label: 'Root cause',
+      shortLabel: ['inconclusive', 'insufficient_evidence'].includes(String(diagnosis.verdict || '').toLowerCase())
+        ? 'Unresolved'
+        : 'Root cause',
+      summary: textOr(root.summary || root.mechanism, 'Root cause not reported.'),
+      component: root.component,
+      mechanism: root.mechanism,
+      trigger: root.trigger,
+      onsetAt: root.onset_at,
+      evidenceIds: rootIds,
+      evidenceCount: rootIds.length,
+      ariaLabel: `Root cause: ${truncate(root.summary || root.mechanism || 'not reported', 80)}. ${rootIds.length} evidence items. Press Enter to open.`,
+    };
+    const evidenceIdsOrdered = state.exhibitOrder.filter((id) => state.evidenceMap.has(id));
+    const evidenceNodes = evidenceIdsOrdered.map((evidenceId) => {
+      const evidence = state.evidenceMap.get(evidenceId);
+      const owner =
+        causeNodes.find((node) => node.evidenceIds.includes(evidenceId)) ||
+        (rootIds.includes(evidenceId) ? rootNode : null) ||
+        (symptomIds.includes(evidenceId) ? symptomNode : null) ||
+        rootNode;
+      const label = exhibitLabel(evidenceId);
+      return {
+        id: `evidence:${evidenceId}`,
+        type: 'evidence',
+        kind: 'evidence',
+        evidenceId,
+        ownerId: owner.id,
+        label,
+        shortLabel: label,
+        summary: `${textOr(evidence && evidence.source, 'Evidence')} for ${label}`,
+        evidenceIds: [evidenceId],
+        evidenceCount: 1,
+        ariaLabel: `Evidence ${label} from ${textOr(evidence && evidence.source, 'unknown source')}. Press Enter to open.`,
+      };
+    });
+    const nodes = [symptomNode, ...causeNodes, ...evidenceNodes, rootNode];
+    const edges = [];
+    const hasCauses = causeNodes.length > 0;
+    const supportedCauses = causeNodes.filter((node) => node.kind === 'supported');
+    for (const cause of causeNodes) {
+      edges.push({ id: `edge:symptom:${cause.id}`, from: 'symptom', to: cause.id, kind: 'trail', status: cause.kind });
+    }
+    for (const cause of supportedCauses) {
+      edges.push({ id: `edge:${cause.id}:root`, from: cause.id, to: 'root', kind: 'trail', status: 'supported' });
+    }
+    if (!supportedCauses.length) {
+      edges.push({ id: 'edge:symptom:root', from: 'symptom', to: 'root', kind: 'trail', status: 'neutral' });
+    }
+    for (const evidenceNode of evidenceNodes) {
+      edges.push({
+        id: `edge:${evidenceNode.ownerId}:${evidenceNode.id}`,
+        from: evidenceNode.ownerId,
+        to: evidenceNode.id,
+        kind: 'evidence',
+        status: 'evidence',
+      });
+    }
+
+    const evidenceArrival = new Map();
+    traceEvents.forEach((event, index) => {
+      const ids = uniqueList([...idList(event && event.evidence_id), ...idList(event && event.evidence_ids)]);
+      for (const id of ids) {
+        if (!evidenceArrival.has(id)) evidenceArrival.set(id, index);
+      }
+    });
+    let evalIndex = -1;
+    let verdictIndex = -1;
+    traceEvents.forEach((event, index) => {
+      const step = String((event && (event.step || event.state)) || '').toUpperCase();
+      const attrs = event && event.attributes && typeof event.attributes === 'object' ? event.attributes : {};
+      const attrsText = JSON.stringify(attrs);
+      if (
+        evalIndex < 0 &&
+        (/EVALUATE|VERIFY|SKEPTIC|CONFIDENCE|DIAGNOSE/.test(step) ||
+          attrs.statuses ||
+          attrs.selected_hypothesis_id)
+      ) {
+        evalIndex = index;
+      }
+      if (
+        verdictIndex < 0 &&
+        (step === 'DIAGNOSE' || step === 'CONFIDENCE' || attrs.confidence_level)
+      ) {
+        verdictIndex = index;
+      }
+    });
+    if (evalIndex < 0) evalIndex = traceEvents.length ? traceEvents.length - 1 : 0;
+    if (verdictIndex < 0) verdictIndex = traceEvents.length ? traceEvents.length - 1 : 0;
+
+    for (const node of nodes) {
+      if (node.type === 'symptom') node.arrivalIndex = 0;
+      else if (node.type === 'evidence') node.arrivalIndex = evidenceArrival.has(node.evidenceId) ? evidenceArrival.get(node.evidenceId) : 0;
+      else if (node.type === 'root') node.arrivalIndex = verdictIndex;
+      else {
+        let arrival = -1;
+        if (node.hypothesisId) {
+          for (let index = 0; index < traceEvents.length; index += 1) {
+            const event = traceEvents[index];
+            const attrs = event && event.attributes && typeof event.attributes === 'object' ? event.attributes : {};
+            const text = JSON.stringify(attrs) + ' ' + String((event && event.decision_summary) || '');
+            if (text.includes(node.hypothesisId)) { arrival = index; break; }
+          }
+        }
+        if (arrival < 0) {
+          const arrivals = node.evidenceIds
+            .map((id) => evidenceArrival.get(id))
+            .filter((value) => value !== undefined);
+          arrival = arrivals.length ? Math.min(...arrivals) : 0;
+        }
+        node.arrivalIndex = arrival;
+      }
+    }
+    return { nodes, edges, evalIndex, verdictIndex };
+  }
+
+  function applyMapData() {
+    if (!state.map || !state.mapModel) return;
+    state.map.setData(state.mapModel, {
+      traceIndex: state.traceEvents.length ? state.currentTraceIndex : Infinity,
+      explore: state.explore,
+    });
+  }
+
+  function mapModelSignature(model) {
+    if (!model) return '';
+    return JSON.stringify(
+      (model.nodes || []).map((node) => [node.id, node.arrivalIndex, node.evidenceCount, node.kind])
+    );
   }
 
   async function selectJob(jobId, options = {}) {
     const token = ++state.loadToken;
     closeEvents();
+    stopPlayback();
+    closeSheet({ restoreFocus: false, silent: true });
     state.selectedJobId = jobId;
     state.snapshot = null;
     state.package = null;
     state.packageError = null;
-    state.packageLoading = false;
     state.jobLoading = true;
     state.jobError = null;
     state.liveEvents = [];
+    state.traceEvents = [];
+    state.currentTraceIndex = 0;
+    state.verdictIndex = 0;
+    state.evalIndex = 0;
+    state.verdictLanded = true;
+    state.explore = false;
+    state.currentStep = 0;
+    state.sheetMode = null;
+    state.sheetNodeId = null;
     state.decisionMessage = null;
     state.decisionError = null;
     state.decisionBusy = false;
-    state.activeExhibitId = null;
-    state.exhibitOrder = [];
-    state.exhibitNumber = new Map();
-    state.evidenceMap = new Map();
+    state.approvalDraft = { reviewer: '', comment: '', packageKey: '' };
     state.lineageFallback = null;
     state.lineageFallbackError = null;
-    if (options.updateUrl !== false) setUrlState({ job: jobId, exhibit: null });
-    const dialog = byId('evidence-drawer');
-    if (dialog && dialog.open) dialog.close();
+    state.mapModel = null;
+    state.mapSignature = '';
+    if (state.map) {
+      state.map.setData({ nodes: [], edges: [], evalIndex: 0, verdictIndex: 0 }, { traceIndex: Infinity });
+    }
+    state.ringProgressEl = null;
+    state.ringActual = 0;
+    updateExploreToggle();
+    updateStepBar();
+    if (options.updateUrl !== false) setUrlState({ job: jobId, node: null });
     renderAll();
     try {
       const snapshot = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}`);
@@ -763,11 +923,20 @@
       state.packageError = pkgError;
       state.jobLoading = false;
       rebuildExhibits();
+      state.mapModel = buildMapModel(snapshot);
+      state.mapSignature = mapModelSignature(state.mapModel);
+      state.traceEvents = asArray(snapshot.trace_events);
+      state.currentTraceIndex = state.traceEvents.length ? state.traceEvents.length - 1 : 0;
+      state.verdictIndex = state.mapModel.verdictIndex;
+      state.evalIndex = state.mapModel.evalIndex;
+      state.verdictLanded = true;
+      applyMapData();
+      setupTimeline();
       renderAll();
-      const requestedExhibit = new URL(window.location.href).searchParams.get('exhibit');
-      if (requestedExhibit && state.snapshot && state.snapshot.evidence) {
-        const exists = asArray(state.snapshot.evidence).some((item) => item.id === requestedExhibit);
-        if (exists) openEvidence(requestedExhibit, null);
+      if (state.map) state.map.fitVisible({ animate: false });
+      const urlNode = new URL(window.location.href).searchParams.get('node');
+      if (urlNode && state.mapModel.nodes.some((node) => node.id === urlNode)) {
+        handleNodeSelectById(urlNode);
       }
       if (isRunning(snapshot.status)) attachEventSource(jobId, token);
     } catch (err) {
@@ -783,6 +952,7 @@
     try {
       const snapshot = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}`);
       if (token !== state.loadToken) return;
+      const wasRunning = state.snapshot ? isRunning(state.snapshot.status) : false;
       state.snapshot = snapshot;
       mergeTraceEvents(snapshot.trace_events || []);
       if (fetchPackage) {
@@ -791,9 +961,7 @@
           snapshot.approval_package_version !== undefined;
         if (hasPackageVersion && !isRunning(snapshot.status) && snapshot.status !== 'failed') {
           try {
-            state.package = await apiFetch(
-              `/api/jobs/${encodeURIComponent(jobId)}/approval-package`
-            );
+            state.package = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/approval-package`);
             state.packageError = null;
           } catch (err) {
             if (token !== state.loadToken) return;
@@ -807,7 +975,31 @@
       }
       if (token !== state.loadToken) return;
       rebuildExhibits();
+      const nextModel = buildMapModel(snapshot);
+      const nextSignature = mapModelSignature(nextModel);
+      if (nextSignature !== state.mapSignature) {
+        state.mapModel = nextModel;
+        state.mapSignature = nextSignature;
+        state.traceEvents = asArray(snapshot.trace_events);
+        state.currentTraceIndex = state.traceEvents.length ? state.traceEvents.length - 1 : 0;
+        state.verdictIndex = state.mapModel.verdictIndex;
+        state.evalIndex = state.mapModel.evalIndex;
+        state.verdictLanded = true;
+        applyMapData();
+        setupTimeline();
+      } else if (isRunning(snapshot.status)) {
+        state.traceEvents = asArray(snapshot.trace_events);
+        state.currentTraceIndex = state.traceEvents.length ? state.traceEvents.length - 1 : 0;
+        setupTimeline();
+        if (state.map) state.map.setTraceIndex(Infinity, { animate: true });
+      }
+      if (wasRunning && !isRunning(snapshot.status)) {
+        state.verdictLanded = false;
+        if (state.map) state.map.setTraceIndex(Infinity, { animate: false });
+        triggerVerdictLanding();
+      }
       renderAll();
+      if (state.sheetMode === 'fix') renderFixSheetContent();
     } catch (err) {
       if (token !== state.loadToken) return;
       if (fetchPackage) {
@@ -817,17 +1009,224 @@
     }
   }
 
+  function tickKind(status) {
+    const value = String(status || '').toLowerCase();
+    if (['ok', 'completed', 'success', 'succeeded'].includes(value)) return 'ok';
+    if (['error', 'failed', 'failure'].includes(value)) return 'error';
+    if (['fallback', 'warning', 'skipped', 'partial'].includes(value)) return 'fallback';
+    return 'neutral';
+  }
+
+  function setupTimeline() {
+    const events = state.traceEvents;
+    const range = dom.timelineRange;
+    if (!range) return;
+    const max = Math.max(0, events.length - 1);
+    range.min = '0';
+    range.max = String(max);
+    range.value = String(state.currentTraceIndex);
+    range.disabled = events.length === 0;
+    if (dom.replayBtn) dom.replayBtn.disabled = events.length === 0;
+    renderTimelineTicks();
+    updateTimelineLabel();
+    updateReplayButton();
+  }
+
+  function renderTimelineTicks() {
+    if (!dom.timelineTicks) return;
+    dom.timelineTicks.replaceChildren();
+    const events = state.traceEvents;
+    if (!events.length) return;
+    events.forEach((event, index) => {
+      const pct = events.length <= 1 ? 0 : (index / (events.length - 1)) * 100;
+      const tick = h('span', {
+        class: `timeline-tick timeline-tick--${tickKind(event.status)}${index === state.currentTraceIndex ? ' timeline-tick--active' : ''}`,
+      });
+      tick.style.left = `${pct}%`;
+      dom.timelineTicks.appendChild(tick);
+    });
+  }
+
+  function updateTimelineLabel() {
+    if (!dom.timelineLabel) return;
+    const events = state.traceEvents;
+    if (!events.length) {
+      dom.timelineLabel.textContent = 'No trace steps';
+      return;
+    }
+    const event = events[Math.max(0, Math.min(events.length - 1, state.currentTraceIndex))] || {};
+    const seq = event.seq !== undefined && event.seq !== null ? `#${event.seq} ` : '';
+    const step = event.step || event.state || 'Step';
+    const summary = event.decision_summary || (event.error && (event.error.message || event.error.type)) || '';
+    dom.timelineLabel.textContent = `${seq}${step}${summary ? `: ${truncate(summary, 80)}` : ''}`;
+  }
+
+  function updateReplayButton() {
+    if (!dom.replayBtn) return;
+    const label = dom.replayBtn.querySelector('span') || dom.replayBtn;
+    label.textContent = state.playback.playing ? 'Pause replay' : 'Replay investigation';
+    dom.replayBtn.setAttribute('aria-pressed', state.playback.playing ? 'true' : 'false');
+    dom.replayBtn.disabled = state.traceEvents.length === 0;
+  }
+
+  function updateTicksActive() {
+    if (!dom.timelineTicks) return;
+    const ticks = dom.timelineTicks.querySelectorAll('.timeline-tick');
+    ticks.forEach((tick, index) => {
+      tick.classList.toggle('timeline-tick--active', index === state.currentTraceIndex);
+    });
+  }
+
+  function triggerVerdictLanding() {
+    state.verdictLanded = true;
+    if (state.map) state.map.pulseVerdict();
+    setRingProgress(state.ringActual, { animate: true });
+  }
+
+  function setTraceIndex(index, { animate = true } = {}) {
+    const events = state.traceEvents;
+    const max = Math.max(0, events.length - 1);
+    const next = Math.max(0, Math.min(max, Number(index) || 0));
+    const previous = state.currentTraceIndex;
+    state.currentTraceIndex = next;
+    if (state.map) state.map.setTraceIndex(next, { animate });
+    if (dom.timelineRange) dom.timelineRange.value = String(next);
+    updateTicksActive();
+    updateTimelineLabel();
+    if (next < state.verdictIndex) {
+      state.verdictLanded = false;
+      setRingProgress(0, { animate: false });
+    } else if (previous < state.verdictIndex && next >= state.verdictIndex && animate) {
+      triggerVerdictLanding();
+    } else if (next >= state.verdictIndex && !state.verdictLanded) {
+      triggerVerdictLanding();
+    }
+  }
+
+  function stopPlayback() {
+    if (state.playback.timer) window.clearInterval(state.playback.timer);
+    state.playback.timer = null;
+    state.playback.playing = false;
+    updateReplayButton();
+  }
+
+  function startPlayback() {
+    if (!state.traceEvents.length) return;
+    stopPlayback();
+    if (prefersReduced()) {
+      setTraceIndex(state.traceEvents.length - 1, { animate: false });
+      setRingProgress(state.ringActual, { animate: false });
+      state.verdictLanded = true;
+      updateReplayButton();
+      return;
+    }
+    if (state.currentTraceIndex >= state.traceEvents.length - 1) {
+      state.verdictLanded = false;
+      setTraceIndex(0, { animate: false });
+      setRingProgress(0, { animate: false });
+    }
+    state.playback.playing = true;
+    updateReplayButton();
+    const duration = Math.max(180, Math.min(650, Math.round(7000 / Math.max(1, state.traceEvents.length))));
+    state.playback.timer = window.setInterval(() => {
+      if (state.currentTraceIndex >= state.traceEvents.length - 1) {
+        stopPlayback();
+        return;
+      }
+      setTraceIndex(state.currentTraceIndex + 1, { animate: true });
+      if (state.currentTraceIndex >= state.traceEvents.length - 1) stopPlayback();
+    }, duration);
+  }
+
+  function togglePlayback() {
+    if (state.playback.playing) stopPlayback();
+    else startPlayback();
+  }
+
+  function setRingProgress(progress, { animate = false } = {}) {
+    if (!state.ringProgressEl) return;
+    const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+    const target = state.ringCircumference * (1 - clamped);
+    const current = Number.parseFloat(state.ringProgressEl.style.strokeDashoffset || String(state.ringCircumference));
+    if (state.ringProgressEl._anim) {
+      try { state.ringProgressEl._anim.cancel(); } catch (_err) { /* ignore */ }
+      state.ringProgressEl._anim = null;
+    }
+    if (!animate || prefersReduced()) {
+      state.ringProgressEl.style.strokeDashoffset = String(target);
+      return;
+    }
+    state.ringProgressEl.style.strokeDashoffset = String(target);
+    state.ringProgressEl._anim = state.ringProgressEl.animate(
+      [{ strokeDashoffset: String(current) }, { strokeDashoffset: String(target) }],
+      { duration: 700, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'both' }
+    );
+  }
+
+  function updateExploreToggle() {
+    if (!dom.exploreToggle) return;
+    dom.exploreToggle.setAttribute('aria-pressed', state.explore ? 'true' : 'false');
+  }
+
+  function handleExploreToggle() {
+    state.explore = !state.explore;
+    updateExploreToggle();
+    if (state.map) state.map.setExplore(state.explore, { animate: true });
+    if (!state.explore && state.sheetMode === 'node' && state.map) {
+      const node = state.mapModel && state.mapModel.nodes.find((item) => item.id === state.sheetNodeId);
+      if (node && !state.map.isNodeVisible(state.map.getLayout().byId.get(node.id))) {
+        closeSheet({ restoreFocus: true });
+      }
+    }
+  }
+
+  function updateStepBar() {
+    if (dom.stepButtons) {
+      dom.stepButtons.forEach((button) => {
+        const step = Number(button.dataset.step);
+        button.setAttribute('aria-current', step === state.currentStep ? 'step' : 'false');
+      });
+    }
+    if (dom.stepBack) dom.stepBack.disabled = state.currentStep <= 0;
+    if (dom.stepNext) dom.stepNext.disabled = state.currentStep >= 3;
+  }
+
+  function goToStep(step) {
+    if (!state.snapshot || !state.mapModel) return;
+    const next = Math.max(0, Math.min(3, Number(step) || 0));
+    state.currentStep = next;
+    updateStepBar();
+    if (next === 0) {
+      closeSheet({ restoreFocus: false });
+      if (state.map) state.map.fitVisible({ animate: true });
+      return;
+    }
+    if (next === 1) {
+      const symptom = state.mapModel.nodes.find((node) => node.type === 'symptom');
+      if (symptom) openNodeSheet(symptom.id, { kicker: 'What happened' });
+      return;
+    }
+    if (next === 2) {
+      const supported =
+        state.mapModel.nodes.find((node) => node.type === 'cause' && node.kind === 'supported') ||
+        state.mapModel.nodes.find((node) => node.type === 'root');
+      if (supported) openNodeSheet(supported.id, { kicker: 'Why we think so' });
+      return;
+    }
+    openFixSheet(null, { kicker: 'What to do' });
+    const root = state.mapModel.nodes.find((node) => node.type === 'root');
+    if (root && state.map) state.map.focusNode(root.id, { animate: true });
+  }
+
   function stateBlock(kind, title, text, actionLabel, actionFn) {
     const block = h('div', { class: `state-block${kind ? ` state-block--${kind}` : ''}` }, [
       h('div', { class: 'state-title' }, title),
       text ? h('div', { class: 'state-text' }, text) : null,
     ]);
     if (actionLabel && actionFn) {
-      block.appendChild(
-        h('div', { class: 'state-actions' }, [
-          h('button', { type: 'button', class: 'key key--small', onclick: actionFn }, actionLabel),
-        ])
-      );
+      block.appendChild(h('div', { class: 'state-actions' }, [
+        h('button', { type: 'button', class: 'key key--small', onclick: actionFn }, actionLabel),
+      ]));
     }
     return block;
   }
@@ -835,10 +1234,9 @@
   function skeletonBlock(lines = 3) {
     const stack = h('div', { class: 'skeleton-stack', 'aria-hidden': 'true' });
     for (let index = 0; index < lines; index += 1) {
-      const cls =
-        index === 0
-          ? 'skeleton skeleton-block'
-          : `skeleton skeleton-line${index % 2 === 0 ? ' skeleton-line--short' : ' skeleton-line--mid'}`;
+      const cls = index === 0
+        ? 'skeleton skeleton-block'
+        : `skeleton skeleton-line${index % 2 === 0 ? ' skeleton-line--short' : ' skeleton-line--mid'}`;
       stack.appendChild(h('div', { class: cls }));
     }
     return stack;
@@ -859,66 +1257,6 @@
     );
   }
 
-  function renderAll() {
-    renderTopbar();
-    renderSignals();
-    renderSignalPreview();
-    renderPasteError();
-    renderJobs();
-    renderLiveSteps();
-    renderCase();
-  }
-
-  function renderTopbar() {
-    if (!dom.topCaseNumber) return;
-    dom.topCaseNumber.textContent = jobCaseNumber();
-    const severity = currentSeverity();
-    const verdict = currentVerdict();
-    dom.topSeverity.textContent = severity
-      ? `Severity: ${severityLabel(severity)}`
-      : 'Severity not reported';
-    dom.topVerdict.textContent = verdict
-      ? `Verdict: ${verdictLabel(verdict)}`
-      : 'Verdict not reported';
-    const replay = state.snapshot
-      ? Boolean(state.snapshot.replay)
-      : Boolean(currentJobSummary() && currentJobSummary().replay);
-    dom.topReplay.hidden = !replay;
-    if (state.health) {
-      if (state.health.api_reachable) {
-        dom.apiStatus.textContent = 'API online';
-        dom.apiStatus.title = '';
-      } else {
-        dom.apiStatus.textContent = 'Replay only';
-        dom.apiStatus.title = state.health.api_error || state.health.api_response
-          ? String(state.health.api_error || JSON.stringify(state.health.api_response))
-          : 'Existing API is unavailable';
-      }
-    } else {
-      dom.apiStatus.textContent = 'Checking API';
-    }
-  }
-
-  function signalDisplayName(item) {
-    const signal = (item && item.signal) || {};
-    return textOr(signal.name || signal.metric_name || item.name, 'Unnamed signal');
-  }
-
-  function signalDisplayMeta(item) {
-    const signal = (item && item.signal) || {};
-    const parts = [];
-    if (signal.service) parts.push(String(signal.service));
-    if (signal.asset) parts.push(String(signal.asset));
-    if (signal.timestamp) parts.push(String(signal.timestamp));
-    return parts.join(', ') || 'No service, asset or time reported';
-  }
-
-  function signalDisplaySource(item) {
-    if (!item) return '';
-    if (item.source === 'sample') return `Sample${item.name ? `: ${item.name}` : ''}`;
-    return `Source: ${textOr(item.source || item.name, 'signal')}`;
-  }
-
   function signalListItem(item) {
     const selected = state.selectedSignal === item;
     const button = h('button', {
@@ -928,9 +1266,7 @@
     }, [
       h('span', { class: 'list-title' }, [
         h('span', {}, signalDisplayName(item)),
-        item.source === 'sample'
-          ? h('span', { class: 'replay-badge' }, 'Sample')
-          : null,
+        item.source === 'sample' ? h('span', { class: 'replay-badge' }, 'Sample') : null,
       ]),
       h('span', { class: 'list-sub' }, signalDisplayMeta(item)),
       h('span', { class: 'list-meta' }, signalDisplaySource(item)),
@@ -954,15 +1290,7 @@
       return;
     }
     if (state.signalsError && !state.signals.length) {
-      dom.signalsState.appendChild(
-        stateBlock(
-          'error',
-          'Signals unavailable',
-          errorMessage(state.signalsError),
-          'Retry',
-          loadSignals
-        )
-      );
+      dom.signalsState.appendChild(stateBlock('error', 'Signals unavailable', errorMessage(state.signalsError), 'Retry', loadSignals));
       dom.signalsList.replaceChildren();
       if (dom.samplesDetails) dom.samplesDetails.hidden = true;
       return;
@@ -972,9 +1300,7 @@
         stateBlock(
           'empty',
           'No live signals in the inbox',
-          state.samples.length
-            ? 'Saved samples are folded below, or paste a signal JSON.'
-            : 'Paste a signal JSON below to start an investigation.'
+          state.samples.length ? 'Saved samples are folded below, or paste a signal JSON.' : 'Paste a signal JSON below to start an investigation.'
         )
       );
       dom.signalsList.replaceChildren();
@@ -983,17 +1309,11 @@
     }
     if (dom.samplesDetails) {
       dom.samplesDetails.hidden = !state.samples.length;
-      if (dom.samplesSummary) {
-        dom.samplesSummary.textContent = `Samples (${state.samples.length})`;
-      }
-      if (dom.samplesList) {
-        dom.samplesList.replaceChildren(...state.samples.map(signalListItem));
-      }
+      if (dom.samplesSummary) dom.samplesSummary.textContent = `Samples (${state.samples.length})`;
+      if (dom.samplesList) dom.samplesList.replaceChildren(...state.samples.map(signalListItem));
     }
     if (state.signalsError) {
-      dom.signalsState.appendChild(
-        stateBlock('error', 'Refresh failed', errorMessage(state.signalsError), 'Retry', loadSignals)
-      );
+      dom.signalsState.appendChild(stateBlock('error', 'Refresh failed', errorMessage(state.signalsError), 'Retry', loadSignals));
     }
   }
 
@@ -1006,7 +1326,7 @@
       return;
     }
     dom.signalPreview.hidden = false;
-    const signal = (item.signal && typeof item.signal === 'object') ? item.signal : item;
+    const signal = item.signal && typeof item.signal === 'object' ? item.signal : item;
     const startButton = h('button', {
       type: 'button',
       class: 'key key--primary',
@@ -1021,15 +1341,14 @@
     );
     dom.signalPreview.appendChild(h('div', { class: 'list-sub' }, signalDisplayMeta(item)));
     if (state.startError) {
-      dom.signalPreview.appendChild(
-        h('div', { class: 'inline-error', role: 'alert' }, state.startError)
-      );
+      dom.signalPreview.appendChild(h('div', { class: 'inline-error', role: 'alert' }, state.startError));
     }
-    const details = h('details', {}, [
-      h('summary', {}, 'Signal JSON'),
-      h('pre', { class: 'code-block' }, prettyJson(signal)),
-    ]);
-    dom.signalPreview.appendChild(details);
+    dom.signalPreview.appendChild(
+      h('details', {}, [
+        h('summary', {}, 'Signal JSON'),
+        h('pre', { class: 'code-block' }, prettyJson(signal)),
+      ])
+    );
   }
 
   function jobStatusKind(status) {
@@ -1049,19 +1368,13 @@
       return;
     }
     if (state.jobsError && !state.jobs.length) {
-      dom.jobsState.appendChild(
-        stateBlock('error', 'Cases unavailable', errorMessage(state.jobsError), 'Retry', loadJobs)
-      );
+      dom.jobsState.appendChild(stateBlock('error', 'Cases unavailable', errorMessage(state.jobsError), 'Retry', loadJobs));
       dom.jobsList.replaceChildren();
       return;
     }
     if (!state.jobs.length) {
       dom.jobsState.appendChild(
-        stateBlock(
-          'empty',
-          'No cases yet',
-          'Select a signal or paste signal JSON to start the first investigation.'
-        )
+        stateBlock('empty', 'No cases yet', 'Select a signal or paste signal JSON to start the first investigation.')
       );
       dom.jobsList.replaceChildren();
       return;
@@ -1084,7 +1397,6 @@
             `Status: ${humanize(job.status || 'unknown')}`,
             job.verdict ? `Verdict: ${verdictLabel(job.verdict)}` : null,
             job.severity ? `Severity: ${severityLabel(job.severity)}` : null,
-            job.confidence ? `Confidence: ${confidenceLabel(job.confidence)}` : null,
           ].filter(Boolean).join(' | ')),
         ]);
         button.addEventListener('click', () => selectJob(job.job_id, { updateUrl: true }));
@@ -1093,752 +1405,492 @@
     );
   }
 
-  function stepStatusKind(status) {
-    const value = String(status || '').toLowerCase();
-    if (['ok', 'completed', 'success', 'succeeded'].includes(value)) return 'supported';
-    if (['error', 'failed', 'failure'].includes(value)) return 'refuted';
-    if (['fallback', 'warning', 'skipped', 'partial'].includes(value)) return 'warning';
-    return 'unknown';
-  }
-
-  function renderLiveSteps() {
-    if (!dom.liveSteps) return;
-    dom.liveState.replaceChildren();
-    dom.liveSteps.replaceChildren();
-    dom.liveMeta.textContent = '';
-    if (state.jobLoading) {
-      dom.liveState.appendChild(skeletonBlock(3));
-      return;
-    }
-    if (state.jobError) {
-      dom.liveState.appendChild(
-        stateBlock('error', 'Steps unavailable', errorMessage(state.jobError))
-      );
-      return;
-    }
-    if (!state.snapshot) {
-      dom.liveState.appendChild(
-        stateBlock('empty', 'No live run selected', 'Open a case to see its investigation steps.')
-      );
-      return;
-    }
-    const snapshot = state.snapshot;
-    const metaParts = [];
-    if (snapshot.status) metaParts.push(`Status: ${humanize(snapshot.status)}`);
-    if (snapshot.state) metaParts.push(`State: ${humanize(snapshot.state)}`);
-    if (state.liveEvents.length) metaParts.push(`Steps: ${state.liveEvents.length}`);
-    if (snapshot.tool_calls !== null && snapshot.tool_calls !== undefined) {
-      metaParts.push(`Tool calls: ${snapshot.tool_calls}`);
-    }
-    if (snapshot.tokens_used !== null && snapshot.tokens_used !== undefined) {
-      metaParts.push(`Tokens: ${snapshot.tokens_used}`);
-    }
-    if (snapshot.replay) metaParts.push('Replay');
-    dom.liveMeta.textContent = metaParts.join('; ');
-    if (!state.liveEvents.length) {
-      const running = isRunning(snapshot.status);
-      dom.liveState.appendChild(
-        stateBlock(
-          'empty',
-          running ? 'Waiting for the first step' : 'No steps recorded',
-          running
-            ? 'The event stream will add steps as the investigation runs.'
-            : 'This case has no trace events to show.'
-        )
-      );
-      return;
-    }
-    dom.liveSteps.replaceChildren(
-      ...state.liveEvents.map((event) => {
-        const status = textOr(event.status, 'recorded');
-        const summary =
-          event.decision_summary ||
-          (event.error && (event.error.message || event.error.type)) ||
-          (event.tool_call && event.tool_call.tool) ||
-          'No summary recorded.';
-        const head = h('div', { class: 'step-head' }, [
-          h('span', { class: 'step-seq' }, event.seq !== undefined ? String(event.seq) : ''),
-          h('span', { class: 'step-step' }, textOr(event.step || event.state, 'Step')),
-          statusBadge(stepStatusKind(event.status), status),
-          event.tool_call && event.tool_call.tool
-            ? h('span', { class: 'step-meta' }, String(event.tool_call.tool))
-            : null,
-        ]);
-        const metaParts = [];
-        if (event.timestamp) metaParts.push(String(event.timestamp));
-        if (event.latency_ms !== null && event.latency_ms !== undefined) {
-          metaParts.push(`${event.latency_ms} ms`);
-        }
-        const body = h('div', {}, [
-          head,
-          h('div', { class: 'step-summary' }, String(summary)),
-          metaParts.length
-            ? h('div', { class: 'step-meta' }, metaParts.join(' | '))
-            : null,
-        ]);
-        const ids = uniqueList([
-          ...idList(event.evidence_id),
-          ...idList(event.evidence_ids),
-        ]);
-        if (ids.length) {
-          body.appendChild(h('div', { class: 'step-evidence' }, evidenceRefs(ids, 'investigation step')));
-        }
-        const detailPayload = {};
-        if (event.tool_call) detailPayload.tool_call = event.tool_call;
-        if (event.attributes && Object.keys(event.attributes).length) {
-          detailPayload.attributes = event.attributes;
-        }
-        if (event.error) detailPayload.error = event.error;
-        if (Object.keys(detailPayload).length) {
-          body.appendChild(
-            h('details', {}, [
-              h('summary', {}, 'Step detail'),
-              h('pre', { class: 'code-block' }, prettyJson(detailPayload)),
-            ])
-          );
-        }
-        return h('li', { class: 'step-item' }, body);
-      })
-    );
-  }
-
-  function renderCase() {
-    if (!dom.caseState || !dom.caseContent) return;
-    dom.caseState.replaceChildren();
-    if (state.jobLoading) {
-      dom.caseState.hidden = false;
-      dom.caseState.appendChild(skeletonBlock(6));
-      dom.caseContent.hidden = true;
-      return;
-    }
-    if (state.jobError) {
-      dom.caseState.hidden = false;
-      dom.caseState.appendChild(
-        stateBlock(
-          'error',
-          'Case could not be loaded',
-          errorMessage(state.jobError),
-          'Retry',
-          () => selectJob(state.selectedJobId, { updateUrl: false })
-        )
-      );
-      dom.caseContent.hidden = true;
-      return;
-    }
-    if (!state.snapshot) {
-      dom.caseState.hidden = false;
-      dom.caseState.appendChild(
-        stateBlock(
-          'empty',
-          'No case open',
-          'Select a signal or case from the incident inbox to see what broke, why and what to decide. Nothing is applied in this console.',
-          'Refresh inbox',
-          refreshInbox
-        )
-      );
-      dom.caseContent.hidden = true;
-      return;
-    }
-    const snapshot = state.snapshot;
-    if (snapshot.error || String(snapshot.status || '').toLowerCase() === 'failed') {
-      const err = snapshot.error || {};
-      const detail = [err.type, err.message].filter(Boolean).join(': ') || 'The investigation run failed.';
-      dom.caseState.hidden = false;
-      dom.caseState.appendChild(
-        stateBlock(
-          'error',
-          'Run failed',
-          `${detail} A failed run is still a real incident; the available evidence and steps remain below.`,
-          'Retry case',
-          () => selectJob(state.selectedJobId, { updateUrl: false })
-        )
-      );
+  function renderTopbar() {
+    if (!dom.topCaseNumber) return;
+    dom.topCaseNumber.textContent = jobCaseNumber();
+    const replay = state.snapshot ? Boolean(state.snapshot.replay) : Boolean(currentJobSummary() && currentJobSummary().replay);
+    if (dom.topReplay) dom.topReplay.hidden = !replay;
+    if (state.health) {
+      if (state.health.api_reachable) {
+        dom.apiStatus.textContent = 'API online';
+        dom.apiStatus.title = '';
+      } else {
+        dom.apiStatus.textContent = 'Replay only';
+        dom.apiStatus.title = state.health.api_error || (state.health.api_response ? JSON.stringify(state.health.api_response) : 'Existing API is unavailable');
+      }
     } else {
-      dom.caseState.hidden = true;
+      dom.apiStatus.textContent = 'Checking API';
     }
-    dom.caseContent.hidden = false;
-    renderCaseSummary(snapshot);
-    renderCausal(snapshot);
-    renderHypotheses(snapshot);
-    renderLineageSection(snapshot);
-    renderRemediation(snapshot);
-    renderApproval(snapshot);
+    updateStepBar();
+    updateExploreToggle();
+    updateReplayButton();
   }
 
-  function confidenceScoreValue(confidence) {
-    if (!confidence) return null;
-    const raw = confidence.score;
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-    if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) {
-      return Number(raw);
+  function renderStageState() {
+    if (!dom.stageState) return;
+    dom.stageState.replaceChildren();
+    if (state.jobLoading) {
+      dom.stageState.appendChild(skeletonBlock(4));
+      if (dom.verdictCard) dom.verdictCard.hidden = true;
+      return;
     }
-    return null;
+    if (state.jobError) {
+      dom.stageState.appendChild(
+        stateBlock('error', 'Case could not be loaded', errorMessage(state.jobError), 'Retry', () => selectJob(state.selectedJobId, { updateUrl: false }))
+      );
+      if (dom.verdictCard) dom.verdictCard.hidden = true;
+      return;
+    }
+    if (!state.snapshot) {
+      dom.stageState.appendChild(
+        stateBlock('empty', 'No case open', 'Select a case from the incident rail to open the map.', 'Refresh inbox', refreshInbox)
+      );
+      if (dom.verdictCard) dom.verdictCard.hidden = true;
+      return;
+    }
+    const failed = String(state.snapshot.status || '').toLowerCase() === 'failed';
+    if (failed && !state.snapshot.diagnosis) {
+      const err = state.snapshot.error || {};
+      const detail = [err.type, err.message].filter(Boolean).join(': ') || 'The investigation run failed.';
+      dom.stageState.appendChild(
+        stateBlock('error', 'Run failed', `${detail} A failed run is still a real incident.`, 'Retry case', () => selectJob(state.selectedJobId, { updateUrl: false }))
+      );
+      if (dom.verdictCard) dom.verdictCard.hidden = true;
+      return;
+    }
+    if (!state.mapModel || !state.mapModel.nodes.length) {
+      dom.stageState.appendChild(stateBlock('empty', 'No map nodes', 'This case has no symptom, cause or evidence nodes to show.'));
+      if (dom.verdictCard) dom.verdictCard.hidden = true;
+      return;
+    }
+    dom.stageState.replaceChildren();
   }
 
-  function confidenceRing(confidence) {
+  function confidenceRing() {
+    const confidence = currentConfidence() || {};
     const score = confidenceScoreValue(confidence);
-    const level = confidenceLabel(confidence && confidence.level);
-    const progressValue = score === null ? null : Math.max(0, Math.min(1, score));
-    const pct = progressValue === null ? null : Math.round(progressValue * 100);
-    const cx = 48;
-    const cy = 48;
+    const actual = score === null ? 0 : Math.max(0, Math.min(1, score));
+    const pct = score === null ? null : Math.round(actual * 100);
     const radius = 38;
     const circumference = 2 * Math.PI * radius;
     const svg = svgEl('svg', {
       class: 'confidence-ring__svg',
       viewBox: '0 0 96 96',
       role: 'img',
-      'aria-label':
-        score === null
-          ? `Confidence ${level}, score not reported`
-          : `Confidence ${level}, score ${score}`,
+      'aria-label': score === null
+        ? `Confidence ${confidenceLabel(confidence.level)}, score not reported`
+        : `Confidence ${confidenceLabel(confidence.level)}, score ${score}`,
     });
-    svg.appendChild(
-      svgEl('circle', {
-        class: 'ring-track',
-        cx: String(cx),
-        cy: String(cy),
-        r: String(radius),
-      })
-    );
-    if (progressValue !== null) {
-      const progress = svgEl('circle', {
-        class: 'ring-progress',
-        cx: String(cx),
-        cy: String(cy),
-        r: String(radius),
-        transform: `rotate(-90 ${cx} ${cy})`,
-      });
-      progress.setAttribute('stroke-dasharray', circumference.toFixed(2));
-      progress.setAttribute(
-        'stroke-dashoffset',
-        (circumference * (1 - progressValue)).toFixed(2)
-      );
-      svg.appendChild(progress);
-    }
-    svg.appendChild(
-      svgEl(
-        'text',
-        { class: 'ring-value', x: String(cx), y: String(cy + 6), 'text-anchor': 'middle' },
-        pct === null ? '--' : `${pct}%`
-      )
-    );
+    svg.appendChild(svgEl('circle', { class: 'ring-track', cx: '48', cy: '48', r: String(radius) }));
+    const progress = svgEl('circle', {
+      class: 'ring-progress',
+      cx: '48',
+      cy: '48',
+      r: String(radius),
+      transform: 'rotate(-90 48 48)',
+    });
+    progress.style.strokeDasharray = String(circumference);
+    progress.style.strokeDashoffset = String(circumference * (1 - actual));
+    svg.appendChild(progress);
+    const value = svgEl('text', { class: 'ring-value', x: '48', y: '54', 'text-anchor': 'middle' }, pct === null ? '--' : `${pct}%`);
+    svg.appendChild(value);
+    state.ringProgressEl = progress;
+    state.ringCircumference = circumference;
+    state.ringActual = actual;
+    state.ringValueEl = value;
     return h('div', { class: 'confidence-ring' }, svg);
   }
 
-  function topRemediationOption() {
-    const pkg = state.package || {};
-    const diagnosis = currentDiagnosis() || {};
-    const options = asArray(pkg.options).length
-      ? asArray(pkg.options)
-      : asArray(diagnosis.recommendations);
-    return options[0] || null;
-  }
-
-  function scrollToRemediation(trigger) {
-    const target = byId('remediation-section');
-    if (!target) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    const heading = target.querySelector('h2');
-    if (heading) {
-      heading.setAttribute('tabindex', '-1');
-      heading.focus({ preventScroll: true });
+  function renderVerdictCard() {
+    if (!dom.verdictCard || !dom.verdictBody) return;
+    if (state.jobLoading || state.jobError || !state.snapshot) {
+      dom.verdictCard.hidden = true;
+      return;
     }
-    return trigger;
-  }
-
-  function renderCaseSummary(snapshot) {
-    const section = byId('case-summary');
-    if (!section) return;
-    section.replaceChildren();
-    const diagnosis = snapshot.diagnosis || {};
-    const incident = snapshot.incident || {};
+    dom.verdictCard.hidden = false;
+    dom.verdictBody.replaceChildren();
+    const diagnosis = state.snapshot.diagnosis || {};
+    const incident = state.snapshot.incident || {};
     const verdict = diagnosis.verdict || currentVerdict();
     const severity = diagnosis.severity || currentSeverity();
     const confidence = diagnosis.confidence || {};
-    const confidenceLevel = confidence.level || (currentConfidence() && currentConfidence().level);
     const score = confidenceScoreValue(confidence);
     const verdictKey = String(verdict || '').toLowerCase();
     const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
-    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object'
-      ? diagnosis.root_cause
-      : {};
+    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object' ? diagnosis.root_cause : {};
     const option = topRemediationOption();
 
-    section.appendChild(h('h2', { class: 'visually-hidden' }, 'Case summary'));
-    if (snapshot.replay) {
-      section.appendChild(
-        h('p', { class: 'replay-notice' }, [
-          h('strong', {}, 'Replay from saved job.'),
-          ' ',
-          textOr(
-            snapshot.replay_reason,
-            'Live API calls did not load this case; values come from saved files.'
-          ),
-        ])
-      );
-    }
-
-    const whyText = root.summary || root.mechanism || 'Root cause not reported.';
-    const whyMeta = [];
-    if (root.component) whyMeta.push(`Component: ${root.component}`);
-    const brief = h('div', { class: 'hero-brief' }, [
-      h('div', { class: 'brief-block' }, [
-        h('p', { class: 'brief-label' }, 'What broke'),
-        h('p', { class: 'brief-symptom' }, textOr(incident.symptom, 'No symptom text recorded.')),
-      ]),
-      h('div', { class: 'brief-block' }, [
-        h('p', { class: 'brief-label' }, 'Why'),
-        h('p', { class: 'brief-text brief-why' }, String(whyText)),
-        whyMeta.length ? h('p', { class: 'brief-meta' }, whyMeta.join(' | ')) : null,
-      ]),
-      h('div', { class: 'brief-block brief-block--change' }, [
-        h('p', { class: 'brief-label' }, 'What to change'),
-        option
-          ? h('div', {}, [
-              h('div', { class: 'brief-change-row' }, [
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'brief-change',
-                    onclick: (event) => scrollToRemediation(event.currentTarget),
-                  },
-                  textOr(option.title || option.id, 'Remediation option')
-                ),
-                h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
-              ]),
-              option.target_file || option.target_setting || option.type
-                ? h(
-                    'p',
-                    { class: 'brief-meta' },
-                    `Target: ${textOr(option.target_file || option.target_setting || option.type)}`
-                  )
-                : null,
-            ])
-          : h(
-              'p',
-              { class: 'brief-text' },
-              inconclusive
-                ? 'No change proposed while the diagnosis is inconclusive. Missing evidence and next checks are in Remediation.'
-                : 'No remediation option returned.'
-            ),
-      ]),
+    const ring = confidenceRing();
+    const confidenceCopy = h('div', { class: 'verdict-confidence-copy' }, [
+      h('div', { class: 'verdict-label' }, 'Confidence'),
+      h('div', { class: 'verdict-level' }, confidenceLabel(confidence.level)),
+      h('div', { class: 'verdict-score' }, score === null ? 'Score not reported' : `Score ${score}`),
     ]);
-
-    const stats = h('div', { class: 'hero-stats' }, [
-      h('div', { class: `stat stat-card${inconclusive ? ' stat--inconclusive' : ''}` }, [
-        h('div', { class: 'stat-label' }, 'Verdict'),
-        h('div', { class: 'stat-value' }, verdictLabel(verdict)),
-      ]),
-      h('div', { class: 'stat stat-card' }, [
-        h('div', { class: 'stat-label' }, 'Severity'),
-        h('div', { class: 'stat-value' }, severityLabel(severity)),
-      ]),
-    ]);
-    const confidenceBlock = h('div', { class: 'confidence-block stat-card' }, [
-      confidenceRing(confidence),
-      h('div', { class: 'confidence-copy' }, [
-        h('div', { class: 'stat-label' }, 'Confidence'),
-        h('div', { class: 'confidence-level' }, confidenceLabel(confidenceLevel)),
-        h(
-          'div',
-          { class: 'stat-detail' },
-          score === null ? 'Score not reported' : `Score ${score}`
-        ),
-      ]),
-    ]);
-    const side = h('div', { class: 'hero-side' }, [stats, confidenceBlock]);
-    if (state.exhibitOrder.length) {
-      const action = h('button', {
-        type: 'button',
-        class: 'key key--small key--quiet',
-      }, `Open exhibits (${state.exhibitOrder.length})`);
-      action.addEventListener('click', () => openEvidence(state.exhibitOrder[0], action));
-      side.appendChild(h('div', { class: 'hero-actions' }, action));
-    }
-    section.appendChild(h('div', { class: 'hero-grid' }, [brief, side]));
-
-    const windowInfo = incident.window || {};
-    const meta = metaGrid([
-      { label: 'Job id', value: snapshot.job_id, mono: true },
-      { label: 'Trace id', value: textOr(snapshot.trace_id, 'Not reported'), mono: true },
-      {
-        label: 'Window',
-        value: `${textOr(windowInfo.start, 'start not reported')} to ${textOr(windowInfo.end, 'end not reported')}`,
-        mono: true,
-      },
-      { label: 'Failure domain', value: humanize(diagnosis.failure_domain, 'Not reported') },
-      {
-        label: 'Tool calls',
-        value:
-          snapshot.tool_calls !== null && snapshot.tool_calls !== undefined
-            ? String(snapshot.tool_calls)
-            : 'Not reported',
-        mono: true,
-      },
-      {
-        label: 'Tokens used',
-        value:
-          snapshot.tokens_used !== null && snapshot.tokens_used !== undefined
-            ? String(snapshot.tokens_used)
-            : 'Not reported',
-        mono: true,
-      },
-      { label: 'State', value: humanize(snapshot.state, 'Not reported') },
-      { label: 'Status', value: humanize(snapshot.status, 'Not reported') },
-      incident.services && incident.services.length
-        ? { label: 'Services', value: asArray(incident.services).join(', ') }
-        : null,
-      incident.assets && incident.assets.length
-        ? { label: 'Assets', value: asArray(incident.assets).join(', ') }
-        : null,
-    ]);
-    section.appendChild(
-      h('details', { class: 'run-details' }, [
-        h('summary', {}, 'Run details'),
-        meta || h('div', { class: 'state-text' }, 'No run details recorded.'),
-      ])
-    );
-
-    const reasons = asArray(confidence.reasons);
-    if (reasons.length) {
-      section.appendChild(
-        h('details', { class: 'confidence-reasons' }, [
-          h('summary', {}, `Confidence reasons (${reasons.length})`),
-          h(
-            'ul',
-            { class: 'reasons-list' },
-            reasons.map((reason) => {
-              const text = String(reason);
-              return h('li', { class: 'reason-item' }, [
-                h('div', {}, text),
-                evidenceRefsFromText(text, 'confidence reason'),
-              ]);
-            })
-          ),
-        ])
-      );
-    }
-  }
-
-  function renderCausal(snapshot) {
-    const section = byId('causal-section');
-    if (!section) return;
-    section.replaceChildren();
-    const diagnosis = snapshot.diagnosis || {};
-    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object'
-      ? diagnosis.root_cause
-      : null;
-    const chain = asArray(diagnosis.causal_chain);
-    const timeline = asArray(diagnosis.timeline);
-    const useTimeline = !chain.length && timeline.length > 0;
-    const steps = chain.length ? chain : timeline;
-
-    section.appendChild(
-      h('div', { class: 'case-section-head' }, [
+    dom.verdictBody.appendChild(
+      h('div', { class: 'verdict-head' }, [
         h('div', {}, [
-          h('h2', { id: 'causal-heading' }, 'Causal chain'),
-          h(
-            'p',
-            { class: 'section-hint' },
-            'Trail from root cause to symptom. Each link opens its evidence.'
-          ),
+          h('div', { class: 'verdict-badges' }, [
+            h('div', { class: `verdict-verdict${inconclusive ? ' verdict-verdict--inconclusive' : ''}` }, verdictLabel(verdict)),
+            h('div', { class: 'verdict-severity' }, `Severity: ${severityLabel(severity)}`),
+          ]),
         ]),
+        h('div', { class: 'verdict-confidence' }, [ring, confidenceCopy]),
       ])
     );
-
-    const hasRoot = Boolean(root && (root.summary || root.component || root.mechanism));
-    if (!steps.length && !hasRoot) {
-      section.appendChild(
-        stateBlock(
-          'empty',
-          'No causal chain emitted',
-          'This case has no traced trail. The evidence list and investigation steps remain available.',
-          state.exhibitOrder.length ? 'Open exhibits' : null,
-          state.exhibitOrder.length
-            ? () => openEvidence(state.exhibitOrder[0], null)
-            : null
-        )
-      );
-      return;
-    }
-
-    const trail = h('ol', { class: 'causal-trail' });
-    if (hasRoot) {
-      const rootBlock = h('div', { class: 'causal-root' }, [
-        h('div', { class: 'causal-root-kicker' }, 'Root cause'),
-        h(
-          'p',
-          { class: 'causal-root-summary' },
-          textOr(root.summary || root.mechanism, 'Root cause summary not reported.')
-        ),
-        metaGrid([
-          root.component ? { label: 'Component', value: String(root.component), mono: true } : null,
-          root.mechanism ? { label: 'Mechanism', value: String(root.mechanism) } : null,
-          root.trigger ? { label: 'Trigger', value: String(root.trigger) } : null,
-          root.onset_at ? { label: 'Onset', value: String(root.onset_at), mono: true } : null,
-        ]),
-      ]);
-      rootBlock.appendChild(
-        h('div', { class: 'causal-root-meta' }, evidenceRefs(root.evidence_ids, 'root cause'))
-      );
-      trail.appendChild(
-        h('li', { class: 'causal-step causal-step--root' }, [
-          h('div', { class: 'causal-marker causal-marker--root', 'aria-hidden': 'true' }, '0'),
-          h('div', { class: 'causal-step-body' }, rootBlock),
+    dom.verdictBody.appendChild(
+      h('div', { class: 'verdict-block' }, [
+        h('div', { class: 'verdict-label' }, 'What broke'),
+        h('div', { class: 'verdict-symptom' }, textOr(incident.symptom, 'No symptom text recorded.')),
+      ])
+    );
+    dom.verdictBody.appendChild(
+      h('div', { class: 'verdict-block' }, [
+        h('div', { class: 'verdict-label' }, 'Why'),
+        h('div', { class: 'verdict-text' }, textOr(root.summary || root.mechanism, 'Root cause not reported.')),
+      ])
+    );
+    const changeNode = option
+      ? h('div', {}, [
+          h('div', { class: 'verdict-change-row' }, [
+            h('button', {
+              type: 'button',
+              class: 'verdict-change',
+              onclick: (event) => openFixSheet(event.currentTarget, { kicker: 'What to do' }),
+            }, textOr(option.title || option.id, 'Remediation option')),
+            h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
+          ]),
         ])
-      );
-    }
+      : h('div', { class: 'verdict-text' }, inconclusive ? 'No change proposed while inconclusive.' : 'No remediation option returned.');
+    dom.verdictBody.appendChild(
+      h('div', { class: 'verdict-block' }, [
+        h('div', { class: 'verdict-label' }, 'What to change'),
+        changeNode,
+      ])
+    );
+    const fixButton = h('button', {
+      type: 'button',
+      class: 'key key--small key--primary',
+      onclick: (event) => openFixSheet(event.currentTarget, { kicker: 'What to do' }),
+    }, 'Fix and decide');
+    dom.verdictBody.appendChild(h('div', { class: 'verdict-actions' }, [fixButton]));
 
-    if (!steps.length) {
-      section.appendChild(trail);
-      section.appendChild(
-        stateBlock(
-          'empty',
-          'No further causal steps',
-          'The root cause is shown above, but no step-by-step trail was emitted.',
-          state.exhibitOrder.length ? 'Open exhibits' : null,
-          state.exhibitOrder.length
-            ? () => openEvidence(state.exhibitOrder[0], null)
-            : null
-        )
-      );
-      return;
-    }
-
-    steps.forEach((step, index) => {
-      const claim = useTimeline
-        ? step.description || 'Timeline event'
-        : step.claim || step.description || 'Step not reported.';
-      const ids = idList(step.evidence_ids);
-      const firstId = ids[0] || null;
-      const markerText = !useTimeline && step.step !== undefined && step.step !== null
-        ? String(step.step)
-        : String(index + 1);
-      const metaParts = [];
-      const component = useTimeline ? step.asset : step.component;
-      if (component) metaParts.push(String(component));
-      const mechanism = useTimeline ? step.phase : step.mechanism;
-      if (mechanism) metaParts.push(String(mechanism));
-      if (step.at || step.timestamp) metaParts.push(String(step.at || step.timestamp));
-
-      let claimNode;
-      if (firstId) {
-        claimNode = h('button', {
-          type: 'button',
-          class: 'causal-claim',
-          aria: { label: `${claim}. Open exhibit ${exhibitLabel(firstId)}.` },
-        }, claim);
-        claimNode.addEventListener('click', () => openEvidence(firstId, claimNode));
-      } else {
-        claimNode = h('div', { class: 'causal-claim causal-claim--static' }, claim);
-      }
-      const isLast = index === steps.length - 1;
-      const content = [
-        claimNode,
-        metaParts.length
-          ? h('div', { class: 'causal-step-meta' }, metaParts.join(' | '))
-          : null,
-        step.evidence_quote
-          ? h('blockquote', { class: 'causal-quote' }, String(step.evidence_quote))
-          : null,
-        h('div', {}, evidenceRefs(ids, 'causal step')),
-      ];
-      if (isLast) {
-        content.push(h('div', { class: 'causal-end' }, 'Symptom at end of trail'));
-      }
-      trail.appendChild(
-        h('li', { class: `causal-step${isLast ? ' causal-step--symptom' : ''}` }, [
-          h(
-            'div',
-            {
-              class: `causal-marker${isLast ? ' causal-marker--symptom' : ''}`,
-              'aria-hidden': 'true',
-            },
-            markerText
-          ),
-          h('div', { class: 'causal-step-body' }, content),
-        ])
-      );
-    });
-    section.appendChild(trail);
+    const progressValue = state.verdictLanded ? state.ringActual : 0;
+    setRingProgress(progressValue, { animate: false });
   }
 
-  function normalizedHypotheses() {
-    const snapshot = state.snapshot || {};
-    const diagnosis = snapshot.diagnosis || {};
-    const pkg = state.package || {};
-    const items = [];
-    const seenIds = new Set();
-    const seenStatements = new Set();
-
-    function add(item, defaultStatus) {
-      if (!item || typeof item !== 'object') return;
-      const id = String(item.hypothesis_id || item.id || '').trim();
-      const statement = String(item.statement || item.claim || '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (!id && !statement) return;
-      const keyId = id.toLowerCase();
-      const keyStmt = statement.toLowerCase();
-      if ((keyId && seenIds.has(keyId)) || (keyStmt && seenStatements.has(keyStmt))) return;
-      if (keyId) seenIds.add(keyId);
-      if (keyStmt) seenStatements.add(keyStmt);
-      const rawStatus = String(item.status || defaultStatus || 'active').toLowerCase();
-      let kind = 'unknown';
-      if (['selected', 'supported', 'confirmed'].includes(rawStatus)) kind = 'supported';
-      else if (['rejected', 'refuted', 'ruled_out', 'ruled-out'].includes(rawStatus)) kind = 'refuted';
-      items.push({
-        id,
-        statement,
-        kind,
-        component: item.component,
-        failure_domain: item.failure_domain,
-        mechanism: item.mechanism,
-        trigger: item.trigger,
-        supporting_evidence_ids: [
-          ...idList(item.supporting_evidence_ids),
-          ...idList(item.evidence_ids),
+  function openSheet({ kicker, title, body, trigger }) {
+    if (!dom.sideSheet) return;
+    state.sheetTrigger = trigger || document.activeElement;
+    dom.sheetKicker.textContent = kicker || '';
+    dom.sheetTitle.textContent = title || '';
+    dom.sheetBody.replaceChildren();
+    appendChildren(dom.sheetBody, body);
+    dom.sheetBody.scrollTop = 0;
+    dom.sideSheet.hidden = false;
+    dom.sideSheet.inert = false;
+    dom.sideSheet.removeAttribute('aria-hidden');
+    dom.appShell.classList.add('sheet-open');
+    if (!prefersReduced()) {
+      dom.sideSheet.animate(
+        [
+          { opacity: 0, transform: 'translateX(21px)' },
+          { opacity: 1, transform: 'translateX(0)' },
         ],
-        contradicting_evidence_ids: idList(item.contradicting_evidence_ids),
-        reason_rejected: item.reason_rejected || item.rejection_reason || '',
-        evidence_quote: item.evidence_quote || '',
-        score: item.score_at_rejection !== undefined ? item.score_at_rejection : item.score,
-      });
-    }
-
-    for (const item of asArray(snapshot.hypotheses)) add(item, 'active');
-    for (const item of asArray(diagnosis.rejected_hypotheses)) {
-      add(Object.assign({}, item, { status: 'rejected' }), 'rejected');
-    }
-    for (const item of asArray(pkg.rejected_causes)) {
-      add(Object.assign({}, item, { status: 'rejected' }), 'rejected');
-    }
-    const root = diagnosis.root_cause && typeof diagnosis.root_cause === 'object'
-      ? diagnosis.root_cause
-      : null;
-    if (
-      root &&
-      !items.some((item) => item.kind === 'supported') &&
-      (root.summary || root.component || root.mechanism)
-    ) {
-      add(
-        {
-          id: 'hyp-selected-cause',
-          statement: root.summary || root.mechanism || 'Selected root cause',
-          component: root.component,
-          failure_domain: diagnosis.failure_domain,
-          mechanism: root.mechanism,
-          trigger: root.trigger,
-          supporting_evidence_ids: idList(root.evidence_ids),
-          status: 'selected',
-        },
-        'selected'
+        { duration: 250, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
       );
     }
-    return items;
+    if (dom.sheetTitle) dom.sheetTitle.focus();
   }
 
-  function renderHypotheses(snapshot) {
-    const section = byId('hypotheses-section');
-    if (!section) return;
-    section.replaceChildren();
-    section.appendChild(
-      h('div', { class: 'case-section-head' }, [
-        h('div', {}, [
-          h('h2', { id: 'hypotheses-heading' }, 'Hypothesis board'),
-          h(
-            'p',
-            { class: 'section-hint' },
-            'Supported, Still open and Ruled out. Each entry names the evidence that decided it.'
-          ),
+  function closeSheet({ restoreFocus = true, silent = false } = {}) {
+    if (!dom.sideSheet || dom.sideSheet.hidden) return;
+    dom.sideSheet.hidden = true;
+    dom.sideSheet.inert = true;
+    dom.appShell.classList.remove('sheet-open');
+    state.sheetMode = null;
+    state.sheetNodeId = null;
+    if (state.map) state.map.clearSelection();
+    const trigger = state.sheetTrigger;
+    state.sheetTrigger = null;
+    if (restoreFocus && trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      trigger.focus();
+    }
+    if (!silent && state.map) {
+      requestAnimationFrame(() => state.map.fitVisible({ animate: true }));
+    }
+  }
+
+  function nodeKicker(node) {
+    if (!node) return '';
+    if (node.type === 'symptom') return 'What happened';
+    if (node.type === 'root') return 'Root cause';
+    if (node.type === 'evidence') return 'Exhibit';
+    if (node.kind === 'supported') return 'Supported cause';
+    if (node.kind === 'refuted') return 'Ruled out cause';
+    return 'Still open cause';
+  }
+
+  function handleNodeSelect(node) {
+    if (!node) return;
+    if (node.type === 'symptom') state.currentStep = 1;
+    else if (node.type === 'cause' || node.type === 'root' || node.type === 'evidence') {
+      if (state.currentStep === 0) state.currentStep = 2;
+    }
+    updateStepBar();
+    if (node.type === 'evidence') {
+      openEvidenceSheet(node.evidenceId, document.activeElement, { nodeId: node.id });
+    } else {
+      openNodeSheet(node.id, { focusNode: true });
+    }
+  }
+
+  function handleNodeSelectById(nodeId) {
+    if (!state.mapModel) return;
+    const node = state.mapModel.nodes.find((item) => item.id === nodeId);
+    if (node) handleNodeSelect(node);
+  }
+
+  function evidenceRef(id, triggerLabel) {
+    const clean = String(id || '').trim();
+    if (!clean) return null;
+    const label = exhibitLabel(clean);
+    const evidence = state.evidenceMap.get(clean);
+    const source = evidence && evidence.source ? ` from ${evidence.source}` : '';
+    const button = h('button', {
+      type: 'button',
+      class: 'evidence-ref',
+      dataset: { evidenceId: clean },
+      aria: { label: `Open exhibit ${label}${source}${triggerLabel ? `, ${triggerLabel}` : ''}` },
+    }, label);
+    button.addEventListener('click', () => openEvidenceSheet(clean, button));
+    return button;
+  }
+
+  function evidenceRefs(ids, triggerLabel) {
+    const cleanIds = uniqueList(idList(ids));
+    if (!cleanIds.length) return h('span', { class: 'meta-text' }, 'No evidence cited.');
+    return h('span', { class: 'evidence-refs' }, cleanIds.map((id) => evidenceRef(id, triggerLabel)));
+  }
+
+  function evidenceListSection(ids, title = 'Evidence') {
+    const cleanIds = uniqueList(idList(ids));
+    const section = h('div', { class: 'sheet-section' }, [
+      h('h3', {}, `${title} (${cleanIds.length})`),
+    ]);
+    if (!cleanIds.length) {
+      section.appendChild(h('p', { class: 'sheet-empty' }, 'No evidence recorded for this node.'));
+      return section;
+    }
+    const list = h('div', { class: 'evidence-list' });
+    for (const id of cleanIds) {
+      const evidence = state.evidenceMap.get(id);
+      const label = exhibitLabel(id);
+      const details = h('details', { class: 'evidence-item' }, [
+        h('summary', {}, [
+          h('span', { class: 'evidence-id' }, label),
+          h('span', { class: 'evidence-source' }, evidence ? humanize(evidence.source, 'Evidence') : 'Evidence not loaded'),
+          evidence && evidence.timestamp
+            ? h('span', { class: 'evidence-meta' }, String(evidence.timestamp))
+            : null,
         ]),
-      ])
-    );
-    const items = normalizedHypotheses();
-    if (!items.length) {
-      section.appendChild(
-        stateBlock(
-          'empty',
-          'No hypotheses recorded',
-          'This case has no hypothesis board entries. The evidence list and causal trail remain available.'
-        )
+      ]);
+      const body = h('div', { class: 'evidence-item-body' });
+      if (!evidence) {
+        body.appendChild(h('p', { class: 'sheet-empty' }, `No record content is loaded for ${id}.`));
+      } else {
+        const meta = metaGrid([
+          { label: 'Evidence id', value: textOr(evidence.id, id), mono: true },
+          { label: 'Source', value: textOr(evidence.source, 'Not reported') },
+          { label: 'Timestamp', value: textOr(evidence.timestamp, 'Not reported'), mono: true },
+          { label: 'SHA-256', value: textOr(evidence.sha256, 'Not reported'), mono: true },
+        ]);
+        if (meta) body.appendChild(meta);
+        const flags = asArray(evidence.injection_flags);
+        if (flags.length) {
+          body.appendChild(
+            h('div', { class: 'evidence-flags' }, [
+              statusBadge('warning', `${flags.length} injection flag(s)`),
+              ...flags.map((flag) => h('span', { class: 'evidence-meta' }, typeof flag === 'object' ? prettyJson(flag) : String(flag))),
+            ])
+          );
+        }
+        body.appendChild(h('pre', { class: 'code-block' }, prettyJson(evidence.arguments || {})));
+        body.appendChild(
+          h('pre', { class: 'code-block' }, prettyJson(evidence.masked_content !== undefined ? evidence.masked_content : null))
+        );
+      }
+      details.appendChild(body);
+      list.appendChild(details);
+    }
+    section.appendChild(list);
+    return section;
+  }
+
+  function buildNodeSheetBody(node) {
+    const body = h('div', { class: 'sheet-section' });
+    if (node.type === 'symptom') {
+      body.appendChild(h('p', {}, node.summary));
+      const incident = currentIncident();
+      const windowInfo = incident.window || {};
+      const meta = metaGrid([
+        incident.services && incident.services.length ? { label: 'Services', value: asArray(incident.services).join(', ') } : null,
+        incident.assets && incident.assets.length ? { label: 'Assets', value: asArray(incident.assets).join(', ') } : null,
+        windowInfo.start || windowInfo.end
+          ? { label: 'Window', value: `${textOr(windowInfo.start, 'start not reported')} to ${textOr(windowInfo.end, 'end not reported')}`, mono: true }
+          : null,
+      ]);
+      if (meta) body.appendChild(meta);
+      const next = h('button', { type: 'button', class: 'key key--small key--primary' }, 'Next: Why we think so');
+      next.addEventListener('click', () => goToStep(2));
+      body.appendChild(h('div', { class: 'sheet-actions' }, next));
+      body.appendChild(evidenceListSection(node.evidenceIds, 'Evidence'));
+      return body;
+    }
+    if (node.type === 'root') {
+      body.appendChild(
+        h('div', { class: 'sheet-actions' }, [
+          statusBadge('supported', node.shortLabel === 'Unresolved' ? 'Unresolved' : 'Root cause'),
+        ])
       );
+      body.appendChild(h('p', {}, node.summary));
+      const meta = metaGrid([
+        node.component ? { label: 'Component', value: String(node.component), mono: true } : null,
+        node.mechanism ? { label: 'Mechanism', value: String(node.mechanism) } : null,
+        node.trigger ? { label: 'Trigger', value: String(node.trigger) } : null,
+        node.onsetAt ? { label: 'Onset', value: String(node.onsetAt), mono: true } : null,
+      ]);
+      if (meta) body.appendChild(meta);
+      const fix = h('button', { type: 'button', class: 'key key--small key--primary' }, 'Fix and decide');
+      fix.addEventListener('click', (event) => openFixSheet(event.currentTarget, { kicker: 'What to do' }));
+      body.appendChild(h('div', { class: 'sheet-actions' }, fix));
+      body.appendChild(evidenceListSection(node.evidenceIds, 'Evidence'));
+      const diagnosis = currentDiagnosis() || {};
+      const reasons = asArray(diagnosis.confidence && diagnosis.confidence.reasons);
+      if (reasons.length) {
+        const details = h('details', { class: 'sheet-section' }, [
+          h('summary', {}, `Confidence reasons (${reasons.length})`),
+          h('ul', { class: 'reasons-list' }, reasons.map((reason) => h('li', { class: 'evidence-note' }, String(reason)))),
+        ]);
+        body.appendChild(details);
+      }
+      const lineage = h('details', { class: 'sheet-section' }, [h('summary', {}, 'Lineage')]);
+      const lineageBody = h('div', { class: 'lineage-wrap' }, skeletonBlock(2));
+      lineage.appendChild(lineageBody);
+      lineage.addEventListener('toggle', () => {
+        if (lineage.open) renderLineageInto(lineageBody);
+      });
+      body.appendChild(lineage);
+      return body;
+    }
+    if (node.type === 'cause') {
+      body.appendChild(
+        h('div', { class: 'sheet-actions' }, [
+          statusBadge(node.kind, { supported: 'Supported', refuted: 'Ruled out', unknown: 'Still open' }[node.kind]),
+          node.score !== null && node.score !== undefined
+            ? h('span', { class: 'meta-text' }, `Score: ${node.score}`)
+            : null,
+        ])
+      );
+      body.appendChild(h('p', {}, node.statement || 'Statement not reported.'));
+      const meta = metaGrid([
+        node.component ? { label: 'Component', value: String(node.component), mono: true } : null,
+        node.failureDomain ? { label: 'Domain', value: humanize(node.failureDomain) } : null,
+        node.mechanism ? { label: 'Mechanism', value: String(node.mechanism) } : null,
+        node.trigger && node.trigger !== 'unknown' ? { label: 'Trigger', value: String(node.trigger) } : null,
+      ]);
+      if (meta) body.appendChild(meta);
+      if (node.reasonRejected) {
+        body.appendChild(h('p', { class: 'evidence-note' }, node.reasonRejected));
+      }
+      if (node.evidenceQuote) {
+        body.appendChild(h('pre', { class: 'code-block' }, String(node.evidenceQuote)));
+      }
+      if (node.kind === 'supported') {
+        const fix = h('button', { type: 'button', class: 'key key--small key--primary' }, 'Fix and decide');
+        fix.addEventListener('click', (event) => openFixSheet(event.currentTarget, { kicker: 'What to do' }));
+        body.appendChild(h('div', { class: 'sheet-actions' }, fix));
+      }
+      body.appendChild(evidenceListSection(node.evidenceIds, 'Evidence'));
+      return body;
+    }
+    body.appendChild(h('p', {}, node.summary || 'Node detail'));
+    return body;
+  }
+
+  function openNodeSheet(nodeId, options = {}) {
+    if (!state.mapModel) return;
+    const node = state.mapModel.nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    if (node.type === 'evidence') {
+      openEvidenceSheet(node.evidenceId, options.trigger, { nodeId: node.id });
       return;
     }
-    const groups = [
-      { kind: 'supported', label: 'Supported' },
-      { kind: 'unknown', label: 'Still open' },
-      { kind: 'refuted', label: 'Ruled out' },
-    ];
-    for (const group of groups) {
-      const members = items.filter((item) => item.kind === group.kind);
-      if (!members.length) continue;
-      const groupNode = h('div', { class: 'hypothesis-group' }, [
-        h('div', { class: 'hypothesis-group-head' }, [
-          statusBadge(group.kind, group.label),
-          h('span', { class: 'hypothesis-group-count' }, String(members.length)),
-        ]),
-        h(
-          'div',
-          { class: 'hypothesis-list' },
-          members.map((item) => {
-            const metaParts = [];
-            if (item.component) metaParts.push(String(item.component));
-            if (item.failure_domain) metaParts.push(`Domain: ${humanize(item.failure_domain)}`);
-            if (item.mechanism) metaParts.push(String(item.mechanism));
-            if (item.trigger && item.trigger !== 'unknown') metaParts.push(`Trigger: ${item.trigger}`);
-            const decidingIds =
-              item.kind === 'refuted'
-                ? item.contradicting_evidence_ids
-                : item.supporting_evidence_ids.length
-                ? item.supporting_evidence_ids
-                : item.contradicting_evidence_ids;
-            const decidingLabel =
-              item.kind === 'refuted'
-                ? 'Ruled out by'
-                : item.kind === 'supported'
-                ? 'Supported by'
-                : 'Evidence so far';
-            const body = [
-              h('div', { class: 'hypothesis-head' }, [
-                statusBadge(
-                  item.kind,
-                  { supported: 'Supported', refuted: 'Ruled out', unknown: 'Still open' }[item.kind]
-                ),
-                h('div', { class: 'hypothesis-statement' }, item.statement || 'Statement not reported.'),
-              ]),
-              metaParts.length
-                ? h('div', { class: 'hypothesis-meta' }, metaParts.join(' | '))
-                : null,
-              h('div', { class: 'hypothesis-decided' }, [
-                h('span', {}, `${decidingLabel}:`),
-                evidenceRefs(decidingIds, 'hypothesis'),
-              ]),
-              item.reason_rejected
-                ? h('div', { class: 'hypothesis-reason' }, String(item.reason_rejected))
-                : null,
-              item.evidence_quote
-                ? h('div', { class: 'hypothesis-quote' }, `Quote: ${item.evidence_quote}`)
-                : null,
-              item.score !== null && item.score !== undefined
-                ? h('div', { class: 'hypothesis-meta' }, `Score: ${item.score}`)
-                : null,
-            ];
-            return h(
-              'div',
-              {
-                class: `hypothesis${item.kind === 'refuted' ? ' hypothesis--refuted' : ''}`,
-              },
-              body
-            );
-          })
-        ),
-      ]);
-      section.appendChild(groupNode);
+    state.sheetMode = 'node';
+    state.sheetNodeId = nodeId;
+    const kicker = options.kicker || nodeKicker(node);
+    const title = node.type === 'symptom'
+      ? 'Symptom'
+      : node.type === 'root'
+      ? (node.shortLabel === 'Unresolved' ? 'Unresolved root cause' : 'Root cause')
+      : node.label;
+    openSheet({ kicker, title, body: buildNodeSheetBody(node), trigger: options.trigger || state.sheetTrigger });
+    if (state.map) {
+      state.map.selectNode(nodeId);
+      if (options.focusNode !== false) {
+        requestAnimationFrame(() => {
+          if (state.map && state.sheetNodeId === nodeId) state.map.focusNode(nodeId, { animate: true });
+        });
+      }
     }
+    setUrlState({ node: nodeId });
+  }
+
+  function openEvidenceSheet(evidenceId, trigger, options = {}) {
+    const id = String(evidenceId || '');
+    if (!id) return;
+    state.sheetMode = 'evidence';
+    state.sheetNodeId = `evidence:${id}`;
+    const evidence = state.evidenceMap.get(id);
+    const body = h('div', { class: 'sheet-section' });
+    if (!evidence) {
+      body.appendChild(stateBlock('empty', 'Evidence not loaded', `No record content is loaded for ${id}.`));
+      body.appendChild(metaGrid([{ label: 'Evidence id', value: id, mono: true }]));
+    } else {
+      const meta = metaGrid([
+        { label: 'Exhibit', value: exhibitLabel(id) },
+        { label: 'Evidence id', value: textOr(evidence.id, id), mono: true },
+        { label: 'Source', value: textOr(evidence.source, 'Not reported') },
+        { label: 'Timestamp', value: textOr(evidence.timestamp, 'Not reported'), mono: true },
+        { label: 'SHA-256', value: textOr(evidence.sha256, 'Not reported'), mono: true },
+      ]);
+      if (meta) body.appendChild(meta);
+      const flags = asArray(evidence.injection_flags);
+      body.appendChild(
+        h('div', { class: 'evidence-flags' }, [
+          flags.length ? statusBadge('warning', `${flags.length} injection flag(s)`) : statusBadge('supported', 'No injection flags'),
+          ...flags.map((flag) => h('span', { class: 'evidence-meta' }, typeof flag === 'object' ? prettyJson(flag) : String(flag))),
+        ])
+      );
+      body.appendChild(h('h3', {}, 'Arguments'));
+      body.appendChild(h('pre', { class: 'code-block' }, prettyJson(evidence.arguments || {})));
+      body.appendChild(h('h3', {}, 'Masked content'));
+      body.appendChild(
+        h('pre', { class: 'code-block' }, prettyJson(evidence.masked_content !== undefined ? evidence.masked_content : null))
+      );
+    }
+    openSheet({
+      kicker: 'Exhibit',
+      title: `${exhibitLabel(id)} ${evidence ? humanize(evidence.source, 'Evidence') : 'Evidence'}`,
+      body,
+      trigger: trigger || state.sheetTrigger,
+    });
+    if (state.map) {
+      const nodeId = options.nodeId || `evidence:${id}`;
+      if (state.map.getLayout().byId.has(nodeId) && state.map.isNodeVisible(state.map.getLayout().byId.get(nodeId))) {
+        state.map.selectNode(nodeId);
+      }
+    }
+    setUrlState({ node: options.nodeId || `evidence:${id}` });
   }
 
   function inferLayer(name) {
@@ -1853,19 +1905,7 @@
 
   function layerRank(layer, name) {
     const key = String(layer || inferLayer(name)).toLowerCase();
-    const order = {
-      source: 0,
-      http: 0,
-      config: 0,
-      raw: 1,
-      staging: 2,
-      mart: 3,
-      marts: 3,
-      warehouse: 3,
-      artifact: 4,
-      ops: 5,
-      unknown: 2,
-    };
+    const order = { source: 0, http: 0, config: 0, raw: 1, staging: 2, mart: 3, marts: 3, warehouse: 3, artifact: 4, ops: 5, unknown: 2 };
     return order[key] !== undefined ? order[key] : 2;
   }
 
@@ -1875,37 +1915,19 @@
     const byName = new Map();
     function addNode(node) {
       if (!node || !node.name || byName.has(node.name)) return;
-      const clean = {
-        name: String(node.name),
-        layer: node.layer || inferLayer(node.name),
-        upstream: asArray(node.upstream).map(String),
-      };
+      const clean = { name: String(node.name), layer: node.layer || inferLayer(node.name), upstream: asArray(node.upstream).map(String) };
       byName.set(clean.name, clean);
       nodes.push(clean);
     }
-    for (const source of asArray(doc.sources)) {
-      addNode({ name: source.name, layer: source.type || 'source', upstream: [] });
-    }
-    for (const dataset of asArray(doc.datasets)) {
-      addNode({ name: dataset.name, layer: dataset.layer, upstream: dataset.upstream });
-    }
-    for (const artifact of asArray(doc.artifacts)) {
-      addNode({
-        name: artifact.name,
-        layer: artifact.layer || 'artifact',
-        upstream: artifact.upstream,
-      });
-    }
+    for (const source of asArray(doc.sources)) addNode({ name: source.name, layer: source.type || 'source', upstream: [] });
+    for (const dataset of asArray(doc.datasets)) addNode({ name: dataset.name, layer: dataset.layer, upstream: dataset.upstream });
+    for (const artifact of asArray(doc.artifacts)) addNode({ name: artifact.name, layer: artifact.layer || 'artifact', upstream: artifact.upstream });
     const edges = [];
     for (const node of nodes) {
       for (const upstream of node.upstream) {
         if (!byName.has(upstream)) {
           const source = asArray(doc.sources).find((item) => item.name === upstream);
-          addNode({
-            name: upstream,
-            layer: source ? source.type || 'source' : inferLayer(upstream),
-            upstream: [],
-          });
+          addNode({ name: upstream, layer: source ? source.type || 'source' : inferLayer(upstream), upstream: [] });
         }
         edges.push({ from: node.name, to: upstream });
       }
@@ -1916,23 +1938,10 @@
       .concat(incident && incident.symptom ? [incident.symptom] : [])
       .filter(Boolean)
       .map(String);
-    const seeds = nodes
-      .filter((node) =>
-        terms.some(
-          (term) =>
-            node.name.includes(term) ||
-            (term.length > 3 && term.includes(node.name)) ||
-            (node.layer && term.toLowerCase().includes(String(node.layer).toLowerCase()))
-        )
-      )
-      .map((node) => node.name);
-    return {
-      available: true,
-      nodes,
-      edges,
-      seeds,
-      upstream_order: seeds,
-    };
+    const seeds = nodes.filter((node) =>
+      terms.some((term) => node.name.includes(term) || (term.length > 3 && term.includes(node.name)) || (node.layer && term.toLowerCase().includes(String(node.layer).toLowerCase())))
+    ).map((node) => node.name);
+    return { available: true, nodes, edges, seeds, upstream_order: seeds };
   }
 
   function normalizeLineage(source, incident) {
@@ -1942,31 +1951,20 @@
       const byName = new Map();
       function add(node) {
         if (!node || !node.name || byName.has(node.name)) return;
-        const clean = {
-          name: String(node.name),
-          layer: node.layer || inferLayer(node.name),
-          upstream: asArray(node.upstream).map(String),
-        };
+        const clean = { name: String(node.name), layer: node.layer || inferLayer(node.name), upstream: asArray(node.upstream).map(String) };
         byName.set(clean.name, clean);
         nodes.push(clean);
       }
       for (const node of asArray(source.nodes)) add(node);
       for (const edge of asArray(source.edges)) {
-        if (edge && edge.from && !byName.has(edge.from)) {
-          add({ name: edge.from, layer: inferLayer(edge.from), upstream: [] });
-        }
-        if (edge && edge.to && !byName.has(edge.to)) {
-          add({ name: edge.to, layer: inferLayer(edge.to), upstream: [] });
-        }
+        if (edge && edge.from && !byName.has(edge.from)) add({ name: edge.from, layer: inferLayer(edge.from), upstream: [] });
+        if (edge && edge.to && !byName.has(edge.to)) add({ name: edge.to, layer: inferLayer(edge.to), upstream: [] });
       }
       return {
         available: true,
         nodes,
-        edges: asArray(source.edges)
-          .filter((edge) => edge && edge.from && edge.to)
-          .map((edge) => ({ from: String(edge.from), to: String(edge.to) })),
+        edges: asArray(source.edges).filter((edge) => edge && edge.from && edge.to).map((edge) => ({ from: String(edge.from), to: String(edge.to) })),
         seeds: asArray(source.seeds).map(String),
-        upstream_order: asArray(source.upstream_order).map(String),
       };
     }
     if (source.document) return lineageFromDocument(source.document, incident);
@@ -1974,24 +1972,10 @@
     return null;
   }
 
-  async function loadLineageFallback() {
-    state.lineageFallback = 'loading';
-    state.lineageFallbackError = null;
-    if (state.snapshot) renderLineageSection(state.snapshot);
-    try {
-      const data = await apiFetch('/api/lineage');
-      state.lineageFallback = normalizeLineage(data, currentIncident());
-    } catch (err) {
-      state.lineageFallback = null;
-      state.lineageFallbackError = err;
-    }
-    if (state.snapshot) renderLineageSection(state.snapshot);
-  }
-
   function renderLineageSvg(lineage) {
-    const layerOrder = ['source', 'config', 'raw', 'staging', 'mart', 'artifact', 'ops', 'unknown'];
     const nodes = asArray(lineage.nodes);
     const edges = asArray(lineage.edges);
+    if (!nodes.length) return null;
     const seeds = new Set(asArray(lineage.seeds));
     const rankOf = new Map();
     for (const node of nodes) rankOf.set(node.name, layerRank(node.layer, node.name));
@@ -2002,10 +1986,9 @@
       columns.get(rank).push(node);
     }
     const ranks = [...columns.keys()].sort((a, b) => a - b);
-    if (!ranks.length) return null;
     const nodeWidth = 240;
     const nodeHeight = 55;
-    const gapX = 42;
+    const gapX = 34;
     const gapY = 21;
     const pad = 5;
     const maxRows = Math.max(...ranks.map((rank) => columns.get(rank).length));
@@ -2015,28 +1998,17 @@
     ranks.forEach((rank, columnIndex) => {
       const column = columns.get(rank).slice().sort((a, b) => a.name.localeCompare(b.name));
       column.forEach((node, rowIndex) => {
-        positions.set(node.name, {
-          x: pad + columnIndex * (nodeWidth + gapX),
-          y: pad + rowIndex * (nodeHeight + gapY),
-        });
+        positions.set(node.name, { x: pad + columnIndex * (nodeWidth + gapX), y: pad + rowIndex * (nodeHeight + gapY) });
       });
     });
     const svg = svgEl('svg', {
       class: 'lineage-svg',
       viewBox: `0 0 ${width} ${height}`,
       role: 'img',
-      'aria-label': `Lineage graph with ${nodes.length} nodes and ${edges.length} links. Upstream is on the left, downstream on the right.`,
+      'aria-label': `Lineage graph with ${nodes.length} nodes and ${edges.length} links.`,
     });
     const defs = svgEl('defs');
-    const marker = svgEl('marker', {
-      id: 'lineage-arrow',
-      viewBox: '0 0 6 6',
-      refX: '5',
-      refY: '3',
-      markerWidth: '6',
-      markerHeight: '6',
-      orient: 'auto-start-reverse',
-    });
+    const marker = svgEl('marker', { id: 'lineage-arrow', viewBox: '0 0 6 6', refX: '5', refY: '3', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' });
     marker.appendChild(svgEl('path', { d: 'M0,0 L6,3 L0,6 z', class: 'lineage-arrow' }));
     defs.appendChild(marker);
     svg.appendChild(defs);
@@ -2044,386 +2016,70 @@
       const fromPos = positions.get(edge.from);
       const toPos = positions.get(edge.to);
       if (!fromPos || !toPos) continue;
-      const fromRank = rankOf.get(edge.from);
-      const toRank = rankOf.get(edge.to);
       let left = fromPos;
       let right = toPos;
-      if (fromRank > toRank) {
-        left = toPos;
-        right = fromPos;
-      }
-      const x1 = left.x + nodeWidth;
-      const y1 = left.y + nodeHeight / 2;
-      const x2 = right.x;
-      const y2 = right.y + nodeHeight / 2;
-      svg.appendChild(
-        svgEl('line', {
-          class: 'lineage-edge',
-          x1: String(x1),
-          y1: String(y1),
-          x2: String(x2),
-          y2: String(y2),
-          'marker-end': 'url(#lineage-arrow)',
-        })
-      );
+      if (rankOf.get(edge.from) > rankOf.get(edge.to)) { left = toPos; right = fromPos; }
+      svg.appendChild(svgEl('line', {
+        class: 'lineage-edge',
+        x1: String(left.x + nodeWidth),
+        y1: String(left.y + nodeHeight / 2),
+        x2: String(right.x),
+        y2: String(right.y + nodeHeight / 2),
+        'marker-end': 'url(#lineage-arrow)',
+      }));
     }
     for (const node of nodes) {
       const pos = positions.get(node.name);
       if (!pos) continue;
-      const group = svgEl('g', {
-        class: `lineage-node${seeds.has(node.name) ? ' lineage-node--seed' : ''}`,
-      });
-      const title = svgEl('title', {}, `${node.name} (${node.layer})`);
-      group.appendChild(title);
-      group.appendChild(
-        svgEl('rect', {
-          x: String(pos.x),
-          y: String(pos.y),
-          width: String(nodeWidth),
-          height: String(nodeHeight),
-          rx: '13',
-        })
-      );
-      group.appendChild(
-        svgEl(
-          'text',
-          { x: String(pos.x + 10), y: String(pos.y + 22) },
-          node.name.length > 32 ? `${node.name.slice(0, 29)}...` : node.name
-        )
-      );
-      group.appendChild(
-        svgEl(
-          'text',
-          { x: String(pos.x + 10), y: String(pos.y + 42), class: 'layer' },
-          String(node.layer || 'unknown')
-        )
-      );
+      const group = svgEl('g', { class: `lineage-node${seeds.has(node.name) ? ' lineage-node--seed' : ''}` });
+      group.appendChild(svgEl('title', {}, `${node.name} (${node.layer})`));
+      group.appendChild(svgEl('rect', { x: String(pos.x), y: String(pos.y), width: String(nodeWidth), height: String(nodeHeight), rx: '13' }));
+      group.appendChild(svgEl('text', { x: String(pos.x + 10), y: String(pos.y + 22) }, node.name.length > 32 ? `${node.name.slice(0, 29)}...` : node.name));
+      group.appendChild(svgEl('text', { x: String(pos.x + 10), y: String(pos.y + 42), class: 'layer' }, String(node.layer || 'unknown')));
       svg.appendChild(group);
     }
     return svg;
   }
 
-  function renderLineageSection(snapshot) {
-    const section = byId('lineage-section');
-    if (!section) return;
-    section.replaceChildren();
-    section.appendChild(
-      h('div', { class: 'case-section-head' }, [
-        h('div', {}, [
-          h('h2', { id: 'lineage-heading' }, 'Lineage'),
-          h(
-            'p',
-            { class: 'section-hint' },
-            'Upstream components on the left, downstream components on the right.'
-          ),
-        ]),
-      ])
-    );
-    let lineage = normalizeLineage(snapshot.lineage, snapshot.incident || {});
-    if (!lineage || !lineage.nodes.length) {
-      if (state.lineageFallback && state.lineageFallback !== 'loading') {
-        lineage = state.lineageFallback;
-      } else if (state.lineageFallback === 'loading') {
-        section.appendChild(skeletonBlock(3));
-        return;
-      } else if (state.lineageFallbackError) {
-        section.appendChild(
-          stateBlock(
-            'error',
-            'Lineage unavailable',
-            errorMessage(state.lineageFallbackError),
-            'Retry',
-            loadLineageFallback
-          )
-        );
-        return;
-      } else {
-        section.appendChild(skeletonBlock(3));
-        loadLineageFallback();
-        return;
-      }
+  async function renderLineageInto(container) {
+    if (!container) return;
+    container.replaceChildren(skeletonBlock(2));
+    let lineage = normalizeLineage(state.snapshot && state.snapshot.lineage, currentIncident());
+    if ((!lineage || !lineage.nodes.length) && state.lineageFallback && state.lineageFallback !== 'loading') {
+      lineage = state.lineageFallback;
     }
+    if ((!lineage || !lineage.nodes.length) && !state.lineageFallbackError) {
+      state.lineageFallback = 'loading';
+      try {
+        const data = await apiFetch('/api/lineage');
+        state.lineageFallback = normalizeLineage(data, currentIncident());
+      } catch (err) {
+        state.lineageFallbackError = err;
+        state.lineageFallback = null;
+      }
+      lineage = state.lineageFallback && state.lineageFallback !== 'loading' ? state.lineageFallback : lineage;
+    }
+    container.replaceChildren();
     if (!lineage || !lineage.nodes.length) {
-      section.appendChild(
-        stateBlock('empty', 'No lineage recorded', 'This case has no lineage nodes or links.')
-      );
+      container.appendChild(h('p', { class: 'sheet-empty' }, state.lineageFallbackError ? errorMessage(state.lineageFallbackError) : 'No lineage recorded for this case.'));
       return;
     }
     const svg = renderLineageSvg(lineage);
-    if (svg) section.appendChild(h('div', { class: 'lineage-wrap' }, svg));
-    section.appendChild(
-      h('div', { class: 'lineage-legend' }, [
-        h('span', {}, 'Accent border: incident seed'),
-        h('span', {}, `${lineage.nodes.length} nodes, ${lineage.edges.length} links`),
-      ])
-    );
-    const sorted = lineage.nodes
-      .slice()
-      .sort((a, b) => {
-        const diff = layerRank(a.layer, a.name) - layerRank(b.layer, b.name);
-        return diff !== 0 ? diff : a.name.localeCompare(b.name);
-      });
-    section.appendChild(
-      h('details', {}, [
-        h('summary', { class: 'key key--small' }, `Node list (${sorted.length})`),
-        h(
-          'ul',
-          { class: 'lineage-list' },
-          sorted.map((node) =>
-            h('li', { class: 'lineage-list-item' }, [
-              h('span', { class: 'lineage-node-name' }, node.name),
-              h('span', {}, `Layer: ${node.layer || 'unknown'}`),
-              asArray(node.upstream).length
-                ? h('span', {}, `Upstream: ${node.upstream.join(', ')}`)
-                : null,
-              asArray(lineage.seeds).includes(node.name)
-                ? statusBadge('supported', 'Seed')
-                : null,
-            ])
-          )
-        ),
-      ])
-    );
+    if (svg) container.appendChild(svg);
+    container.appendChild(h('p', { class: 'meta-text' }, `${lineage.nodes.length} nodes, ${lineage.edges.length} links.`));
   }
 
-  function renderDiff(diff) {
-    const pre = h('pre', { class: 'diff', 'aria-label': 'Proposed diff, not applied' });
-    const lines = String(diff || '').split('\n');
-    for (const line of lines) {
-      let cls = 'diff-line';
-      if (line.startsWith('+++') || line.startsWith('---')) cls += ' diff-meta';
-      else if (line.startsWith('@@')) cls += ' diff-hunk';
-      else if (line.startsWith('+')) cls += ' diff-add';
-      else if (line.startsWith('-')) cls += ' diff-del';
-      pre.appendChild(h('span', { class: cls }, line || ' '));
-    }
-    return pre;
-  }
-
-  function optionEvidenceIds(option) {
-    const ids = [...idList(option && option.evidence_ids)];
-    for (const citation of asArray(option && option.citations)) {
-      ids.push(...idList(citation && citation.evidence_ids));
-    }
-    return uniqueList(ids);
-  }
-
-  function optionListBlock(title, items, emptyText) {
-    const clean = asArray(items).filter((item) => item !== null && item !== undefined && item !== '');
-    const block = h('div', { class: 'option-block' }, [h('h3', {}, title)]);
-    if (!clean.length) {
-      block.appendChild(h('p', {}, emptyText));
-      return block;
-    }
-    block.appendChild(
-      h(
-        'ul',
-        {},
-        clean.map((item) => h('li', {}, typeof item === 'object' ? prettyJson(item) : String(item)))
-      )
-    );
-    return block;
-  }
-
-  function renderRemediation(snapshot) {
-    const section = byId('remediation-section');
-    if (!section) return;
-    section.replaceChildren();
-    const diagnosis = snapshot.diagnosis || {};
-    const pkg = state.package || {};
-    const options = asArray(pkg.options).length
-      ? asArray(pkg.options)
-      : asArray(diagnosis.recommendations);
-    section.appendChild(
-      h('div', { class: 'case-section-head' }, [
-        h('div', {}, [
-          h('h2', { id: 'remediation-heading' }, 'Remediation'),
-          h(
-            'p',
-            { class: 'section-hint' },
-            'Recommendation only. Every proposed change is labelled NOT APPLIED and nothing is executed here.'
-          ),
-        ]),
-      ])
-    );
-
-    if (!options.length) {
-      const verdictKey = String(diagnosis.verdict || currentVerdict() || '').toLowerCase();
-      const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
-      if (inconclusive) {
-        const wrap = h('div', { class: 'state-block state-block--inconclusive' }, [
-          h('div', { class: 'state-title' }, 'No fix proposed'),
-          h(
-            'div',
-            { class: 'state-text' },
-            'Diagnosis is inconclusive, so no remediation is proposed. Missing evidence and next checks are listed below.'
-          ),
-        ]);
-        const missing = asArray(diagnosis.missing_evidence);
-        if (missing.length) {
-          const list = h('div', { class: 'missing-evidence' });
-          for (const item of missing) {
-            const sources = uniqueList(
-              asArray(item && item.attempted_sources).flatMap((value) =>
-                extractEvidenceIds(value).length ? extractEvidenceIds(value) : []
-              )
-            );
-            list.appendChild(
-              h('div', { class: 'missing-item' }, [
-                h('div', { class: 'missing-title' }, textOr(item && item.description, 'Missing evidence item')),
-                h(
-                  'div',
-                  { class: 'missing-meta' },
-                  [
-                    item && item.importance ? `Importance: ${item.importance}` : null,
-                    item && item.would_change_verdict !== undefined
-                      ? `Would change verdict: ${item.would_change_verdict ? 'yes' : 'no'}`
-                      : null,
-                  ].filter(Boolean).join(' | ')
-                ),
-                item && item.how_to_get
-                  ? h('div', { class: 'missing-text' }, `How to get it: ${item.how_to_get}`)
-                  : null,
-                sources.length
-                  ? h('div', { class: 'missing-text' }, [
-                      h('span', {}, 'Attempted sources: '),
-                      evidenceRefs(sources, 'missing evidence'),
-                    ])
-                  : null,
-              ])
-            );
-          }
-          wrap.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, `Missing evidence (${missing.length})`), list]));
-        } else {
-          wrap.appendChild(h('p', { class: 'state-text' }, 'No missing evidence items were reported.'));
-        }
-        const checks = asArray(diagnosis.next_checks);
-        if (checks.length) {
-          wrap.appendChild(
-            h('div', { class: 'option-block' }, [
-              h('h3', {}, 'Next checks'),
-              h(
-                'ul',
-                {},
-                checks.map((check) =>
-                  h('li', {}, typeof check === 'object' ? prettyJson(check) : String(check))
-                )
-              ),
-            ])
-          );
-        }
-        section.appendChild(wrap);
-      } else {
-        section.appendChild(
-          stateBlock(
-            'empty',
-            'No remediation returned',
-            'The diagnosis did not include a recommendation. No change is proposed.',
-            state.exhibitOrder.length ? 'Open exhibits' : null,
-            state.exhibitOrder.length
-              ? () => openEvidence(state.exhibitOrder[0], null)
-              : null
-          )
-        );
-      }
-      return;
-    }
-
-    options.forEach((option, index) => {
-      const targetParts = [];
-      if (option.type) targetParts.push(String(option.type));
-      if (option.target_file) targetParts.push(String(option.target_file));
-      if (option.target_setting) targetParts.push(String(option.target_setting));
-      const summary = h('summary', {}, [
-        h('div', {}, [
-          h('div', { class: 'option-title' }, textOr(option.title || option.id, 'Remediation option')),
-          targetParts.length
-            ? h('div', { class: 'option-sub' }, targetParts.join(' | '))
-            : null,
-        ]),
-        h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
-      ]);
-      const details = h('details', { class: 'option', open: index === 0 }, [summary]);
-      const body = h('div', { class: 'option-body' });
-      if (option.why) {
-        body.appendChild(
-          h('div', { class: 'option-block' }, [
-            h('h3', {}, 'Why'),
-            h('p', {}, String(option.why)),
-          ])
-        );
-      }
-      const diffBlock = h('div', { class: 'option-block' }, [h('h3', {}, 'Proposed diff')]);
-      if (option.diff_withheld) {
-        diffBlock.appendChild(
-          stateBlock(
-            'warning',
-            'Diff withheld',
-            textOr(option.unsafe_reason, 'The diff was withheld because it did not pass the safety check.')
-          )
-        );
-      } else if (option.diff) {
-        diffBlock.appendChild(renderDiff(option.diff));
-      } else {
-        diffBlock.appendChild(h('p', {}, 'No diff text supplied.'));
-      }
-      if (option.temp_copy_check && option.temp_copy_check.detail) {
-        diffBlock.appendChild(
-          h('p', { class: 'option-sub' }, `Safety check: ${option.temp_copy_check.detail}`)
-        );
-      }
-      body.appendChild(diffBlock);
-      body.appendChild(optionListBlock('Risks', option.risks, 'No risks listed.'));
-      body.appendChild(
-        optionListBlock('Validation', option.validation_steps, 'No validation steps listed.')
-      );
-      body.appendChild(
-        optionListBlock('Rollback', option.rollback_steps, 'No rollback steps listed.')
-      );
-      if (option.if_nothing_done) {
-        body.appendChild(
-          h('div', { class: 'option-block' }, [
-            h('h3', {}, 'If nothing is done'),
-            h('p', {}, String(option.if_nothing_done)),
-          ])
-        );
-      }
-      body.appendChild(
-        optionListBlock(
-          'Impacted components',
-          option.impacted_components,
-          'No impacted components listed.'
-        )
-      );
-      const evidenceIds = optionEvidenceIds(option);
-      body.appendChild(
-        h('div', { class: 'option-block' }, [
-          h('h3', {}, 'Evidence'),
-          evidenceRefs(evidenceIds, 'remediation option'),
-        ])
-      );
-      const citations = asArray(option.citations);
-      if (citations.length) {
-        const citationDetails = h('details', { class: 'option-block' }, [
-          h('summary', { class: 'key key--small' }, `Citations (${citations.length})`),
-        ]);
-        const list = h('ul', {});
-        for (const citation of citations) {
-          const claim = textOr(citation && citation.claim, 'Citation');
-          const citIds = idList(citation && citation.evidence_ids);
-          list.appendChild(
-            h('li', {}, [
-              h('div', {}, claim),
-              citIds.length ? evidenceRefs(citIds, 'citation') : null,
-            ])
-          );
-        }
-        citationDetails.appendChild(list);
-        body.appendChild(citationDetails);
-      }
-      details.appendChild(body);
-      section.appendChild(details);
-    });
+  function renderAll() {
+    renderTopbar();
+    renderSignals();
+    renderSignalPreview();
+    renderPasteError();
+    renderJobs();
+    renderStageState();
+    renderVerdictCard();
+    updateStepBar();
+    updateExploreToggle();
+    updateReplayButton();
   }
 
   function decisionStatusKind(status) {
@@ -2441,91 +2097,66 @@
     return 'warning';
   }
 
-  function renderApproval(snapshot) {
-    const section = byId('approval-section');
-    if (!section) return;
-    section.replaceChildren();
-    section.appendChild(
-      h('div', { class: 'case-section-head' }, [
-        h('div', {}, [
-          h('h2', { id: 'approval-heading' }, 'Approval gate'),
-          h(
-            'p',
-            { class: 'section-hint' },
-            'Approve, Reject and Send back record the decision only. Nothing is applied or executed here.'
-          ),
-        ]),
-      ])
+  function renderDiff(diff) {
+    const pre = h('pre', { class: 'diff', 'aria-label': 'Proposed diff, not applied' });
+    for (const line of String(diff || '').split('\n')) {
+      let cls = 'diff-line';
+      if (line.startsWith('+++') || line.startsWith('---')) cls += ' diff-meta';
+      else if (line.startsWith('@@')) cls += ' diff-hunk';
+      else if (line.startsWith('+')) cls += ' diff-add';
+      else if (line.startsWith('-')) cls += ' diff-del';
+      pre.appendChild(h('span', { class: cls }, line || ' '));
+    }
+    return pre;
+  }
+
+  function optionEvidenceIds(option) {
+    const ids = [...idList(option && option.evidence_ids)];
+    for (const citation of asArray(option && option.citations)) ids.push(...idList(citation && citation.evidence_ids));
+    return uniqueList(ids);
+  }
+
+  function optionListBlock(title, items, emptyText) {
+    const clean = asArray(items).filter((item) => item !== null && item !== undefined && item !== '');
+    const block = h('div', { class: 'option-block' }, [h('h3', {}, title)]);
+    if (!clean.length) {
+      block.appendChild(h('p', {}, emptyText));
+      return block;
+    }
+    block.appendChild(
+      h('ul', {}, clean.map((item) => h('li', {}, typeof item === 'object' ? prettyJson(item) : String(item))))
     );
-    const status = String(snapshot.status || '').toLowerCase();
+    return block;
+  }
+
+  function renderApprovalSection() {
+    const snapshot = state.snapshot || {};
+    const section = h('div', { class: 'sheet-section', id: 'approval-section' }, [
+      h('h3', {}, 'Approval gate'),
+      h('p', { class: 'approval-rule' }, 'Approve, Reject and Send back record the decision only. Nothing is applied or executed.'),
+    ]);
     const pkg = state.package;
     const pkgError = state.packageError;
+    const status = String(snapshot.status || '').toLowerCase();
     if (!pkg) {
       if (isRunning(status)) {
-        section.appendChild(
-          stateBlock(
-            'empty',
-            'Approval package pending',
-            'The approval package appears after diagnosis finishes.'
-          )
-        );
-        return;
+        section.appendChild(stateBlock('empty', 'Approval package pending', 'The approval package appears after diagnosis finishes.'));
+        return section;
       }
-      if (
-        !pkgError &&
-        snapshot.replay &&
-        (snapshot.approval_package_version === null ||
-          snapshot.approval_package_version === undefined)
-      ) {
-        section.appendChild(
-          stateBlock(
-            'empty',
-            'No approval package stored',
-            'This saved job has no approval package. The remediation section still shows any diagnosis recommendations.'
-          )
-        );
-        return;
+      if (!pkgError && snapshot.replay && (snapshot.approval_package_version === null || snapshot.approval_package_version === undefined)) {
+        section.appendChild(stateBlock('empty', 'No approval package stored', 'This saved job has no approval package.'));
+        return section;
       }
       if (pkgError) {
-        if (pkgError.status === 404 && snapshot.replay) {
-          section.appendChild(
-            stateBlock(
-              'empty',
-              'No approval package stored',
-              'This saved job has no approval package. The remediation section still shows any diagnosis recommendations.'
-            )
-          );
-        } else {
-          section.appendChild(
-            stateBlock(
-              'error',
-              'Approval package unavailable',
-              errorMessage(pkgError),
-              'Retry approval package',
-              () => refreshSelectedJob(state.selectedJobId, state.loadToken, true)
-            )
-          );
-        }
-        return;
+        section.appendChild(stateBlock('error', 'Approval package unavailable', errorMessage(pkgError), 'Retry approval package', () => refreshSelectedJob(state.selectedJobId, state.loadToken, true)));
+        return section;
       }
       if (status === 'failed') {
-        section.appendChild(
-          stateBlock(
-            'error',
-            'Approval gate unavailable',
-            'The run failed before an approval package was created.'
-          )
-        );
-        return;
+        section.appendChild(stateBlock('error', 'Approval gate unavailable', 'The run failed before an approval package was created.'));
+        return section;
       }
-      section.appendChild(
-        stateBlock(
-          'empty',
-          'No approval package yet',
-          'The approval package is not available for this case.'
-        )
-      );
-      return;
+      section.appendChild(stateBlock('empty', 'No approval package yet', 'The approval package is not available for this case.'));
+      return section;
     }
 
     const replay = Boolean(pkg.replay || snapshot.replay);
@@ -2537,66 +2168,37 @@
         ])
       );
     }
+    const statusLine = h('p', { class: 'approval-rule' }, ['Decision status: ']);
+    statusLine.appendChild(statusBadge(decisionStatusKind(pkg.decision_status), decisionStatusLabel(pkg.decision_status)));
+    statusLine.appendChild(document.createTextNode(' | Applied: no | Executed: no'));
+    section.appendChild(statusLine);
     section.appendChild(
-      h('p', { class: 'approval-rule' }, [
-        'Decision status: ',
+      h('div', { class: 'approval-meta' }, [
+        h('div', { class: 'approval-meta-item' }, [h('span', {}, 'Package: '), h('span', { class: 'mono' }, textOr(pkg.package_id, 'Not reported'))]),
+        h('div', { class: 'approval-meta-item' }, [h('span', {}, 'Version: '), h('span', { class: 'mono' }, textOr(pkg.package_version, 'Not reported'))]),
+        h('div', { class: 'approval-meta-item' }, [h('span', {}, 'Hash: '), h('span', { class: 'mono' }, textOr(pkg.package_hash || pkg.package_sha256, 'Not reported'))]),
       ])
     );
-    const statusLine = section.lastChild;
-    statusLine.appendChild(
-      statusBadge(
-        decisionStatusKind(pkg.decision_status),
-        decisionStatusLabel(pkg.decision_status)
-      )
-    );
-    statusLine.appendChild(document.createTextNode(' | Applied: no | Executed: no'));
-
-    const meta = h('div', { class: 'approval-meta' }, [
-      h('div', { class: 'approval-meta-item' }, [
-        h('span', {}, 'Package: '),
-        h('span', { class: 'mono' }, textOr(pkg.package_id, 'Not reported')),
-      ]),
-      h('div', { class: 'approval-meta-item' }, [
-        h('span', {}, 'Version: '),
-        h('span', { class: 'mono' }, textOr(pkg.package_version, 'Not reported')),
-      ]),
-      h('div', { class: 'approval-meta-item' }, [
-        h('span', {}, 'Hash: '),
-        h('span', { class: 'mono' }, textOr(pkg.package_hash || pkg.package_sha256, 'Not reported')),
-      ]),
-    ]);
-    section.appendChild(meta);
-
     const decisions = asArray(pkg.package_decisions).length
       ? asArray(pkg.package_decisions)
       : pkg.latest_decision
       ? [pkg.latest_decision]
       : [];
     if (decisions.length) {
-      section.appendChild(h('h3', {}, 'Recorded decisions'));
       section.appendChild(
-        h(
-          'div',
-          { class: 'decision-list' },
-          decisions.map((decision) => {
-            const record = h('div', { class: 'decision-item' }, [
-              h('div', { class: 'decision-item-head' }, [
-                statusBadge(decisionRecordKind(decision.decision), decisionLabel(decision.decision)),
-                h('span', { class: 'meta-text' }, `Reviewer: ${textOr(decision.reviewer, 'Not reported')}`),
-                h('span', { class: 'meta-text' }, `Time: ${textOr(decision.time || decision.timestamp, 'Not reported')}`),
-              ]),
-            ]);
-            if (decision.comment) {
-              record.appendChild(
-                h('div', { class: 'decision-comment' }, `Comment: ${decision.comment}`)
-              );
-            }
-            return record;
-          })
-        )
+        h('div', { class: 'decision-list' }, decisions.map((decision) => {
+          const record = h('div', { class: 'decision-item' }, [
+            h('div', { class: 'decision-item-head' }, [
+              statusBadge(decisionRecordKind(decision.decision), decisionLabel(decision.decision)),
+              h('span', { class: 'meta-text' }, `Reviewer: ${textOr(decision.reviewer, 'Not reported')}`),
+              h('span', { class: 'meta-text' }, `Time: ${textOr(decision.time || decision.timestamp, 'Not reported')}`),
+            ]),
+          ]);
+          if (decision.comment) record.appendChild(h('div', { class: 'decision-comment' }, `Comment: ${decision.comment}`));
+          return record;
+        }))
       );
     }
-
     const latestDecision = pkg.latest_decision || decisions[decisions.length - 1] || null;
     const packageKey = `${pkg.package_id || ''}:${pkg.package_version || ''}:${pkg.package_hash || ''}`;
     if (!state.approvalDraft || state.approvalDraft.packageKey !== packageKey) {
@@ -2604,30 +2206,20 @@
     }
     const draft = state.approvalDraft;
     const formDisabled = state.decisionBusy || Boolean(latestDecision);
-
     if (state.decisionMessage) {
-      section.appendChild(
-        h('div', { class: 'inline-success', role: 'status' }, state.decisionMessage)
-      );
+      section.appendChild(h('div', { class: 'inline-success', role: 'status' }, state.decisionMessage));
     }
     if (state.decisionError) {
-      section.appendChild(
-        h('div', { class: 'inline-error', role: 'alert' }, state.decisionError)
-      );
+      section.appendChild(h('div', { class: 'inline-error', role: 'alert' }, state.decisionError));
     }
     if (latestDecision && !state.decisionMessage) {
       section.appendChild(
         h('div', { class: 'state-block' }, [
           h('div', { class: 'state-title' }, 'Decision recorded'),
-          h(
-            'div',
-            { class: 'state-text' },
-            `${decisionLabel(latestDecision.decision)} by ${textOr(latestDecision.reviewer, 'reviewer not reported')}. Nothing was applied.`
-          ),
+          h('div', { class: 'state-text' }, `${decisionLabel(latestDecision.decision)} by ${textOr(latestDecision.reviewer, 'reviewer not reported')}. Nothing was applied.`),
         ])
       );
     }
-
     const reviewer = h('input', {
       type: 'text',
       id: 'approval-reviewer',
@@ -2637,9 +2229,7 @@
       disabled: formDisabled,
       value: draft.reviewer,
     });
-    reviewer.addEventListener('input', () => {
-      draft.reviewer = reviewer.value;
-    });
+    reviewer.addEventListener('input', () => { draft.reviewer = reviewer.value; });
     const comment = h('textarea', {
       id: 'approval-comment',
       name: 'comment',
@@ -2647,43 +2237,161 @@
       placeholder: 'Optional for approve or reject; required for send back.',
       disabled: formDisabled,
     }, draft.comment);
-    comment.addEventListener('input', () => {
-      draft.comment = comment.value;
-    });
+    comment.addEventListener('input', () => { draft.comment = comment.value; });
     const buttons = [
       ['approve', 'Approve', 'key key--primary'],
       ['reject', 'Reject', 'key'],
       ['send_back', 'Send back', 'key'],
     ].map(([decision, label, cls]) => {
-      const button = h('button', {
-        type: 'button',
-        class: cls,
-        disabled: formDisabled,
-      }, label);
+      const button = h('button', { type: 'button', class: cls, disabled: formDisabled }, label);
       button.addEventListener('click', () => submitDecision(decision));
       return button;
     });
     const form = h('div', { class: 'approval-form', 'aria-busy': state.decisionBusy ? 'true' : 'false' }, [
-      h('div', { class: 'field' }, [
-        h('label', { for: 'approval-reviewer' }, 'Reviewer'),
-        reviewer,
-      ]),
-      h('div', { class: 'field' }, [
-        h('label', { for: 'approval-comment' }, 'Comment'),
-        comment,
-      ]),
+      h('div', { class: 'field' }, [h('label', { for: 'approval-reviewer' }, 'Reviewer'), reviewer]),
+      h('div', { class: 'field' }, [h('label', { for: 'approval-comment' }, 'Comment'), comment]),
       h('div', { class: 'form-actions' }, buttons),
     ]);
     if (latestDecision) {
-      form.appendChild(
-        h(
-          'p',
-          { class: 'approval-rule' },
-          'This package version already has a recorded decision. The controls stay visible but disabled.'
-        )
-      );
+      form.appendChild(h('p', { class: 'approval-rule' }, 'This package version already has a recorded decision. The controls stay visible but disabled.'));
     }
     section.appendChild(form);
+    return section;
+  }
+
+  function renderFixSheetContent() {
+    if (state.sheetMode !== 'fix' || !dom.sheetBody) return;
+    const body = dom.sheetBody;
+    body.replaceChildren();
+    const snapshot = state.snapshot || {};
+    const diagnosis = snapshot.diagnosis || {};
+    const pkg = state.package || {};
+    const options = asArray(pkg.options).length ? asArray(pkg.options) : asArray(diagnosis.recommendations);
+    if (snapshot.replay) {
+      body.appendChild(
+        h('p', { class: 'replay-notice' }, [
+          h('strong', {}, 'Replay from saved job.'),
+          ' ',
+          textOr(snapshot.replay_reason, 'Values come from saved files.'),
+        ])
+      );
+    }
+    if (!options.length) {
+      const verdictKey = String(diagnosis.verdict || currentVerdict() || '').toLowerCase();
+      const inconclusive = ['inconclusive', 'insufficient_evidence'].includes(verdictKey);
+      if (inconclusive) {
+        const wrap = h('div', { class: 'sheet-section' }, [
+          h('h3', {}, 'No fix proposed'),
+          h('p', {}, 'Diagnosis is inconclusive, so no remediation is proposed. Missing evidence and next checks are listed below.'),
+        ]);
+        const missing = asArray(diagnosis.missing_evidence);
+        if (missing.length) {
+          const list = h('div', { class: 'missing-evidence' });
+          for (const item of missing) {
+            const sources = uniqueList(
+              asArray(item && item.attempted_sources).flatMap((value) => extractEvidenceIds(value))
+            );
+            list.appendChild(
+              h('div', { class: 'missing-item' }, [
+                h('div', { class: 'missing-title' }, textOr(item && item.description, 'Missing evidence item')),
+                h('div', { class: 'missing-meta' }, [
+                  item && item.importance ? `Importance: ${item.importance}` : null,
+                  item && item.would_change_verdict !== undefined ? `Would change verdict: ${item.would_change_verdict ? 'yes' : 'no'}` : null,
+                ].filter(Boolean).join(' | ')),
+                item && item.how_to_get ? h('div', { class: 'missing-text' }, `How to get it: ${item.how_to_get}`) : null,
+                sources.length ? h('div', { class: 'missing-text' }, [h('span', {}, 'Attempted sources: '), evidenceRefs(sources, 'missing evidence')]) : null,
+              ])
+            );
+          }
+          wrap.appendChild(h('h3', {}, `Missing evidence (${missing.length})`));
+          wrap.appendChild(list);
+        } else {
+          wrap.appendChild(h('p', {}, 'No missing evidence items were reported.'));
+        }
+        const checks = asArray(diagnosis.next_checks);
+        if (checks.length) {
+          wrap.appendChild(h('h3', {}, 'Next checks'));
+          wrap.appendChild(h('ul', {}, checks.map((check) => h('li', {}, typeof check === 'object' ? prettyJson(check) : String(check)))));
+        }
+        body.appendChild(wrap);
+      } else {
+        body.appendChild(stateBlock('empty', 'No remediation returned', 'The diagnosis did not include a recommendation. No change is proposed.'));
+      }
+    } else {
+      options.forEach((option, index) => {
+        const targetParts = [];
+        if (option.type) targetParts.push(String(option.type));
+        if (option.target_file) targetParts.push(String(option.target_file));
+        if (option.target_setting) targetParts.push(String(option.target_setting));
+        const summary = h('summary', {}, [
+          h('div', {}, [
+            h('div', { class: 'option-title' }, textOr(option.title || option.id, 'Remediation option')),
+            targetParts.length ? h('div', { class: 'option-sub' }, targetParts.join(' | ')) : null,
+          ]),
+          h('span', { class: 'not-applied' }, textOr(option.diff_label, 'NOT APPLIED')),
+        ]);
+        const details = h('details', { class: 'option', open: index === 0 }, [summary]);
+        const optionBody = h('div', { class: 'option-body' });
+        if (option.why) {
+          optionBody.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, 'Why'), h('p', {}, String(option.why))]));
+        }
+        const diffBlock = h('div', { class: 'option-block' }, [h('h3', {}, 'Proposed diff')]);
+        if (option.diff_withheld) {
+          diffBlock.appendChild(stateBlock('warning', 'Diff withheld', textOr(option.unsafe_reason, 'The diff was withheld because it did not pass the safety check.')));
+        } else if (option.diff) {
+          diffBlock.appendChild(renderDiff(option.diff));
+        } else {
+          diffBlock.appendChild(h('p', {}, 'No diff text supplied.'));
+        }
+        if (option.temp_copy_check && option.temp_copy_check.detail) {
+          diffBlock.appendChild(h('p', { class: 'option-sub' }, `Safety check: ${option.temp_copy_check.detail}`));
+        }
+        optionBody.appendChild(diffBlock);
+        optionBody.appendChild(optionListBlock('Risks', option.risks, 'No risks listed.'));
+        optionBody.appendChild(optionListBlock('Validation', option.validation_steps, 'No validation steps listed.'));
+        optionBody.appendChild(optionListBlock('Rollback', option.rollback_steps, 'No rollback steps listed.'));
+        if (option.if_nothing_done) {
+          optionBody.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, 'If nothing is done'), h('p', {}, String(option.if_nothing_done))]));
+        }
+        optionBody.appendChild(optionListBlock('Impacted components', option.impacted_components, 'No impacted components listed.'));
+        optionBody.appendChild(h('div', { class: 'option-block' }, [h('h3', {}, 'Evidence'), evidenceRefs(optionEvidenceIds(option), 'remediation option')]));
+        const citations = asArray(option.citations);
+        if (citations.length) {
+          const citationDetails = h('details', { class: 'option-block' }, [h('summary', { class: 'key key--small' }, `Citations (${citations.length})`)]);
+          const list = h('ul', {});
+          for (const citation of citations) {
+            const claim = textOr(citation && citation.claim, 'Citation');
+            const citIds = idList(citation && citation.evidence_ids);
+            list.appendChild(h('li', {}, [h('div', {}, claim), citIds.length ? evidenceRefs(citIds, 'citation') : null]));
+          }
+          citationDetails.appendChild(list);
+          optionBody.appendChild(citationDetails);
+        }
+        details.appendChild(optionBody);
+        body.appendChild(details);
+      });
+    }
+    body.appendChild(renderApprovalSection());
+  }
+
+  function openFixSheet(trigger, options = {}) {
+    if (!state.snapshot) return;
+    state.sheetMode = 'fix';
+    state.sheetNodeId = null;
+    state.currentStep = 3;
+    updateStepBar();
+    openSheet({
+      kicker: options.kicker || 'What to do',
+      title: 'Fix and decide',
+      body: h('div', { id: 'fix-sheet-body', class: 'sheet-fix' }),
+      trigger: trigger || document.activeElement,
+    });
+    renderFixSheetContent();
+    if (state.map) {
+      const root = state.mapModel && state.mapModel.nodes.find((node) => node.type === 'root');
+      if (root) requestAnimationFrame(() => state.map.focusNode(root.id, { animate: true }));
+    }
+    setUrlState({ node: null });
   }
 
   async function submitDecision(decision) {
@@ -2696,16 +2404,16 @@
     state.decisionMessage = null;
     if (!reviewer) {
       state.decisionError = 'Reviewer is required.';
-      renderApproval(state.snapshot);
+      if (state.sheetMode === 'fix') renderFixSheetContent();
       return;
     }
     if (decision === 'send_back' && !comment) {
       state.decisionError = 'Send back requires a comment.';
-      renderApproval(state.snapshot);
+      if (state.sheetMode === 'fix') renderFixSheetContent();
       return;
     }
     state.decisionBusy = true;
-    renderApproval(state.snapshot);
+    if (state.sheetMode === 'fix') renderFixSheetContent();
     try {
       const result = await apiFetch(
         `/api/jobs/${encodeURIComponent(state.selectedJobId)}/approval-package/decisions`,
@@ -2720,9 +2428,8 @@
           },
         }
       );
-      if (result && result.replay_note) {
-        state.decisionMessage = String(result.replay_note);
-      } else {
+      if (result && result.replay_note) state.decisionMessage = String(result.replay_note);
+      else {
         const parts = ['Decision recorded. Nothing was applied.'];
         if (result && result.rerun) parts.push('The investigation was sent back for another round.');
         state.decisionMessage = parts.join(' ');
@@ -2731,147 +2438,40 @@
       await refreshSelectedJob(state.selectedJobId, state.loadToken, true);
       await loadJobs({ skipAutoSelect: true });
       renderAll();
+      if (state.sheetMode === 'fix') renderFixSheetContent();
     } catch (err) {
       state.decisionError = errorMessage(err);
     } finally {
       state.decisionBusy = false;
-      if (state.snapshot) renderApproval(state.snapshot);
+      if (state.sheetMode === 'fix') renderFixSheetContent();
     }
   }
 
-  function updateEvidenceNav() {
-    if (!dom.evidencePrev || !dom.evidenceNext) return;
-    const order = state.exhibitOrder;
-    const index = order.indexOf(state.activeExhibitId);
-    dom.evidencePrev.disabled = index <= 0;
-    dom.evidenceNext.disabled = index < 0 || index >= order.length - 1;
-    if (index > 0) {
-      dom.evidencePrev.setAttribute('aria-label', `Previous exhibit ${exhibitLabel(order[index - 1])}`);
-    } else {
-      dom.evidencePrev.setAttribute('aria-label', 'Previous exhibit');
-    }
-    if (index >= 0 && index < order.length - 1) {
-      dom.evidenceNext.setAttribute('aria-label', `Next exhibit ${exhibitLabel(order[index + 1])}`);
-    } else {
-      dom.evidenceNext.setAttribute('aria-label', 'Next exhibit');
-    }
-  }
-
-  function renderEvidenceContent(id) {
-    if (!dom.evidenceDrawer) return;
-    const label = exhibitLabel(id);
-    const evidence = state.evidenceMap.get(id);
-    dom.evidenceExhibitNumber.textContent = label;
-    dom.evidenceTitle.textContent = evidence
-      ? humanize(evidence.source, 'Evidence record')
-      : 'Evidence not loaded';
-    const body = dom.evidenceBody;
-    body.replaceChildren();
-    if (!evidence) {
-      body.appendChild(
-        stateBlock(
-          'empty',
-          'Evidence not loaded',
-          `No record content is loaded for ${id}. The reference is still kept so the claim stays traceable.`
-        )
-      );
-      body.appendChild(
-        h('div', { class: 'exhibit-meta' }, [
-          h('div', { class: 'exhibit-meta-row' }, [
-            h('div', { class: 'exhibit-meta-term' }, 'Exhibit id'),
-            h('div', { class: 'exhibit-meta-value' }, id),
-          ]),
-        ])
-      );
-      return;
-    }
-    const meta = h('div', { class: 'exhibit-meta' });
-    const rows = [
-      ['Exhibit', label],
-      ['Evidence id', textOr(evidence.id, id)],
-      ['Source', textOr(evidence.source, 'Not reported')],
-      ['Timestamp', textOr(evidence.timestamp, 'Not reported')],
-      ['SHA-256', textOr(evidence.sha256, 'Not reported')],
-    ];
-    for (const [term, value] of rows) {
-      meta.appendChild(
-        h('div', { class: 'exhibit-meta-row' }, [
-          h('div', { class: 'exhibit-meta-term' }, term),
-          h('div', { class: 'exhibit-meta-value' }, value),
-        ])
-      );
-    }
-    const flags = asArray(evidence.injection_flags);
-    const flagRow = h('div', { class: 'exhibit-meta-row' }, [
-      h('div', { class: 'exhibit-meta-term' }, 'Injection flags'),
-      h('div', { class: 'exhibit-meta-value' }, flags.length ? statusBadge('warning', `${flags.length} flagged`) : 'None reported'),
-    ]);
-    meta.appendChild(flagRow);
-    body.appendChild(meta);
-    if (flags.length) {
-      const flagList = h('ul', { class: 'option-list exhibit-flag' });
-      for (const flag of flags) {
-        flagList.appendChild(
-          h('li', {}, typeof flag === 'object' ? prettyJson(flag) : String(flag))
-        );
-      }
-      body.appendChild(flagList);
-    }
-    body.appendChild(
-      h('div', { class: 'exhibit-section' }, [
-        h('h3', {}, 'Arguments'),
-        h('pre', { class: 'code-block' }, prettyJson(evidence.arguments || {})),
-      ])
-    );
-    body.appendChild(
-      h('div', { class: 'exhibit-section' }, [
-        h('h3', {}, 'Masked content'),
-        h(
-          'pre',
-          { class: 'code-block' },
-          prettyJson(
-            evidence.masked_content !== undefined && evidence.masked_content !== null
-              ? evidence.masked_content
-              : null
-          )
-        ),
-      ])
-    );
-  }
-
-  function openEvidence(id, trigger, options = {}) {
-    if (!id || !dom.evidenceDrawer) return;
-    if (!options.keepTrigger) {
-      state.lastEvidenceTrigger = trigger || document.activeElement;
-    }
-    state.activeExhibitId = id;
-    setUrlState({ exhibit: id });
-    renderEvidenceContent(id);
-    updateEvidenceNav();
-    if (!dom.evidenceDrawer.open) {
-      if (typeof dom.evidenceDrawer.showModal === 'function') {
-        dom.evidenceDrawer.showModal();
-      } else {
-        dom.evidenceDrawer.setAttribute('open', '');
-      }
-    }
-    if (dom.evidenceTitle) dom.evidenceTitle.focus();
-  }
-
-  function closeEvidence() {
-    if (!dom.evidenceDrawer) return;
-    if (typeof dom.evidenceDrawer.close === 'function') dom.evidenceDrawer.close();
-    else dom.evidenceDrawer.removeAttribute('open');
+  function bindTilt(card) {
+    if (!card) return;
+    card.addEventListener('pointermove', (event) => {
+      if (prefersReduced()) return;
+      const rect = card.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width - 0.5;
+      const y = (event.clientY - rect.top) / rect.height - 0.5;
+      const rotateX = (-y * 4).toFixed(2);
+      const rotateY = (x * 5).toFixed(2);
+      card.style.transform = `perspective(1200px) rotateX(${rotateX}deg) rotateY(${rotateY}deg)`;
+    });
+    card.addEventListener('pointerleave', () => {
+      card.style.transform = '';
+    });
   }
 
   function cacheDom() {
     const map = {
-      topCaseNumber: 'top-case-number',
-      topSeverity: 'top-severity',
-      topVerdict: 'top-verdict',
-      topReplay: 'top-replay',
-      apiStatus: 'api-status',
+      appShell: 'app-shell',
+      incidentRail: 'incident-rail',
+      railToggle: 'rail-toggle',
+      railBody: 'rail-body',
       refreshBtn: 'refresh-btn',
+      jobsState: 'jobs-state',
+      jobsList: 'jobs-list',
       signalsState: 'signals-state',
       signalsList: 'signals-list',
       samplesDetails: 'samples-details',
@@ -2882,61 +2482,103 @@
       pasteInput: 'paste-input',
       startPasteBtn: 'start-paste-btn',
       pasteError: 'paste-error',
-      jobsState: 'jobs-state',
-      jobsList: 'jobs-list',
-      liveMeta: 'live-meta',
-      liveState: 'live-state',
-      liveSteps: 'live-steps',
-      caseState: 'case-state',
-      caseContent: 'case-content',
-      evidenceDrawer: 'evidence-drawer',
-      evidenceExhibitNumber: 'evidence-exhibit-number',
-      evidenceTitle: 'evidence-title',
-      evidencePrev: 'evidence-prev',
-      evidenceNext: 'evidence-next',
-      evidenceClose: 'evidence-close',
-      evidenceBody: 'evidence-body',
+      topCaseNumber: 'top-case-number',
+      stepBack: 'step-back',
+      stepNext: 'step-next',
+      exploreToggle: 'explore-toggle',
+      topReplay: 'top-replay',
+      apiStatus: 'api-status',
+      mapStage: 'map-stage',
+      stageState: 'stage-state',
+      incidentMap: 'incident-map',
+      verdictCard: 'verdict-card',
+      verdictBody: 'verdict-body',
+      replayBtn: 'replay-btn',
+      timelineRange: 'timeline-range',
+      timelineTicks: 'timeline-ticks',
+      timelineLabel: 'timeline-label',
+      sideSheet: 'side-sheet',
+      sheetKicker: 'sheet-kicker',
+      sheetTitle: 'sheet-title',
+      sheetClose: 'sheet-close',
+      sheetBody: 'sheet-body',
     };
     for (const [key, id] of Object.entries(map)) dom[key] = byId(id);
+    dom.stepButtons = [...document.querySelectorAll('.step-button')];
+    dom.railToggleLabel = dom.railToggle ? dom.railToggle.querySelector('.rail-toggle-label') : null;
+  }
+
+  function computeMapSafeRect() {
+    if (!dom.mapStage) return { left: 0, top: 0, width: 1, height: 1 };
+    const rect = dom.mapStage.getBoundingClientRect();
+    const pad = 13;
+    let rightLimit = rect.width - pad;
+    if (dom.verdictCard && !dom.verdictCard.hidden) {
+      const cardRect = dom.verdictCard.getBoundingClientRect();
+      const cardLeft = cardRect.left - rect.left;
+      rightLimit = Math.max(pad + 120, Math.min(rect.width - pad, cardLeft - pad));
+    }
+    return {
+      left: pad,
+      top: pad,
+      width: Math.max(120, rightLimit - pad),
+      height: Math.max(120, rect.height - pad * 2),
+    };
   }
 
   function init() {
     cacheDom();
-    state.approvalDraft = { reviewer: '', comment: '', packageKey: '' };
+    if (window.IncidentMap) {
+      state.map = new window.IncidentMap.IncidentMap({
+        svg: dom.incidentMap,
+        stage: dom.mapStage,
+        onNodeSelect: handleNodeSelect,
+        getSafeRect: computeMapSafeRect,
+      });
+    }
+    if (dom.railToggle) {
+      dom.railToggle.addEventListener('click', () => {
+        state.railCollapsed = !state.railCollapsed;
+        dom.appShell.classList.toggle('rail-collapsed', state.railCollapsed);
+        dom.incidentRail.dataset.collapsed = state.railCollapsed ? 'true' : 'false';
+        dom.railToggle.setAttribute('aria-expanded', state.railCollapsed ? 'false' : 'true');
+        if (dom.railToggleLabel) dom.railToggleLabel.textContent = state.railCollapsed ? 'Expand' : 'Collapse';
+        if (state.map) requestAnimationFrame(() => state.map.fitVisible({ animate: true }));
+      });
+    }
     if (dom.refreshBtn) dom.refreshBtn.addEventListener('click', refreshInbox);
     if (dom.startPasteBtn) dom.startPasteBtn.addEventListener('click', startFromPaste);
-    if (dom.evidenceClose) dom.evidenceClose.addEventListener('click', closeEvidence);
-    if (dom.evidencePrev) {
-      dom.evidencePrev.addEventListener('click', () => {
-        const index = state.exhibitOrder.indexOf(state.activeExhibitId);
-        if (index > 0) {
-          openEvidence(state.exhibitOrder[index - 1], null, { keepTrigger: true });
-        }
+    if (dom.exploreToggle) dom.exploreToggle.addEventListener('click', handleExploreToggle);
+    if (dom.stepButtons) {
+      dom.stepButtons.forEach((button) => {
+        button.addEventListener('click', () => goToStep(Number(button.dataset.step)));
       });
     }
-    if (dom.evidenceNext) {
-      dom.evidenceNext.addEventListener('click', () => {
-        const index = state.exhibitOrder.indexOf(state.activeExhibitId);
-        if (index >= 0 && index < state.exhibitOrder.length - 1) {
-          openEvidence(state.exhibitOrder[index + 1], null, { keepTrigger: true });
-        }
+    if (dom.stepBack) dom.stepBack.addEventListener('click', () => goToStep(state.currentStep - 1));
+    if (dom.stepNext) dom.stepNext.addEventListener('click', () => goToStep(state.currentStep + 1));
+    if (dom.replayBtn) dom.replayBtn.addEventListener('click', togglePlayback);
+    if (dom.timelineRange) {
+      dom.timelineRange.addEventListener('input', () => {
+        stopPlayback();
+        setTraceIndex(Number(dom.timelineRange.value), { animate: true });
       });
     }
-    if (dom.evidenceDrawer) {
-      dom.evidenceDrawer.addEventListener('close', () => {
-        state.activeExhibitId = null;
-        setUrlState({ exhibit: null });
-        const trigger = state.lastEvidenceTrigger;
-        state.lastEvidenceTrigger = null;
-        if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
-          trigger.focus();
-        }
-      });
-      dom.evidenceDrawer.addEventListener('click', (event) => {
-        if (event.target === dom.evidenceDrawer) closeEvidence();
-      });
+    if (dom.sheetClose) dom.sheetClose.addEventListener('click', () => closeSheet({ restoreFocus: true }));
+    if (dom.sideSheet) {
+      dom.sideSheet.inert = true;
+      dom.sideSheet.setAttribute('aria-hidden', 'true');
     }
-    window.addEventListener('beforeunload', closeEvents);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && dom.sideSheet && !dom.sideSheet.hidden) {
+        event.preventDefault();
+        closeSheet({ restoreFocus: true });
+      }
+    });
+    bindTilt(dom.verdictCard);
+    window.addEventListener('beforeunload', () => {
+      closeEvents();
+      stopPlayback();
+    });
     renderAll();
     loadHealth();
     loadSignals();
@@ -2949,9 +2591,6 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();

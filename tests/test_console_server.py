@@ -245,6 +245,16 @@ class ConsoleServerTests(unittest.TestCase):
         for dangerous in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
             self.assertNotIn(dangerous, js)
         self.assertIn("textContent", js)
+        status, _headers, raw = self.request("GET", "/assets/map.js")
+        self.assertEqual(status, 200)
+        map_js = raw.decode("utf-8")
+        for dangerous in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+            self.assertNotIn(dangerous, map_js)
+        self.assertIn("computeLayout", map_js)
+        self.assertIn("incident-rail", html)
+        self.assertIn("verdict-card", html)
+        self.assertIn("side-sheet", html)
+        self.assertIn("timeline-range", html)
         status, _headers, raw = self.request("GET", "/assets/fonts/ibm-plex-sans-latin.woff2")
         self.assertEqual(status, 200)
         self.assertGreater(len(raw), 1000)
