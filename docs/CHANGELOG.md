@@ -321,7 +321,8 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   fault lab cannot be reached from the agent by service name, gateway or host
   gateway.
 - Test: root suite `Ran 275 tests in 69.312s` (`OK`) with the stack running;
-  platform suite `13 passed in 12.52s`; live isolation probe blocked service name,
+  platform suite `14 passed in 12.05s` after rebuilding the stale test image;
+  live isolation probe blocked service name,
   gateway and `host.docker.internal`; clean-clone root-owned `agent_runs`
   became `agent`-owned and writable; reduced-motion before/after screenshots
   matched pixel-for-pixel at 1280x720 and 1920x1080.

@@ -69,11 +69,13 @@ Ran 275 tests in 69.312s
 OK
 ```
 
-Platform suite:
+Platform suite (after rebuilding the stale `platform-test` image, which had
+omitted the newer warm-up latency test):
 
 ```
-docker compose --profile test run --rm test
-13 passed in 12.52s
+docker compose --profile test build test
+docker compose --profile test run --rm test pytest -v tests
+14 passed in 12.05s
 ```
 
 Live isolation probe from `agent-api`:
