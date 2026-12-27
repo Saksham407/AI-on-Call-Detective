@@ -396,3 +396,18 @@ body.calm-mode .pipeline-edge.is-active,
 body.calm-mode .progress-dot--busy { animation: none; }
 body.calm-mode .pipeline-node--healed .pipeline-node-glow,
 body.calm-mode .pipeline-node--healed .pipeline-node-body { animation: none; }
+
+.fault-label-wrap { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.simulated-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-4);
+  padding: 0 var(--space-2);
+  border: var(--rule-hair) solid var(--panel-sky);
+  border-radius: var(--radius-pill);
+  background: var(--panel-sky-tint);
+  color: var(--panel-sky);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  white-space: nowrap;
+}

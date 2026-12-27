@@ -31,6 +31,9 @@ FAULTS = {
     "sql_join_duplicates": "query",
     "holiday_false_alarm": "false_alarm",
     "network_connectivity_failure": "network",
+    "api_rate_limit_retries": "network",
+    "gcp_storage_queue_degradation": "dependency",
+    "revoked_db_permission": "database",
     "broken_fault": "code",
 }
 
@@ -192,12 +195,30 @@ class DemoPanelServerTests(unittest.TestCase):
         self.assertIn("configuration", classes)
         self.assertEqual(classes["configuration"]["faults"][0]["name"], "bad_config_value")
         self.assertEqual(classes["configuration"]["faults"][0]["node"], "quality")
+        self.assertTrue(classes["configuration"]["faults"][0]["simulated"])
         self.assertEqual(classes["network"]["faults"][0]["node"], "source")
         self.assertEqual(classes["query"]["faults"][0]["node"], "warehouse")
+        all_faults = {
+            fault["name"]: fault["label"]
+            for group in data["fault_groups"]
+            for fault in group["faults"]
+        }
+        self.assertEqual(all_faults["api_rate_limit_retries"], "API rate limit retries")
+        self.assertEqual(all_faults["gcp_storage_queue_degradation"], "GCP storage queue degradation")
+        self.assertEqual(all_faults["sql_join_duplicates"], "SQL join duplicates")
+        self.assertEqual(all_faults["revoked_db_permission"], "Revoked database permission")
         self.assertEqual(len(data["pipeline_nodes"]), 6)
+        self.assertEqual(data["pipeline_nodes"][2]["detail"], "PostgreSQL storage")
         self.assertEqual(len(data["pipeline_edges"]), 5)
         self.assertIn("breaks the pipeline on purpose", data["note"])
         self.assertTrue(data["console_url"].startswith("http://"))
+
+    def test_compose_isolates_demo_panel_on_lab_network(self):
+        text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        block = text.split("  demo-panel:", 1)[1]
+        self.assertIn("networks:\n      - lab", block)
+        self.assertIn("networks:\n  lab:\n    name: incident-agent-lab", text)
+        self.assertNotIn("AGENT_API_URL", block)
 
     def test_inject_runs_in_background_and_sets_health_and_signal(self):
         status, _headers, data = self.json_request(

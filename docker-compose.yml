@@ -103,12 +103,14 @@ services:
       FAULT_COMPOSE_DIR: /workspace
       FAULT_UP_SERVICES: postgres carrier-api pipeline agent-api ui
       COMPOSE_PROJECT_NAME: incident-agent
-      AGENT_API_URL: http://agent-api:8080
     volumes:
       - .:/workspace
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "${DEMO_PANEL_PORT:-8502}:8502"
-    depends_on:
-      agent-api:
-        condition: service_healthy
+    networks:
+      - lab
+
+networks:
+  lab:
+    name: incident-agent-lab

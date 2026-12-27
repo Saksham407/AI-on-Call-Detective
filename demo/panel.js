@@ -72,6 +72,47 @@
     return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
   }
 
+  function wrapSvgText(text, maxChars = 14) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+    for (let word of words) {
+      while (word.length > maxChars) {
+        if (line) {
+          lines.push(line);
+          line = '';
+        }
+        lines.push(word.slice(0, maxChars));
+        word = word.slice(maxChars);
+      }
+      if (!word) continue;
+      const next = line ? `${line} ${word}` : word;
+      if (next.length <= maxChars) line = next;
+      else {
+        if (line) lines.push(line);
+        line = word;
+      }
+    }
+    if (line) lines.push(line);
+    return lines.length ? lines : [''];
+  }
+
+  function appendWrappedText(parent, lines, className, startY, lineHeight = 14) {
+    const text = svgEl('text', {
+      class: className,
+      x: '0',
+      y: String(startY),
+      'text-anchor': 'middle',
+    });
+    lines.forEach((line, index) => {
+      text.appendChild(
+        svgEl('tspan', { x: '0', dy: index === 0 ? '0' : String(lineHeight) }, index < lines.length - 1 ? `${line} ` : line)
+      );
+    });
+    parent.appendChild(text);
+    return text;
+  }
+
   function faultLabel(name) {
     if (!name) return 'Fault';
     const text = String(name).replace(/_/g, ' ').trim();
@@ -97,12 +138,12 @@
     const edges = payload.pipeline_edges || [];
     if (!nodes.length) return;
     const width = 760;
-    const height = 200;
+    const height = 210;
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const positions = new Map();
     const gap = 126;
     const startX = 64;
-    const centerY = 92;
+    const centerY = 88;
     nodes.forEach((node, index) => {
       positions.set(node.id, { x: startX + index * gap, y: centerY });
     });
@@ -131,13 +172,17 @@
         transform: `translate(${pos.x} ${pos.y})`,
         dataset: { nodeId: node.id },
       });
-      group.appendChild(svgEl('title', {}, `${node.label} — ${node.detail}`));
+      group.appendChild(svgEl('title', {}, `${node.label} - ${node.detail}`));
       group.appendChild(svgEl('circle', { class: 'pipeline-node-glow', r: '44' }));
       group.appendChild(svgEl('circle', { class: 'pipeline-node-ring', r: '38' }));
       group.appendChild(svgEl('circle', { class: 'pipeline-node-body', r: '32' }));
       group.appendChild(svgEl('text', { class: 'pipeline-node-status', x: '0', y: '-48', 'text-anchor': 'middle' }, 'Broken'));
-      group.appendChild(svgEl('text', { class: 'pipeline-node-label', x: '0', y: '60', 'text-anchor': 'middle' }, node.label));
-      group.appendChild(svgEl('text', { class: 'pipeline-node-detail', x: '0', y: '77', 'text-anchor': 'middle' }, node.detail));
+      const labelLines = wrapSvgText(node.label, 14);
+      const detailLines = wrapSvgText(node.detail, 14);
+      const labelStart = 52;
+      const labelBottom = labelStart + (labelLines.length - 1) * 14;
+      appendWrappedText(group, labelLines, 'pipeline-node-label', labelStart, 14);
+      appendWrappedText(group, detailLines, 'pipeline-node-detail', labelBottom + 20, 14);
       nodesGroup.appendChild(group);
     }
     svg.appendChild(nodesGroup);
@@ -191,11 +236,11 @@
       : null;
     const nodeLabel = node ? node.label : 'pipeline stage';
     if (busy && job.action === 'inject') {
-      dom.pipelineCaption.textContent = `Injecting ${faultLabel(job.fault)}: lighting up ${nodeLabel} as the broken stage.`;
+      dom.pipelineCaption.textContent = `Injecting simulated fault ${faultLabel(job.fault)}: lighting up ${nodeLabel} as the broken stage.`;
     } else if (busy && job.action === 'reset') {
       dom.pipelineCaption.textContent = 'Resetting the baseline: healing the pipeline stages.';
     } else if (activeFault) {
-      dom.pipelineCaption.textContent = `Fault active: ${faultLabel(activeFault)} breaks ${nodeLabel}.`;
+      dom.pipelineCaption.textContent = `Simulated fault active: ${faultLabel(activeFault)} breaks ${nodeLabel}.`;
     } else {
       dom.pipelineCaption.textContent = 'Pipeline connected and healthy at every stage shown.';
     }
@@ -335,7 +380,10 @@
           state.faultButtons.set(fault.name, button);
           groupNode.appendChild(
             h('div', { class: 'fault-row' }, [
-              h('span', { class: 'fault-label' }, fault.label),
+              h('div', { class: 'fault-label-wrap' }, [
+                h('span', { class: 'fault-label' }, fault.label),
+                fault.simulated ? h('span', { class: 'simulated-badge' }, 'Simulated') : null,
+              ]),
               button,
             ])
           );
@@ -357,8 +405,8 @@
   function openConfirm(fault) {
     if (isBusy()) return;
     state.pendingFault = fault;
-    dom.confirmTitle.textContent = `Inject ${fault.label}?`;
-    dom.confirmText.textContent = `This injects the "${fault.label}" fault under ${fault.failure_class ? fault.failure_class.replace(/_/g, ' ') : 'its failure class'}. It resets the baseline first, breaks the pipeline on purpose, rebuilds services and waits for the pipeline to settle.`;
+    dom.confirmTitle.textContent = `Inject simulated fault: ${fault.label}?`;
+    dom.confirmText.textContent = `This injects the simulated "${fault.label}" fault under ${fault.failure_class ? fault.failure_class.replace(/_/g, ' ') : 'its failure class'}. It resets the baseline first, breaks the pipeline on purpose, rebuilds services and waits for the pipeline to settle.`;
     dom.confirmInject.disabled = false;
     if (typeof dom.confirmDialog.showModal === 'function') dom.confirmDialog.showModal();
     else dom.confirmDialog.setAttribute('open', '');

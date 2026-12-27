@@ -29,7 +29,7 @@ FAILURE_NODE = {
 PIPELINE_NODES = [
     {"id": "source", "label": "Carrier API", "detail": "Source data"},
     {"id": "ingestion", "label": "Ingestion", "detail": "Loads and transforms"},
-    {"id": "postgres", "label": "Database", "detail": "Postgres storage"},
+    {"id": "postgres", "label": "Database", "detail": "PostgreSQL storage"},
     {"id": "warehouse", "label": "Warehouse", "detail": "Staging and marts"},
     {"id": "quality", "label": "Quality gate", "detail": "Checks and rules"},
     {"id": "monitor", "label": "Monitor", "detail": "Signals and alerts"},
@@ -53,8 +53,23 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+ACRONYMS = {
+    "api": "API",
+    "gcp": "GCP",
+    "sql": "SQL",
+    "db": "database",
+}
+
+
 def _humanize(value: str) -> str:
-    text = str(value or "").replace("_", " ").strip()
+    words = []
+    for word in str(value or "").replace("_", " ").split():
+        lower = word.lower()
+        if lower in ACRONYMS:
+            words.append(ACRONYMS[lower])
+        else:
+            words.append(word)
+    text = " ".join(words)
     return text[:1].upper() + text[1:] if text else "Other"
 
 
@@ -86,6 +101,7 @@ def _group_faults(mapping: dict[str, str]) -> list[dict[str, Any]]:
                 "label": _humanize(name),
                 "failure_class": failure_class,
                 "node": FAILURE_NODE.get(failure_class, "ingestion"),
+                "simulated": True,
             }
         )
     groups = []
