@@ -159,3 +159,25 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   checks at 1280x720 and 1920x1080 with new screenshots in
   `docs/screenshots/`.
 - Undo: `git revert 40a281f`
+
+## 11. Map / Diagram incident stage rebuild
+
+- Commit: `83a0859`
+- Change: rebuilt the console as a full-screen SVG Map / Diagram stage with a
+  slim collapsible incident rail, floating verdict card, node-click side
+  sheets, Fix and decide sheet, bottom trace timeline and Replay
+  investigation playback. Added `ui/console/map.js` with deterministic
+  symptom/cause/evidence/root lanes, 1.272 node size steps, glowing nodes and
+  paths, spring appearance, ruled-out fade/shrink, supported brighten, coral
+  root-to-symptom verdict pulse, camera glide and safe-area fit around the
+  verdict card. Added map and motion tokens and updated `design.md` for the
+  Map / Diagram macrostructure and R8c motion override.
+- Why it helps any platform: the stage is driven by the generic snapshot,
+  evidence and trace events, has no page scrolling, keeps calm defaults and
+  explore-on-demand, preserves textContent and keyboard access, and scales
+  cleanly from 5 to 30 nodes without overlap.
+- Test: full suite `Ran 253 tests in 54.804s` (`OK`); `sloplint` 0 FAIL with
+  1 WARN; headless Chrome checks at 1280x720 and 1920x1080 including 5-node
+  and 30-node overlap checks, step sheets, keyboard focus, reduced motion and
+  replay playback; new screenshots in `docs/screenshots/`.
+- Undo: `git revert 83a0859`

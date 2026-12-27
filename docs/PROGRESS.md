@@ -1,5 +1,101 @@
 # Progress
 
+## Map / Diagram incident stage rebuild (2026-12-27)
+
+### Task
+
+Read Hallmark's `19-map-diagram.md` macrostructure and rebuild the working
+console stage around it while keeping R8b's dark palette, golden-angle hues,
+61.8/23.6/14.6 colour ratio and spatial depth. Replace earlier layouts
+including Bento Grid. No page scrolling at 1280x720 or larger. The stage is a
+living SVG incident map with glowing symptom, cause, evidence and root cause
+nodes; a slim collapsible incident rail; one floating verdict card top right;
+node-click side sheets; Fix and decide sheet with diff, risks, validation,
+rollback and approve/reject/send back; and a thin bottom timeline scrubbing
+real trace events. Keep textContent, keyboard access, tests and no agent/API
+changes.
+
+### What changed
+
+- `ui/console/map.js` (new): deterministic Map / Diagram layout with fixed
+  left-to-right lanes (symptom, suspected causes, evidence, root cause), node
+  sizes 34px / 43.25px / 55px stepping by 1.272, SVG glowing nodes, evidence
+  count badges, path drawing, node spring appearance, ruled-out fade/shrink,
+  supported brighten, coral root-to-symptom verdict pulse, camera glide,
+  explore visibility, dense mode and keyboard-focusable node buttons. The
+  camera fits the visible map into a safe area left of the verdict card so
+  nodes never sit under the card.
+- `ui/console/index.html`: rebuilt as a full-screen app shell with a slim
+  collapsible incident rail, top bar with three-step guide (1 What happened,
+  2 Why we think so, 3 What to do) and Back/Next, Explore switch, map stage,
+  floating verdict card, bottom timeline and Replay investigation control,
+  and a side sheet.
+- `ui/console/console.js`: rebuilt around the map stage. Calm default shows
+  only symptom, supported cause and root cause (3 nodes, at most 7) and the
+  verdict card; Explore reveals ruled-out causes and evidence nodes. Clicking
+  or keyboard-activating any node opens the side sheet with its evidence;
+  Fix and decide opens diff, risks, validation, rollback and the approval
+  gate; the timeline scrubs real trace events; Replay investigation plays a
+  saved trace and is labelled Replay. All dynamic text still uses
+  `textContent` and `createElement`.
+- `ui/console/console.css`: full-screen no-scroll grid, golden map/sheet
+  ratio (61.8 / 38.2 of the workspace), glowing SVG node and edge styles,
+  verdict card tilt, sliding sheet, drifting glows, dense-map label hiding,
+  reduced-motion still state and dark spatial controls.
+- `tokens.css` and `design.md`: added map/rail/timeline/verdict/node-size
+  tokens, motion spring/pulse tokens, and documented the Map / Diagram
+  macrostructure, R8c motion override, golden proportions and node size steps.
+- `ui/console_server.py`: serves the new `/assets/map.js` static file.
+- `tests/test_console_server.py`: checks map.js is served and free of unsafe
+  HTML injection APIs, and checks the new shell landmarks in the HTML.
+- `docs/screenshots/`: new captures for the map at 1280x720 and 1920x1080,
+  Explore, step 1 side sheet, Fix and decide sheet, inconclusive state,
+  5-node and 30-node explore layouts.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 54.804s
+OK
+```
+
+`python -m py_compile ui/console_server.py ui/replay_store.py`,
+`node --check ui/console/console.js` and `node --check ui/console/map.js`
+passed. Hallmark `sloplint` with `--genre atmospheric --scope app` reported
+`0 FAIL, 0 REFLEX, 1 WARN` (the active step is a filled guide state alongside
+primary action recipes).
+
+Headless Chrome CDP checks against the rebuilt Docker UI on 8501:
+
+- 1280x720 and 1920x1080: document scroll size equals viewport size (no page
+  scroll), app fills 100dvh, rail 220px and collapses to 55px, map stage
+  1060x610 at 1280, verdict card visible with verdict, severity, confidence
+  ring, what broke, why, what to change and Fix and decide.
+- Calm default: 3 visible nodes (symptom, supported cause, root), no overlap;
+  labels limited to those three. Explore: 21 visible nodes for the saved job,
+  30 for the synthetic 30-node job, 5 for the synthetic 5-node job; no node
+  overlaps and no verdict-card overlaps at 1280x720 or 1920x1080, with
+  symptom x < cause x < root x.
+- Step guide: Next/Back move through the three steps, open matching sheets
+  and focus the sheet heading; open sheet ratio measured 0.618 map / 0.382
+  sheet at both viewport sizes. Step 3 showed diff, risks, validation,
+  rollback and Approve, Reject, Send back.
+- Keyboard: focusing a map node and pressing Enter opened the symptom sheet;
+  Escape closed it and returned focus to the same map node. Reduced motion
+  disabled glow animation and collapsed transitions. Replay investigation
+  reset the ring, advanced real trace events, reached the end and filled the
+  ring; timeline scrubbing revealed nodes by event index.
+- No browser page exceptions or console errors.
+
+### Still open
+
+- The fault lab on port 8502 remains design only.
+- Live model runs were not exercised; browser checks used clearly labelled
+  saved-job replay plus synthetic 5-node and 30-node replay fixtures.
+- The legacy Streamlit file `ui/app.py` remains kept but is not started.
+
 ## Dark spatial console restyle (2026-12-27)
 
 ### Task
