@@ -1,5 +1,84 @@
 # Progress
 
+## Neural Explore, New signals, map animations and Calm mode (2026-12-27)
+
+### Task
+
+Keep the colours, layout and panels on port 8501 and leave `agent/` and the
+API unchanged. Restore each exhibit as its own node in Explore with a neural
+network look (curved links, pulses, glow/breathing, staggered appearance,
+two or three evidence columns, hover/focus labels, connected-node hover
+highlight, click to open the exhibit, no overlaps with 30 nodes, reduced
+motion). Add a "New signals" rail section at the top with Refresh and 10-second
+auto-refresh, newest first, above saved cases, each with an Investigate button.
+Add canvas and SVG animations for opening, signals, live thinking waves,
+ruled-out particle settle, verdict shockwave, pointer parallax with a faint
+star field, hover focus, camera glide and pointer-pulling buttons, and a
+decision ripple seal; add Calm mode, honour reduced motion, pause hidden tabs,
+keep 60 fps with 30 nodes, record frame rate, test and commit.
+
+### What changed
+
+- Part 1, commit `1e57ec8`: `ui/console/index.html`, `console.js`,
+  `console.css`, `map.js`. Added the rail "New signals" section above Cases
+  with visible Refresh, 10-second auto-refresh, newest-first sorting, signal
+  cards with Investigate buttons and an in-flow no-live-signals message.
+  Restored individual exhibit nodes; evidence spreads across 2 or 3 columns;
+  links are curved and real; pulses with fading trails run evidence-to-cause;
+  evidence labels appear on hover/focus; connected nodes light up and the rest
+  dim; clicking an exhibit opens its side sheet; staggered appearance and
+  breathing glow; dense labels stay at 14px. Removed evidence grouping.
+- Part 2, commit `ebba958`: `map.js`, `console.js`, `console.css`,
+  `tests/test_console_server.py`. Added a canvas layer behind the SVG map for
+  a faint drifting star field with pointer parallax, thinking ripples, ruled
+  out particle bursts, verdict coral shockwave and fading trail pulses.
+  Added opening node fly-in and link synapse drawing, Next/Back camera glide,
+  button pointer pull, decision ripple seal for Approve/Reject/Send back,
+  Calm switch, reduced-motion still mode, hidden-tab animation pause and
+  canvas/loop cleanup. Removed expensive blur filters and used opacity-only
+  breathing for a steady frame rate. Updated static tests and screenshots.
+
+### Test result
+
+`python -m unittest discover -s tests -v`
+
+```
+Ran 253 tests in 45.486s
+OK
+```
+
+`node --check` passed on `console.js` and `map.js`; `sloplint` stayed at
+`0 FAIL, 5 WARN` for the requested inner bars and gold main buttons.
+
+Browser checks (headless Chrome, GPU enabled for frame-rate runs):
+
+- 1280x720: opening animations present on 3 nodes and 2 links, canvas star
+  field non-empty; Explore shows 15 individual evidence nodes across 3 columns,
+  20 real links, 15 pulse groups and no grouped "N exhibits" nodes. Hovering an
+  exhibit showed "E1 sql select", 1 neighbour, 19 dimmed nodes and 1 highlighted
+  edge; clicking opened the E1 exhibit sheet. 30-node Explore had no node or
+  verdict-card overlaps. Calm stopped pulses and glow/ambient animation;
+  reduced motion left a static star field with pulses and glow off; the
+  decision seal rendered for Reject with the `seal-ripple` animation.
+- New signals: rail sections ordered New signals, Cases, Samples and manual
+  input; Refresh visible; no-live-signals message in flow without card
+  overlap; sample cards show Investigate; `/api/signals` requests advanced
+  from 1 to 2 after 10.5 seconds.
+- Hidden tab simulation paused the animation loop (`raf: 0`), paused glow CSS
+  and added `tab-hidden`; restoring visibility resumed the loop.
+- Frame rate: 60.1 fps with Explore on for the 21-node saved job, and 60.6 fps
+  with Explore on for the 30-node fixture, measured over two-second rAF windows
+  in GPU-enabled headless Chrome.
+- Fresh screenshots saved in `docs/screenshots/` for closed and open panels at
+  1280x720, 1366x650 and 1920x1080, Explore, and inconclusive state.
+
+### Still open
+
+- The fault lab on port 8502 remains design only.
+- Live model runs were not exercised; the thinking-wave path was called
+  directly and replay checks use saved jobs plus synthetic 5/30-node fixtures.
+- The legacy Streamlit file `ui/app.py` remains kept but is not started.
+
 ## Map layout polish (2026-12-27)
 
 ### Task

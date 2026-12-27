@@ -222,3 +222,26 @@ and how to undo it. Undo one entry with `git revert <commit>`.
   plus 5/30-node overlap checks passed with no browser errors; new closed/open
   screenshots in `docs/screenshots/`.
 - Undo: `git revert f62d71d`
+
+## 14. Neural Explore, New signals and map animations
+
+- Commits: `1e57ec8`, `ebba958`
+- Change: restored individual exhibit nodes in Explore spread across two or
+  three columns with curved real links and fading trail pulses; added hover and
+  focus labels, connected-node highlighting, exhibit click sheets, staggered
+  breathing appearance, safer 30-node layout, and a top-rail New signals
+  section with Refresh, 10-second auto-refresh, newest-first ordering and
+  Investigate buttons. Added canvas/SVG opening fly-in and synapse links,
+  thinking waves, ruled-out particle bursts, verdict coral shockwave, pointer
+  parallax star field, camera glide, magnetic buttons, Calm switch, reduced
+  motion still mode, hidden-tab pause and decision ripple seal.
+- Why it helps any platform: animations come only from the generic snapshot,
+  evidence and trace events with no fake nodes or libraries; the map stays
+  readable, keyboard accessible and at 60 fps with 30 nodes while the new
+  signal rail works with any live signal source.
+- Test: full suite `Ran 253 tests in 45.486s` (`OK`); `sloplint` 0 FAIL with
+  5 WARN; browser checks confirmed 21 nodes / 15 exhibits / 3 columns /
+  20 links / 15 pulses, hover highlight, click exhibit, Calm, reduced motion,
+  decision seal, hidden-tab pause and New signals auto-refresh; measured
+  60.1 fps for 21 nodes and 60.6 fps for 30 nodes in GPU headless Chrome.
+- Undo: `git revert ebba958 1e57ec8`
